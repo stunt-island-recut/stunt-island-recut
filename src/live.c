@@ -202,6 +202,7 @@ static bool finish_screen(Live *l, int timeout)
         return true;
     if (!SDL_WaitSemaphoreTimeout(l->done, timeout))
         return false;
+    film_renderer_complete(l->renderer);
     l->screen = false;
     if (!l->success)
         fprintf(stderr, "stunt-sdl3: VR screen draw failed\n");
@@ -214,6 +215,7 @@ void live_reset(Live *l)
         finish_screen(l, -1);
     if (live_drawing(l)) {
         SDL_WaitSemaphore(l->done);
+        film_renderer_complete(l->renderer);
         l->drawing = false;
     }
     if (l) {
@@ -374,6 +376,7 @@ void live_wait(Live *l)
 {
     if (!SDL_WaitSemaphoreTimeout(l->done, 1))
         return;
+    film_renderer_complete(l->renderer);
     l->drawing = false;
     l->visible = l->success;
     if (!l->visible)

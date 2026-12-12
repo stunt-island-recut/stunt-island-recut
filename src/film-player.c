@@ -5073,10 +5073,11 @@ typedef struct {
 
 typedef struct {
     Menu menu;
-    int width, distance, filter;
+    int width, distance, filter, msaa;
+    int samples[MENU_MAX_CHOICES];
 } VrSettings;
 
-static void vr_menu(Menu *parent, VrSettings *v, bool guest)
+static void vr_menu(Menu *parent, VrSettings *v, const Vr *vr, bool guest)
 {
     *v = (VrSettings){.menu.title = "VR", .width = 1, .distance = 1};
     *menu_row(&v->menu) = (MenuRow){.label = "Width", .choices = 3,
@@ -5086,6 +5087,17 @@ static void vr_menu(Menu *parent, VrSettings *v, bool guest)
     if (guest)
         *menu_row(&v->menu) = (MenuRow){.label = "Filter", .choices = 3,
             .choice = {"Sharp", "Soft", "Pixel"}, .value = &v->filter};
+    int mask = vr_sample_mask(vr);
+    if (mask) {
+        MenuRow *row = menu_row(&v->menu);
+        *row = (MenuRow){.label = "MSAA", .choices = 1, .choice = {"Off"}, .value = &v->msaa};
+        for (int n = 2; n <= 4; n *= 2) {
+            if (mask & n) {
+                v->samples[row->choices] = n;
+                row->choice[row->choices++] = n == 2 ? "2x" : "4x";
+            }
+        }
+    }
     menu_submenu(parent, "VR...", &v->menu);
 }
 
@@ -5443,7 +5455,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                  &wire, &full_bright, NULL);
     VrSettings headset = {0};
     if (vr)
-        vr_menu(&menu, &headset, false);
+        vr_menu(&menu, &headset, vr, false);
     menu_action(&menu, "Model viewer", ACT_MODELS);
     menu_action(&menu, "Open film...", ACT_OPEN);
     browser.open = 0;
@@ -5824,6 +5836,8 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         static float hud[4096 * 6];
 
         if (vr_live) {
+            if (!vr_set_samples(vr, headset.samples[headset.msaa]))
+                headset.msaa = 0;
             for (int e = 0; e < 2; e++) {
                 draw_xr_eye(&gl, vr, e, &xr[e], &scene, view, vr_scale);
                 /* The titles, and the HUD and the menu while they are
@@ -5838,6 +5852,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                     draw_tris(hud, build_hud(hud, 4096, film, film_time, label, PANEL_W));
                 draw_tris(title_verts, build_menu(&menu, PANEL_W, PANEL_H));
                 draw_tris(title_verts, build_browser(&browser, PANEL_W, PANEL_H));
+                vr_finish_eye(vr, e);
             }
             vr_end_frame(vr);
             glViewport(0, 0, w, h);
@@ -7738,6 +7753,7 @@ struct FilmRenderer {
     GLuint panel;
     uint8_t panel_pixels[STUNT_FRAME_BYTES * 4];
     int pointer_hand, panel_filter;
+    bool msaa_failed;
     VrSettings headset;
     GLuint target, color, depth;
     int target_width, target_height, max_size;
@@ -7784,11 +7800,21 @@ FilmRenderer *film_renderer_open(const char *directory, bool vr,
     render_menus(&r->menu, &r->settings, &r->aspect43, &r->game_pixels, &r->fullscreen,
                  &r->wire, &r->full_bright, &r->resolution);
     if (vr) {
-        vr_menu(&r->menu, &r->headset, true);
+        vr_menu(&r->menu, &r->headset, r->vr, true);
         menu_action(&r->menu, "Recenter VR", 1);
     }
     SDL_GL_ResetAttributes();
     return r;
+}
+
+/* The main thread can paint the desktop menu while the headset draws.
+ * Publish allocation failures only after the worker finishes. */
+void film_renderer_complete(FilmRenderer *r)
+{
+    if (r->msaa_failed) {
+        r->headset.msaa = 0;
+        r->msaa_failed = false;
+    }
 }
 
 bool film_menu_open(const FilmRenderer *r)
@@ -8005,6 +8031,8 @@ static void draw_headset(FilmRenderer *r, const uint8_t *panel,
 {
     VrEye xr[2];
     if (panel && r->vr && vr_begin_frame(r->vr, xr) == VR_RENDER) {
+        if (!vr_set_samples(r->vr, r->headset.samples[r->headset.msaa]))
+            r->msaa_failed = true;
         Panel screen = panel_geometry(&r->headset);
         VrRay rays[2];
         if (pointer) {
@@ -8039,6 +8067,7 @@ static void draw_headset(FilmRenderer *r, const uint8_t *panel,
             draw_guest_panel(r, &xr[e], screen);
             if (pointer && pointer->hit)
                 draw_laser(&rays[r->pointer_hand], *pointer, screen);
+            vr_finish_eye(r->vr, e);
         }
         vr_end_frame(r->vr);
     }

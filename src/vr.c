@@ -32,6 +32,7 @@ typedef unsigned int EGLenum;
 #include <openxr/openxr_platform.h>
 
 /* Desktop OpenGL names that GLES2 headers lack. */
+#define VR_GL_MAX_SAMPLES 0x8D57
 #define VR_GL_RGBA8 0x8058
 #define VR_GL_DEPTH_COMPONENT24 0x81A6
 #define VR_GL_SRGB8_ALPHA8 0x8C43
@@ -39,6 +40,7 @@ typedef unsigned int EGLenum;
 #define VR_GL_DRAW_FRAMEBUFFER 0x8CA9
 #define VR_GL_FRAMEBUFFER_SRGB 0x8DB9
 
+typedef void (*MultisampleStorage)(GLenum, GLsizei, GLenum, GLsizei, GLsizei);
 typedef void (*BlitFramebuffer)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint,
                                 GLbitfield, GLenum);
 
@@ -59,6 +61,9 @@ typedef struct {
 struct Vr {
     int sim;
     BlitFramebuffer blit;
+    MultisampleStorage storage;
+    GLuint msaa_fbo, msaa_buffers[2];
+    int sample_mask, samples;
     Eye eye[2];
     char description[640];
     int recenter_pending;
@@ -181,6 +186,84 @@ static void drain_gl_errors(void)
 {
     for (int i = 0; i < 64 && glGetError() != GL_NO_ERROR; i++)
         ;
+}
+
+/* Each eye resolves before the next one starts. One pair of multisample
+ * renderbuffers therefore suffices even for asymmetric eye sizes. */
+static void free_msaa(Vr *vr)
+{
+    if (vr->msaa_fbo) {
+        glDeleteFramebuffers(1, &vr->msaa_fbo);
+        glDeleteRenderbuffers(2, vr->msaa_buffers);
+        vr->msaa_fbo = 0;
+    }
+    vr->samples = 0;
+}
+
+static int allocate_msaa(Vr *vr, int samples, int width, int height)
+{
+    static const GLenum formats[] = {VR_GL_RGBA8, VR_GL_DEPTH_COMPONENT24};
+    static const GLenum attachments[] = {GL_COLOR_ATTACHMENT0, GL_DEPTH_ATTACHMENT};
+    glGenFramebuffers(1, &vr->msaa_fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, vr->msaa_fbo);
+    glGenRenderbuffers(2, vr->msaa_buffers);
+    for (int i = 0; i < 2; ++i) {
+        glBindRenderbuffer(GL_RENDERBUFFER, vr->msaa_buffers[i]);
+        vr->storage(GL_RENDERBUFFER, samples, formats[i], width, height);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, attachments[i], GL_RENDERBUFFER,
+                                  vr->msaa_buffers[i]);
+    }
+    GLint actual = 0;
+    glGetIntegerv(GL_SAMPLES, &actual);
+    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (glGetError() != GL_NO_ERROR || status != GL_FRAMEBUFFER_COMPLETE || actual != samples) {
+        drain_gl_errors();
+        free_msaa(vr);
+        return 0;
+    }
+    vr->samples = samples;
+    return 1;
+}
+
+/* Some drivers round two samples up to four. Offer only distinct
+ * supported counts, checking both attachment formats together. */
+static void probe_msaa(Vr *vr)
+{
+    vr->storage = (MultisampleStorage)SDL_GL_GetProcAddress("glRenderbufferStorageMultisample");
+    if (!vr->storage)
+        return;
+    GLint limit = 0;
+    glGetIntegerv(VR_GL_MAX_SAMPLES, &limit);
+    if (glGetError() != GL_NO_ERROR)
+        return;
+    for (int n = 2; n <= 4 && n <= limit; n *= 2) {
+        if (allocate_msaa(vr, n, 4, 4)) {
+            vr->sample_mask |= n;
+            free_msaa(vr);
+        }
+    }
+}
+
+int vr_sample_mask(const Vr *vr)
+{
+    return vr->sample_mask;
+}
+
+int vr_set_samples(Vr *vr, int samples)
+{
+    if (samples == vr->samples)
+        return 1;
+    free_msaa(vr);
+    if (!samples)
+        return 1;
+    int w = SDL_max(vr->eye[0].w, vr->eye[1].w);
+    int h = SDL_max(vr->eye[0].h, vr->eye[1].h);
+    if ((vr->sample_mask & samples) && allocate_msaa(vr, samples, w, h))
+        return 1;
+    fprintf(stderr, "VR: cannot allocate %dx MSAA at %dx%d, disabling MSAA\n", samples, w, h);
+    return 0;
 }
 
 static void xr_fail(const Vr *vr, const char *what, XrResult r)
@@ -443,6 +526,7 @@ Vr *vr_open(const char *app_name, int simulate)
         free(vr);
         return NULL;
     }
+    probe_msaa(vr);
     vr->sim = simulate;
     if (simulate) {
         for (int i = 0; i < 2; i++) {
@@ -466,6 +550,7 @@ void vr_close(Vr *vr)
 {
     if (!vr)
         return;
+    free_msaa(vr);
     for (int i = 0; i < 2; i++) {
         Eye *e = &vr->eye[i];
         if (e->chain != XR_NULL_HANDLE)
@@ -774,10 +859,21 @@ int vr_begin_frame(Vr *vr, VrEye eye[2])
 void vr_bind_eye(Vr *vr, int eye)
 {
     const Eye *e = &vr->eye[eye & 1];
-    glBindFramebuffer(GL_FRAMEBUFFER, e->fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, vr->msaa_fbo ? vr->msaa_fbo : e->fbo);
     if (!vr->sim)
         glDisable(VR_GL_FRAMEBUFFER_SRGB);
     glViewport(0, 0, e->w, e->h);
+}
+
+void vr_finish_eye(Vr *vr, int eye)
+{
+    if (!vr->msaa_fbo)
+        return;
+    const Eye *e = &vr->eye[eye & 1];
+    glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(VR_GL_READ_FRAMEBUFFER, vr->msaa_fbo);
+    glBindFramebuffer(VR_GL_DRAW_FRAMEBUFFER, e->fbo);
+    vr->blit(0, 0, e->w, e->h, 0, 0, e->w, e->h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
 }
 
 static void submit_eye(Vr *vr, Eye *e)

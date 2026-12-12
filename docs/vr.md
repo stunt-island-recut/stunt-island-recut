@@ -10,7 +10,7 @@ space. Use the runtime to set your preferred seated position. Recenter
 VR in the game or R in the film player places the origin at the headset’s
 current position and uses its horizontal heading for this session.
 
-### Virtual screen
+## Headset settings
 
 Open **VR** in the renderer menu to change the width (2.4, 3.2 or
 4.0 metres) and distance (2.0, 2.5 or 3.5 metres). The defaults are
@@ -22,6 +22,11 @@ In `stunt-sdl3`, **Filter** controls the DOS screen and instruments.
 blends across its edges. **Soft** uses ordinary bilinear filtering.
 Both use mipmaps as the screen gets smaller. **Pixel** uses nearest
 sampling, which can shimmer with head motion.
+
+**MSAA** smooths geometry edges in both headset views. It starts off.
+The menu offers 2× and 4× where the driver supports those sample counts.
+Higher settings use more GPU time and memory. If the full eye buffer
+cannot be allocated, rendering continues with MSAA off.
 
 ## Desktop stereo
 

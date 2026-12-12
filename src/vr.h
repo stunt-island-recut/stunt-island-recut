@@ -42,7 +42,13 @@ const char *vr_description(const Vr *vr);
 /* Handles the runtime's events, waits for the next frame, and fills
  * eye[0] (left) and eye[1] (right) for VR_RENDER. */
 int vr_begin_frame(Vr *vr, VrEye eye[2]);
+/* Supported MSAA counts (2 and 4) as a bit mask. Zero disables MSAA.
+ * Allocation failure returns zero and restores single-sample rendering. */
+int vr_sample_mask(const Vr *vr);
+int vr_set_samples(Vr *vr, int samples);
+/* Finish each eye before binding the next one to resolve MSAA. */
 void vr_bind_eye(Vr *vr, int eye);
+void vr_finish_eye(Vr *vr, int eye);
 void vr_end_frame(Vr *vr);
 
 /* Draws the left eye into the current window framebuffer, filling the

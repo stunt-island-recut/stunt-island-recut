@@ -35,6 +35,7 @@ bool film_renderer_screen(FilmRenderer *renderer, const uint8_t *panel, LivePoin
 bool film_renderer_draw(FilmRenderer *renderer, const LiveView *view,
                         const uint8_t *panel, uint8_t *rgba, LivePointer *pointer);
 /* The main thread edits settings between draws. */
+void film_renderer_complete(FilmRenderer *renderer);
 bool film_menu_open(const FilmRenderer *renderer);
 bool film_menu_event(FilmRenderer *renderer, SDL_Window *window, const SDL_Event *event);
 void film_menu_paint(FilmRenderer *renderer, uint32_t *pixels);

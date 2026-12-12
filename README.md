@@ -115,7 +115,9 @@ The view starts in the runtime’s LOCAL space. Recenter VR in the renderer
 menu uses your current head position and heading.
 DOS menus, location screens and embedded previews appear on a 4:3 virtual
 screen ahead of you. Point either controller at the screen and pull the
-trigger to left-click. Head tracking continues on static screens.
+trigger to left-click. Open **M → VR** to adjust the screen width,
+distance, pixel filtering and headset MSAA. Sharp filtering is the
+default and MSAA starts off. Head tracking continues on static screens.
 Full-width 3D views follow game flips. Headset updates stop while F10
 selects the original view. `STUNT_VR_SIM=1` exercises both eyes
 without a headset. See [VR setup](docs/vr.md).
