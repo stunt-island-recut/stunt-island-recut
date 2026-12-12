@@ -332,7 +332,7 @@ static void compose_pixels(Live *l)
     const LiveView *v = &l->front;
     /* Keep cockpit art and text on the original pixel grid, centered
        between the extra columns. */
-    bool light = v->side && cockpit_light(NULL, 1, l->front_hud.pixels);
+    Cockpit panel = cockpit_view(v->left, v->top, v->right, v->bottom);
     int logical = STUNT_WIDTH + 2 * v->side;
     for (int y = 0; y < v->height; ++y) {
         int t = y * STUNT_HEIGHT / v->height;
@@ -343,9 +343,9 @@ static void compose_pixels(Live *l)
         for (int x = 0; x < v->width; ++x) {
             int u = (int)((int64_t)x * logical / v->width) - v->side;
             uint32_t color = (unsigned)u < STUNT_WIDTH ? overlay[u] : 0;
-            if (light && (unsigned)u >= STUNT_WIDTH) {
+            if (panel && (unsigned)u >= STUNT_WIDTH) {
                 int d = u < 0 ? -u : u - STUNT_WIDTH + 1;
-                uint8_t ink = cockpit_light_pixel(d, t);
+                uint8_t ink = cockpit_pixel(panel, u >= STUNT_WIDTH, d, t);
                 if (ink)
                     color = l->scheme[ink - 240];
             }

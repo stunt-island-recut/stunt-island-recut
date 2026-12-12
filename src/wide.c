@@ -20,6 +20,7 @@ enum {
 typedef struct {
     bool valid[2];
     int side, top, bottom;
+    Cockpit panel;
     /* Left and right strips at the frame scale, WIDE_MAX_SIDE times the
        scale bytes per row. The left strip ends at the view's left edge and
        the right strip starts at its right edge. */
@@ -93,8 +94,11 @@ static void on_camera_setup(uc_engine *cpu, uint64_t address, uint32_t size, voi
     if (!wide->side)
         return;
     uint16_t ds = reg16(cpu, UC_X86_REG_DS);
-    if ((int16_t)guest_word(cpu, ds, wide->map.left) != 0 ||
-        (int16_t)guest_word(cpu, ds, wide->map.right) != WIDTH - 1)
+    int left = guest_word(cpu, ds, wide->map.left);
+    int right = guest_word(cpu, ds, wide->map.right);
+    wide->drawn.panel = cockpit_view(left, guest_word(cpu, ds, wide->map.top),
+                                     right, guest_word(cpu, ds, wide->map.bottom));
+    if (left || (right != WIDTH - 1 && wide->drawn.panel != COCKPIT_AIRLINER))
         return;
     if (uc_context_save(cpu, wide->context) != UC_ERR_OK ||
         uc_mem_read(cpu, 0, wide->memory, MEMORY_SIZE) != UC_ERR_OK)
@@ -122,7 +126,7 @@ static void on_sky_done(uc_engine *cpu, uint64_t address, uint32_t size, void *u
         uint16_t ds = reg16(cpu, UC_X86_REG_DS);
         uint16_t renderer = guest_word(cpu, ds, wide->map.renderer);
         wide->pass_error = renderer_clip(cpu, &wide->map, renderer, wide->pass_left,
-                                         wide->pass_left + wide->side - 1);
+                                         wide->pass_left + wide->drawn.side - 1);
         if (wide->pass_error != UC_ERR_OK)
             uc_emu_stop(cpu);
     }
@@ -212,7 +216,7 @@ static uc_err run_pass(Wide *wide, uc_engine *cpu, int which, WideFault fault, W
     const SceneMap *map = &wide->map;
     uint16_t ds = reg16(cpu, UC_X86_REG_DS);
     uint16_t renderer = guest_word(cpu, ds, map->renderer);
-    int side = wide->side;
+    int side = wide->drawn.side;
     int center_x = (int16_t)guest_word(cpu, renderer, map->center_x);
     int left = which == 0 ? 0 : WIDTH - side;
     int right = left + side - 1;
@@ -292,7 +296,10 @@ uc_err wide_run(Wide *wide, uc_engine *cpu, WideFault fault, WideLive live, void
     if (error != UC_ERR_OK)
         return error;
     uint16_t ds = reg16(cpu, UC_X86_REG_DS);
-    wide->drawn.side = wide->side;
+    /* The airliner center is x=156. Its right frustum reaches four
+       pixels farther than the other cockpits at the same width. */
+    wide->drawn.side = wide->drawn.panel == COCKPIT_AIRLINER
+        ? SDL_min(wide->side, 255 - (WIDTH - 1 - 156)) : wide->side;
     wide->drawn.top = (int16_t)guest_word(cpu, ds, wide->map.top);
     wide->drawn.bottom = (int16_t)guest_word(cpu, ds, wide->map.bottom);
 
@@ -335,8 +342,8 @@ void wide_compose(const Wide *wide, const uint8_t *center, uint8_t *out)
 {
     const Strips *frame = &wide->frame;
     size_t k = (size_t)wide->scale;
-    size_t side = (size_t)wide->side * k, width = WIDTH * k, stride = width + 2 * side;
-    bool light = cockpit_light(center, wide->scale, NULL);
+    size_t side = (size_t)wide_side(wide) * k, width = WIDTH * k, stride = width + 2 * side;
+    Cockpit panel = frame->valid[0] || frame->valid[1] ? frame->panel : COCKPIT_NONE;
     size_t strip_pitch = WIDE_MAX_SIDE * k;
     /* After a resize the strips can be narrower or wider than the frame's
        sides. The left strip stays aligned to the view's left edge. */
@@ -356,11 +363,14 @@ void wide_compose(const Wide *wide, const uint8_t *center, uint8_t *out)
             if (frame->valid[1])
                 memcpy(row + side + width, right, count);
         }
-        if (light) {
+        if (panel) {
             for (size_t x = 0; x < side; ++x) {
-                uint8_t ink = cockpit_light_pixel(x / k + 1, y / k);
-                if (ink)
-                    row[side - x - 1] = row[side + width + x] = ink;
+                uint8_t left = cockpit_pixel(panel, false, x / k + 1, y / k);
+                uint8_t right = cockpit_pixel(panel, true, x / k + 1, y / k);
+                if (left)
+                    row[side - x - 1] = left;
+                if (right)
+                    row[side + width + x] = right;
             }
         }
     }
@@ -373,6 +383,9 @@ void wide_set_side(Wide *wide, int side)
 
 int wide_side(const Wide *wide)
 {
+    const Strips *frame = &wide->frame;
+    if (frame->panel == COCKPIT_AIRLINER && (frame->valid[0] || frame->valid[1]))
+        return SDL_min(wide->side, frame->side);
     return wide->side;
 }
 

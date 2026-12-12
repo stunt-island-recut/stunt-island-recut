@@ -6,13 +6,22 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Identify the padded rim of FASTSPR 43 on the finished frame. This
-   follows panel toggles and restored saves without tracking script state.
-   Supply either scaled VGA indices or the HUD's index-plus-one pixels. */
-bool cockpit_light(const uint8_t *vga, int scale, const uint16_t *hud);
+typedef enum {
+    COCKPIT_NONE, COCKPIT_LIGHT, COCKPIT_JET, COCKPIT_AIRLINER,
+    COCKPIT_BIPLANE, COCKPIT_FIGHTER
+} Cockpit;
+
+/* The airliner script reserves eight columns for the windshield post.
+   The world resumes beyond the post at the original projection. */
+static inline bool cockpit_airliner_view(int left, int top, int right, int bottom)
+{
+    return left == 0 && top == 6 && right == 311 && bottom == 131;
+}
+
+Cockpit cockpit_view(int left, int top, int right, int bottom);
 
 /* Distance from either edge starts at one. Zero is transparent,
    240..255 are the guest's current cockpit scheme. */
-uint8_t cockpit_light_pixel(int distance, int y);
+uint8_t cockpit_pixel(Cockpit panel, bool right, int distance, int y);
 
 #endif

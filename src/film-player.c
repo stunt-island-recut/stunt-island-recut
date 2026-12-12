@@ -18,6 +18,7 @@
 
 #include <SDL3/SDL.h>
 #include "film-render.h"
+#include "cockpit.h"
 
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
@@ -7806,7 +7807,8 @@ void film_layout(FilmRenderer *r, SDL_Window *window, LiveView *v)
     /* Preserve the centered guest frame. A full-width viewport can
        reveal more world on either side while the panel stays 4:3. */
     double width = STUNT_WIDTH;
-    if (!r->aspect43 && v->left == 0 && v->right == STUNT_WIDTH - 1)
+    if (!r->aspect43 && ((v->left == 0 && v->right == STUNT_WIDTH - 1) ||
+                         cockpit_airliner_view(v->left, v->top, v->right, v->bottom)))
         width = fmax(width, (double)w * STUNT_DISPLAY_HEIGHT / h);
     /* Round guest coordinates independently of the physical target. */
     v->side = (int)lround((width - STUNT_WIDTH) / 2);
