@@ -363,7 +363,7 @@ COCKPIT_OPS = {
     0x1A: ("draw_3d", 0), 0x1C: ("scheme", 1), 0x1E: ("rect", 4),
     0x20: ("crosshair", 0), 0x22: ("flight_header", 23),
     0x24: ("altimeter_needles", 5), 0x26: ("airspeed_needle", 4),
-    0x28: ("mirror", 6), 0x2A: ("throttle", 4), 0x2C: ("clock", 2),
+    0x28: ("artificial_horizon", 6), 0x2A: ("throttle", 4), 0x2C: ("clock", 2),
     0x2E: ("climb_needle", 5), 0x30: ("compass_tape", 5),
     0x32: ("altitude_digits", 2), 0x34: ("speed_digits", 2),
     0x36: ("sound", 2),
@@ -416,7 +416,7 @@ def cockpit_image(steps: list[tuple[int, int, tuple[int, ...]]],
     """RGBA 320x200 image of the panel the script draws first.
 
     Every flag reads clear and every change test passes, which is the
-    state when the panel appears. The 3D viewport and the mirror stay
+    state when the panel appears. The 3D viewport and the horizon gauge stay
     transparent; needles, text, and the compass tape are not drawn.
     """
     by_offset = {pos: index for index, (pos, _, _) in enumerate(steps)}
