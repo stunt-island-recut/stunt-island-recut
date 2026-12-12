@@ -22,10 +22,12 @@ typedef struct {
     bool active;
     /* Linear guest address of the joystick calibration table. */
     uint32_t calibration;
+    /* Input selector, sampled X/Y/power/buttons and axis mask, engine power. */
+    uint32_t device, samples, power;
 } Controls;
 
-/* Patches the relocated image so that joystick B X drives the rudder and the
-   calibration routine returns at once. Fails unless every signature matches. */
+/* Install the timer sampler independently of the startup device, use fixed
+   calibration and route joystick B X to rudder. Require all signatures. */
 bool controls_patch(uint8_t *image, size_t size, Controls *controls);
 
 /* The calibration table that matches the pulse lengths the host reports. */

@@ -87,14 +87,14 @@ and supports Alt+Enter, F11, Shift+F5, and Shift+F8.
 
 ## SDL3 gamepad
 
-Connect an SDL-mapped gamepad before launch to enable DOS joystick
-mode. The host selects the first mapped controller and uses joystick
-mode in memory while leaving `GAME.CFG` on disk intact. If you connect a
-controller after launch, button shortcuts are available immediately.
-Restart with the controller connected to enable the analog stick.
+Connect an SDL-mapped gamepad at launch or during play. The host
+selects the first mapped controller. Disconnecting it selects another
+available controller or returns to the mouse or keyboard configured in
+`GAME.CFG`. A joystick-only configuration falls back to the keyboard.
+Connecting during flight picks up the current engine power.
 
-With a controller connected at launch, the host also patches the game in
-memory to add a separate rudder and an analog throttle:
+The host patches the game in memory to support hotplug, a separate
+rudder and analog throttle.
 
 - The right stick X drives the rudder while the left stick keeps
   ailerons and elevator. Holding B with Independent Rudder on still moves
@@ -109,7 +109,7 @@ memory to add a separate rudder and an analog throttle:
 
 If the game executable doesn't match the expected joystick routines, the
 host prints a warning and falls back to the plain joystick. In that case,
-use Alt+J or the right shoulder button to run the game's calibration.
+connect before launch for analog input. Use Alt+J or the right shoulder button to run the game's calibration.
 Follow the upper-left, center, and lower-right prompts and press A or B
 at each position.
 

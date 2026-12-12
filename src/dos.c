@@ -493,9 +493,8 @@ static bool dos_file(Dos *dos, uc_engine *cpu, DosRegs *regs, unsigned function)
                                 ftell(file) == 0;
             actual = fread(buffer, 1, count, file);
             /* Device 0 is a joystick; device 3 adds joystick B's throttle. */
-            if (config_start && actual && buffer[0] <= 3 &&
-                (dos->gamepad_throttle || buffer[0] != 3))
-                buffer[0] = dos->gamepad_throttle ? 3 : 0;
+            if (config_start && actual && buffer[0] < 3)
+                buffer[0] = 0;
             if (actual && uc_mem_write(cpu, address, buffer, actual) != UC_ERR_OK)
                 return false;
         }

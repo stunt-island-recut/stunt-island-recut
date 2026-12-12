@@ -27,7 +27,7 @@ typedef struct {
     bool search_at_root;
     FILE *files[DOS_FILE_HANDLES];
     char file_paths[DOS_FILE_HANDLES][128];
-    bool gamepad_config, gamepad_throttle, config_handles[DOS_FILE_HANDLES];
+    bool gamepad_config, config_handles[DOS_FILE_HANDLES];
     /* --set: a host file read in place of SETS\TEMP.$$$ until the game
        writes its own. */
     const char *temp_scene;

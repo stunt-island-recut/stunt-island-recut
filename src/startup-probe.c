@@ -58,6 +58,7 @@ typedef struct {
     uint16_t keys[16];
     unsigned key_front, key_count;
     SDL_Gamepad *gamepad;
+    uint8_t fallback_device;
     Controls controls;
     FlightPhysics physics;
     Render render;
@@ -118,6 +119,7 @@ typedef struct {
     Trace guest;
     uc_context *cpu;
     HudLayer hud;
+    bool had_gamepad;
     uint8_t memory[REAL_MODE_SIZE];
 } QuickSlot;
 
@@ -225,11 +227,59 @@ static bool handle_menu(Trace *trace, const SDL_Event *event)
     return true;
 }
 
+/* SDL owns the physical device. Keep the guest selector, calibration
+   and measured axes in sync without changing GAME.CFG on disk. */
+static uc_err sync_gamepad(Trace *trace, uc_engine *cpu, bool attaching)
+{
+    const Controls *c = &trace->controls;
+    trace->joystick_buttons = trace->menu_buttons = 0;
+    trace->throttle_at = SDL_GetTicksNS();
+    if (!c->active)
+        return UC_ERR_OK;
+
+    uint8_t device = trace->gamepad ? 0 : trace->fallback_device;
+    uint8_t samples[8] = {0};
+    uc_err error = UC_ERR_OK;
+    if (trace->gamepad) {
+        if (attaching) {
+            uint8_t power[2];
+            error = uc_mem_read(cpu, c->power, power, sizeof power);
+            if (error != UC_ERR_OK)
+                return error;
+            trace->throttle = SDL_min(power[0] | power[1] << 8, CONTROLS_THROTTLE_MAX);
+        }
+        /* Supply a neutral stick and the current power until the next IRQ. */
+        uint16_t lever = (uint16_t)~(trace->throttle << 4);
+        samples[4] = lever;
+        samples[5] = lever >> 8;
+        samples[7] = 0x0f;
+        uint8_t table[CONTROLS_CALIBRATION_BYTES];
+        controls_calibration(table);
+        error = uc_mem_write(cpu, c->calibration, table, sizeof table);
+    }
+    if (error == UC_ERR_OK)
+        error = uc_mem_write(cpu, c->samples, samples, sizeof samples);
+    if (error == UC_ERR_OK)
+        error = uc_mem_write(cpu, c->device, &device, 1);
+    return error;
+}
+
 static bool start_video(Trace *trace, uc_engine *cpu)
 {
     trace->mode13 = true;
     if (trace->renderer)
         return true;
+    /* The game enters mode 13h immediately after input setup. */
+    if (trace->controls.active) {
+        uint8_t device;
+        trace->error = uc_mem_read(cpu, trace->controls.device, &device, 1);
+        if (trace->error != UC_ERR_OK)
+            return false;
+        trace->fallback_device = device == 1 ? 1 : 2;
+        trace->error = sync_gamepad(trace, cpu, false);
+        if (trace->error != UC_ERR_OK)
+            return false;
+    }
     int texture_scale = frame_scale(trace);
     int scale = trace->snapshot ? texture_scale : SDL_max(2, SDL_min(texture_scale, 4));
     int display_height = trace->snapshot && !trace->live ? STUNT_HEIGHT : STUNT_DISPLAY_HEIGHT;
@@ -830,7 +880,7 @@ static void run_script(Trace *trace, uc_engine *cpu, uint64_t now)
                 continue;
             uint16_t key = script_key(argument);
             ok = key != 0;
-            if (ok && trace->controls.active)
+            if (ok && trace->gamepad && trace->controls.active)
                 throttle_key(trace, key);
             if (ok)
                 queue_key(trace, key);
@@ -1038,17 +1088,26 @@ static void present_frame(uc_engine *cpu, uint64_t address, uint32_t size, void 
         }
         if (event.type == SDL_EVENT_KEY_DOWN) {
             uint16_t key = bios_key(event.key.key, event.key.mod);
-            if (trace->controls.active)
+            if (trace->gamepad && trace->controls.active)
                 throttle_key(trace, key);
             queue_key(trace, key);
         }
-        if (event.type == SDL_EVENT_GAMEPAD_REMOVED && trace->gamepad &&
-            event.gdevice.which == SDL_GetGamepadID(trace->gamepad)) {
-            SDL_CloseGamepad(trace->gamepad);
-            trace->gamepad = NULL;
+        bool removed = event.type == SDL_EVENT_GAMEPAD_REMOVED && trace->gamepad &&
+                       event.gdevice.which == SDL_GetGamepadID(trace->gamepad);
+        bool added = event.type == SDL_EVENT_GAMEPAD_ADDED && !trace->editor && !trace->gamepad;
+        if (removed || added) {
+            if (removed) {
+                SDL_CloseGamepad(trace->gamepad);
+                trace->gamepad = NULL;
+            }
             open_gamepad(trace);
-        } else if (!trace->editor && event.type == SDL_EVENT_GAMEPAD_ADDED && !trace->gamepad) {
-            open_gamepad(trace);
+            if (removed || trace->gamepad) {
+                trace->error = sync_gamepad(trace, cpu, !removed);
+                if (trace->error != UC_ERR_OK) {
+                    uc_emu_stop(cpu);
+                    return;
+                }
+            }
         } else if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && trace->gamepad &&
                    event.gbutton.which == SDL_GetGamepadID(trace->gamepad)) {
             gamepad_shortcut(trace, (SDL_GamepadButton)event.gbutton.button);
@@ -1186,8 +1245,8 @@ static void show_frame(Trace *trace, uc_engine *cpu)
 static uc_err calibrate_read(const Trace *trace, uc_engine *cpu, const DosRegs *before,
                              const DosRegs *after)
 {
-    if (!trace->controls.active || (before->ax >> 8) != 0x3f || (after->flags & 1) ||
-        before->bx >= DOS_FILE_HANDLES)
+    if (!trace->controls.active || !trace->gamepad || (before->ax >> 8) != 0x3f ||
+        (after->flags & 1) || before->bx >= DOS_FILE_HANDLES)
         return UC_ERR_OK;
     const char *path = trace->dos.file_paths[before->bx];
     size_t length = strlen(path);
@@ -1588,6 +1647,8 @@ static void quick_save(QuickSlot **slot, uc_engine *cpu, const Trace *trace)
     }
 
     save->guest = *trace;
+    save->had_gamepad = trace->gamepad != NULL;
+    save->guest.gamepad = NULL;
     if (trace->live)
         save->hud = *live_hud(trace->live);
     save->cpu = NULL;
@@ -1685,6 +1746,11 @@ static uc_err quick_load(const QuickSlot *save, uc_engine *cpu, Trace *trace)
     clear_mouse_input(trace);
     trace->palette_changed = true;
     set_title(trace);
+    if (trace->controls.active && (gamepad != NULL) != save->had_gamepad) {
+        error = sync_gamepad(trace, cpu, gamepad != NULL);
+        if (error != UC_ERR_OK)
+            return error;
+    }
     SDL_Log("Quicksave restored");
     return UC_ERR_OK;
 }
@@ -1767,13 +1833,11 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
     stunt_midi_reset(&trace.midi, NULL);
     if (!editor)
         open_gamepad(&trace);
-    trace.dos.gamepad_config = trace.gamepad != NULL;
-    if (trace.gamepad) {
-        if (controls_patch(image, entry->image_size, &trace.controls))
-            printf("Gamepad: right stick rudder and trigger throttle enabled\n");
-        else
-            fprintf(stderr, "stunt-sdl3: no matching joystick routines; rudder and throttle are unavailable\n");
-        trace.dos.gamepad_throttle = trace.controls.active;
+    if (!editor && !controls_patch(image, entry->image_size, &trace.controls)) {
+        /* Unknown releases retain the original startup-only joystick probe. */
+        trace.dos.gamepad_config = trace.gamepad != NULL;
+        fprintf(stderr, "stunt-sdl3: no matching joystick routines; analog hotplug, "
+                "rudder and throttle are unavailable\n");
     }
     if (!editor && !render_find(image, entry->image_size, (uint32_t)image_address, &trace.render))
         fprintf(stderr, "stunt-sdl3: no matching flip routine; frames are polled from VGA memory\n");

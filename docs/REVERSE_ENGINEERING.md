@@ -1204,10 +1204,21 @@ calibration table. `GAME.CFG` byte 0 selects the device: 0 joystick,
 `6240` bit 3, so the throttle axis survives startup.
 
 The game therefore has no independent rudder axis, only the
-hold-button-2 mode. With a gamepad, the host reports four axes and
-device 3, overlays its own calibration on `GAME.VAR` reads, and
-patches the image in memory:
+hold-button-2 mode. The host patches the image in memory so the
+controller can be connected or removed during play.
 
+- After the mouse reset, the device selector at `642e` calls the timer
+  installer at `06d6` directly. This places the joystick handler in the
+  INT 8 chain before the sound driver hooks it. A guard in the skipped
+  selector code runs the sampler only in joystick mode. Keyboard mode
+  uses the same axis and button fields and must keep its own values.
+- At the first mode 13h switch the host records the configured input
+  device at `91b2`. On connection the host selects mode 0, sets the
+  four-axis mask at `6240` to 0Fh and supplies its calibration table.
+  A late connection initializes the lever from the current power at
+  `33d4`. Removing the last pad clears the samples and restores mouse
+  or keyboard mode. A quickload reconciles the saved mode with the
+  currently connected controller.
 - The calibration routine starts with `ret`. Its body becomes a code
   cave that the INT 8 hook calls. The cave reads port `201h`, runs the
   rest of the sampler, scales joystick B X with the X calibration, and

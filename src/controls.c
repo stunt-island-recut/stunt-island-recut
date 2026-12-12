@@ -13,6 +13,18 @@ static const Signature timer_hook = SIGNATURE(
     0x1e, 0x60, 0xb8, ANY, ANY, 0x8e, 0xd8, 0xe8, ANY, ANY,
     0x61, 0x9c, 0xff, 0x1e, ANY, ANY, 0x1f, 0xcf);
 
+/* 642e: choose mouse, keyboard or joystick after resetting the mouse. */
+static const Signature select_device = SIGNATURE(
+    0x80, 0x3e, ANY, ANY, 1, 0x75, 6, 0x85, 0xc0, 0x74, 0x1f, 0xeb, 0x22,
+    0x80, 0x3e, ANY, ANY, 2, 0x74, 0x1b, 0xe8, ANY, ANY, 0x72, 0x11,
+    0xb0, 0, 0x86, 6, ANY, ANY, 0x3c, 3, 0x74, 0x0c, 0x80, 0x26, ANY, ANY, 3,
+    0xeb, 5, 0xc6, 6, ANY, ANY, 2);
+
+/* 06d6: install the joystick timer after the hardware probe. */
+static const Signature install_timer = SIGNATURE(
+    0xb8, 8, 0x35, 0xcd, 0x21, 0x89, 0x1e, ANY, ANY, 0x8c, 6, ANY, ANY,
+    0xba, ANY, ANY, 0x33, 0xc9, 0xe8, ANY, ANY, 0xf8, 0xc3);
+
 /* 06ef: reads port 201h, stores the buttons, converts X, Y, and throttle. */
 static const Signature sampler = SIGNATURE(
     0xe8, ANY, ANY, 0xf6, 0xd0, 0xd0, 0xe0, 0xd0, 0xe0, 0xd0, 0xc0, 0xd0, 0xc0,
@@ -68,8 +80,10 @@ bool controls_patch(uint8_t *image, size_t size, Controls *controls)
     if (size > 0x10000)
         size = 0x10000;
 
-    size_t hook, cave, input;
-    if (!signature_find_unique(image, size, &timer_hook, &hook) ||
+    size_t hook, cave, input, select, install;
+    if (!signature_find_unique(image, size, &select_device, &select) ||
+        !signature_find_unique(image, size, &install_timer, &install) ||
+        !signature_find_unique(image, size, &timer_hook, &hook) ||
         !signature_find_unique(image, size, &calibration, &cave) ||
         !signature_find_unique(image, size, &flight, &input))
         return false;
@@ -86,6 +100,36 @@ bool controls_patch(uint8_t *image, size_t size, Controls *controls)
     if (word(image, convert + 12) != x_table + 6 || word(image, convert + 28) != x_table + 12)
         return false;
     uint16_t data_segment = word(image, hook + 3);
+
+    uint16_t device = word(image, select + 2);
+    uint16_t samples = word(image, sample + 21);
+    uint16_t mask = word(image, select + 37);
+    const Signature power = SIGNATURE(0xf6, 6, ANY, ANY, 8, 0x74, 0x1a, 0xa1, ANY, ANY,
+                                      0xf7, 0xd0, 0xc1, 0xe8, 4, 0xa3, ANY, ANY);
+    /* The throttle test follows the elevator calculation. */
+    size_t throttle = input + 46;
+    if (!signature_matches(image, size, throttle, &power) ||
+        word(image, install + 14) != hook || word(image, cave + 2) != device ||
+        word(image, throttle + 2) != mask || word(image, throttle + 8) != samples + 4 ||
+        word(image, sample + 24) != samples + 2 || word(image, sample + 28) != samples + 4 ||
+        word(image, sample + 14) != samples + 6 || mask != samples + 7)
+        return false;
+
+    /* Install the timer before the sound driver chains it, even when SDL
+       has no pad yet. Leave the configured device for the host to read.
+       Reuse the skipped selector for a guard so a disconnected joystick
+       never overwrites the keyboard's shared axis and button fields. */
+    near_call(image, select, install);
+    image[select + 3] = 0xeb;
+    image[select + 4] = select_device.count - 5;
+    size_t guard = select + 5;
+    image[guard] = 0x80; image[guard + 1] = 0x3e;     /* cmp byte [device],0 */
+    put_word(image, guard + 2, device);
+    image[guard + 4] = 0;
+    image[guard + 5] = 0x75; image[guard + 6] = 3;    /* jne return */
+    image[guard + 7] = 0xe9;                          /* jmp sampler */
+    put_word(image, guard + 8, (unsigned)(cave + 1 - (guard + 10)));
+    image[guard + 10] = 0xc3;
 
     /* The calibration routine returns at once; its body becomes a sampler that
        also converts joystick B X with the X calibration and keeps the result
@@ -107,7 +151,7 @@ bool controls_patch(uint8_t *image, size_t size, Controls *controls)
     put_word(code, 24, (unsigned)rudder);
     code[26] = 0xc3;                                  /* ret */
     put_word(code, 27, 0);
-    near_call(image, hook + 7, cave + 1);
+    near_call(image, hook + 7, guard);
 
     /* Keep the button 2 rudder. Otherwise drive the ailerons from stick X and
        the rudder from joystick B X, with the button 2 rudder's scale. */
@@ -125,6 +169,9 @@ bool controls_patch(uint8_t *image, size_t size, Controls *controls)
     steer[29] = 0x90; steer[30] = 0x90;
 
     controls->active = true;
+    controls->device = (uint32_t)data_segment * 16 + device;
+    controls->samples = (uint32_t)data_segment * 16 + samples;
+    controls->power = (uint32_t)data_segment * 16 + word(image, throttle + 16);
     controls->calibration = (uint32_t)data_segment * 16 + x_table;
     return true;
 }
