@@ -17,6 +17,12 @@ Disney's reference is [Appendix F of the Stunt Island manual](https://armknechte
 | Alt+Enter | Toggle fullscreen. |
 | Escape | Close the standalone framebuffer viewer. In the game, Escape goes to the guest. |
 
+In VR, aim either controller at the virtual screen. The laser marks the
+mouse position. Pull the trigger (Select on simple controllers) to click
+and hold it to drag. Moving off the screen releases the button. The
+laser also works in the renderer menu. It stays off during flight while
+that menu is closed.
+
 The renderer menu also opens with gamepad Start. Use arrows, WASD,
 the D-pad or the left stick to navigate and change options. Enter,
 Space, A or a click selects. Escape, B or a right click goes back.

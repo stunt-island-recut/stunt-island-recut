@@ -35,6 +35,7 @@ struct Live {
     GLXDrawable drawable;
     GLXContext context;
     LiveView pending, front;
+    LivePointer pointer;
     bool started, oriented, ready, visible;
     HudLayer front_hud;
     uint8_t *panel, *rgba;
@@ -67,10 +68,11 @@ static int SDLCALL draw_frames(void *user)
         if (l->stop)
             break;
         if (l->screen) {
-            l->success = film_renderer_screen(l->renderer, l->panel);
+            l->success = film_renderer_screen(l->renderer, l->panel, &l->pointer);
         } else {
             const uint8_t *panel = embedded_view(&l->front) ? NULL : l->panel;
-            l->success = film_renderer_draw(l->renderer, &l->front, panel, l->rgba);
+            l->success = film_renderer_draw(l->renderer, &l->front, panel, l->rgba,
+                                            &l->pointer);
             if (l->success)
                 compose_pixels(l);
         }
@@ -215,6 +217,7 @@ void live_reset(Live *l)
         l->drawing = false;
     }
     if (l) {
+        l->pointer = (LivePointer){0};
         l->hud.active = false;
         l->started = l->oriented = l->ready = l->visible = false;
     }
@@ -295,10 +298,21 @@ static void pack_panel(Live *l, const uint32_t *pixels)
     }
 }
 
+/* Only read the sample after the GL worker has published it. */
+bool live_pointer(Live *l, LivePointer *pointer)
+{
+    if (!l || !l->panel || l->drawing || !finish_screen(l, 0))
+        return false;
+    *pointer = l->pointer;
+    if (l->visible && !embedded_view(&l->front) && !live_menu_open(l))
+        *pointer = (LivePointer){0};
+    return true;
+}
+
 void live_screen(Live *l, const uint8_t *indices, const uint32_t *colors)
 {
     if (!l || !l->panel || (l->visible && !embedded_view(&l->front)) ||
-        !finish_screen(l, 0))
+        l->screen)
         return;
     make_overlay(l, l->next, indices, colors, false);
     pack_panel(l, l->next);
@@ -341,6 +355,8 @@ bool live_submit(Live *l, SDL_Window *window, bool enhanced, const uint8_t *pale
     l->visible = false;
     finish_screen(l, -1);
     l->front = l->pending;
+    if (!embedded_view(&l->front))
+        l->pointer = (LivePointer){0};
     film_layout(l->renderer, window, &l->front);
     if (!allocate_frame(l)) {
         fprintf(stderr, "stunt-sdl3: cannot allocate %dx%d frame\n", l->front.width, l->front.height);

@@ -7694,6 +7694,7 @@ struct FilmRenderer {
     Vr *vr;
     GLuint textures[256];
     GLuint panel;
+    int pointer_hand;
     GLuint target, color, depth;
     int target_width, target_height, max_size;
     Menu menu;
@@ -7730,6 +7731,7 @@ FilmRenderer *film_renderer_open(const char *directory, bool vr,
             film_renderer_close(r);
             return NULL;
         }
+        vr_enable_pointer(r->vr);
         fprintf(stderr, "stunt-sdl3: VR: %s\n", vr_description(r->vr));
     }
     glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &r->max_size);
@@ -7879,11 +7881,63 @@ static void draw_guest_panel(FilmRenderer *r, const VrEye *eye)
     glUniform1i(r->gl.textured, 0);
 }
 
+/* Intersect the OpenXR aim ray with the very same plane used by panel_mvp.
+ * The panel's origin is bottom left, the guest cursor's is top left. */
+static LivePointer panel_hit(const VrRay *ray)
+{
+    if (ray->direction[2] >= 0)
+        return (LivePointer){0};
+    float t = (-PANEL_DISTANCE_M - ray->origin[2]) / ray->direction[2];
+    float u = 0.5f + (ray->origin[0] + t * ray->direction[0]) / PANEL_WIDTH_M;
+    float v = 0.5f - (ray->origin[1] + t * ray->direction[1]) * PANEL_W /
+                     (PANEL_WIDTH_M * PANEL_H);
+    if (!(t > 0 && u >= 0 && u < 1 && v >= 0 && v < 1))
+        return (LivePointer){0};
+    return (LivePointer){.hit = true, .pressed = ray->pressed, .u = u, .v = v};
+}
+
+/* The guest panel matrix is still bound. Its x/y units are panel pixels,
+ * while its z axis is in metres relative to the screen. */
+static void draw_laser(const VrRay *ray, LivePointer hit)
+{
+    float scale = PANEL_W / PANEL_WIDTH_M;
+    float x = hit.u * PANEL_W, y = (1 - hit.v) * PANEL_H;
+    float line[][3] = {
+        {PANEL_W / 2 + scale * ray->origin[0], PANEL_H / 2 + scale * ray->origin[1],
+         PANEL_DISTANCE_M + ray->origin[2]},
+        {x, y, 0},
+    };
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, line);
+    glDisableVertexAttribArray(1);
+    glVertexAttrib3f(1, 1, 0.15f, 0.1f);
+    glDrawArrays(GL_LINES, 0, 2);
+    glEnableVertexAttribArray(1);
+    float dot[12 * 6];
+    int n = push_quad(dot, 0, 12, x - 6, y - 6, 12, 12, 1, 1, 1);
+    n = push_quad(dot, n, 12, x - 4, y - 4, 8, 8, 1, hit.pressed ? 0.7f : 0, 0);
+    draw_tris(dot, n);
+}
+
 static void draw_headset(FilmRenderer *r, const uint8_t *panel,
-                         const Scene *scene, const float *view)
+                         const Scene *scene, const float *view, LivePointer *pointer)
 {
     VrEye xr[2];
     if (panel && r->vr && vr_begin_frame(r->vr, xr) == VR_RENDER) {
+        VrRay rays[2];
+        if (pointer) {
+            vr_pointers(r->vr, rays);
+            int hand = r->pointer_hand;
+            LivePointer current = panel_hit(&rays[hand]);
+            LivePointer other = panel_hit(&rays[1 - hand]);
+            if (other.hit && (!current.hit || (other.pressed && !current.pressed))) {
+                r->pointer_hand = 1 - hand;
+                current = other;
+            }
+            /* Leaving the screen releases the mouse, but keeping the
+             * trigger held must not click again on re-entry. */
+            current.pressed = rays[r->pointer_hand].pressed;
+            *pointer = current;
+        }
         if (!r->panel) {
             glGenTextures(1, &r->panel);
             glBindTexture(GL_TEXTURE_2D, r->panel);
@@ -7910,20 +7964,23 @@ static void draw_headset(FilmRenderer *r, const uint8_t *panel,
                 glEnableVertexAttribArray(1);
             }
             draw_guest_panel(r, &xr[e]);
+            if (pointer && pointer->hit)
+                draw_laser(&rays[r->pointer_hand], *pointer);
         }
         vr_end_frame(r->vr);
     }
 }
 
-bool film_renderer_screen(FilmRenderer *r, const uint8_t *panel)
+bool film_renderer_screen(FilmRenderer *r, const uint8_t *panel, LivePointer *pointer)
 {
-    draw_headset(r, panel, NULL, NULL);
+    *pointer = (LivePointer){0};
+    draw_headset(r, panel, NULL, NULL, pointer);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     return glGetError() == GL_NO_ERROR;
 }
 
 bool film_renderer_draw(FilmRenderer *r, const LiveView *v,
-                        const uint8_t *panel, uint8_t *rgba)
+                        const uint8_t *panel, uint8_t *rgba, LivePointer *pointer)
 {
     SceneObject objects[LIVE_OBJECTS] = {0};
     for (unsigned i = 0; i < v->count; ++i) {
@@ -7955,7 +8012,7 @@ bool film_renderer_draw(FilmRenderer *r, const LiveView *v,
     int w = v->width, h = v->row_end - v->row_start;
     Scene scene = build_scene(objects, v->count, v->eye, runtime, eye.x, eye.y, eye.z,
                               (v->bottom + 1 - v->top) / (fy * h), &grade, r->wire, 1, r->textures);
-    draw_headset(r, panel, &scene, view);
+    draw_headset(r, panel, &scene, view, r->menu.open ? pointer : NULL);
     /* The desktop cockpit has an asymmetric frustum. Keep its projection
        independent of the headset so the guest panel still lines up. */
     Fov fov = {(-v->side - v->cx) / v->focal, (STUNT_WIDTH + v->side - v->cx) / v->focal,

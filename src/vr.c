@@ -63,6 +63,11 @@ struct Vr {
     char description[640];
     int recenter_pending;
     XrSpace local, head;
+    XrActionSet actions;
+    XrAction aim, select;
+    XrPath hands[2];
+    XrSpace rays[2];
+    int pointer_enabled;
     XrInstance instance;
     XrSystemId system;
     XrSession session;
@@ -475,6 +480,9 @@ void vr_close(Vr *vr)
         if (e->texture)
             glDeleteTextures(1, &e->texture);
     }
+    for (int i = 0; i < 2; ++i)
+        if (vr->rays[i])
+            xrDestroySpace(vr->rays[i]);
     if (vr->head)
         xrDestroySpace(vr->head);
     if (vr->local && vr->local != vr->space)
@@ -483,6 +491,8 @@ void vr_close(Vr *vr)
         xrDestroySpace(vr->space);
     if (vr->session != XR_NULL_HANDLE)
         xrDestroySession(vr->session);
+    if (vr->actions)
+        xrDestroyActionSet(vr->actions);
     if (vr->instance != XR_NULL_HANDLE)
         xrDestroyInstance(vr->instance);
     free(vr);
@@ -533,6 +543,125 @@ static void quat_matrix(const XrQuaternionf *q, float m[9])
     m[0] = 1 - 2 * (y * y + z * z); m[1] = 2 * (x * y - z * w);     m[2] = 2 * (x * z + y * w);
     m[3] = 2 * (x * y + z * w);     m[4] = 1 - 2 * (x * x + z * z); m[5] = 2 * (y * z - x * w);
     m[6] = 2 * (x * z - y * w);     m[7] = 2 * (y * z + x * w);     m[8] = 1 - 2 * (x * x + y * y);
+}
+
+static XrPath input_path(Vr *vr, const char *path)
+{
+    XrPath result;
+    return XR_SUCCEEDED(xrStringToPath(vr->instance, path, &result)) ? result : XR_NULL_PATH;
+}
+
+static int suggest_pointer(Vr *vr, const char *profile, const char *button)
+{
+    XrActionSuggestedBinding bindings[4];
+    for (int i = 0; i < 2; ++i) {
+        const char *hand = i ? "/user/hand/right" : "/user/hand/left";
+        char path[XR_MAX_PATH_LENGTH];
+        snprintf(path, sizeof path, "%s/input/aim/pose", hand);
+        bindings[2 * i] = (XrActionSuggestedBinding){vr->aim, input_path(vr, path)};
+        snprintf(path, sizeof path, "%s/input/%s", hand, button);
+        bindings[2 * i + 1] = (XrActionSuggestedBinding){vr->select, input_path(vr, path)};
+    }
+    XrInteractionProfileSuggestedBinding info = {
+        .type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING,
+        .interactionProfile = input_path(vr, profile),
+        .countSuggestedBindings = 4, .suggestedBindings = bindings,
+    };
+    return XR_SUCCEEDED(xrSuggestInteractionProfileBindings(vr->instance, &info));
+}
+
+void vr_enable_pointer(Vr *vr)
+{
+    if (vr->sim)
+        return;
+    XrActionSetCreateInfo set = {
+        .type = XR_TYPE_ACTION_SET_CREATE_INFO,
+        .actionSetName = "screen", .localizedActionSetName = "Virtual screen",
+    };
+    XrResult result = xrCreateActionSet(vr->instance, &set, &vr->actions);
+    if (XR_FAILED(result))
+        goto fail;
+    vr->hands[0] = input_path(vr, "/user/hand/left");
+    vr->hands[1] = input_path(vr, "/user/hand/right");
+    XrActionCreateInfo aim = {
+        .type = XR_TYPE_ACTION_CREATE_INFO, .actionType = XR_ACTION_TYPE_POSE_INPUT,
+        .actionName = "aim", .localizedActionName = "Point at screen",
+        .countSubactionPaths = 2, .subactionPaths = vr->hands,
+    };
+    XrActionCreateInfo click = {
+        .type = XR_TYPE_ACTION_CREATE_INFO, .actionType = XR_ACTION_TYPE_BOOLEAN_INPUT,
+        .actionName = "click", .localizedActionName = "Left mouse button",
+        .countSubactionPaths = 2, .subactionPaths = vr->hands,
+    };
+    result = xrCreateAction(vr->actions, &aim, &vr->aim);
+    if (XR_FAILED(result))
+        goto fail;
+    result = xrCreateAction(vr->actions, &click, &vr->select);
+    if (XR_FAILED(result))
+        goto fail;
+    int supported = suggest_pointer(vr, "/interaction_profiles/khr/simple_controller", "select/click");
+    supported |= suggest_pointer(vr, "/interaction_profiles/oculus/touch_controller", "trigger/value");
+    supported |= suggest_pointer(vr, "/interaction_profiles/valve/index_controller", "trigger/click");
+    supported |= suggest_pointer(vr, "/interaction_profiles/htc/vive_controller", "trigger/click");
+    supported |= suggest_pointer(vr, "/interaction_profiles/microsoft/motion_controller", "trigger/value");
+    if (!supported) {
+        fprintf(stderr, "OpenXR: no supported pointer profile\n");
+        return;
+    }
+    for (int i = 0; i < 2; ++i) {
+        XrActionSpaceCreateInfo space = {
+            .type = XR_TYPE_ACTION_SPACE_CREATE_INFO, .action = vr->aim,
+            .subactionPath = vr->hands[i], .poseInActionSpace.orientation.w = 1,
+        };
+        result = xrCreateActionSpace(vr->session, &space, &vr->rays[i]);
+        if (XR_FAILED(result))
+            goto fail;
+    }
+    XrSessionActionSetsAttachInfo attach = {
+        .type = XR_TYPE_SESSION_ACTION_SETS_ATTACH_INFO,
+        .countActionSets = 1, .actionSets = &vr->actions,
+    };
+    result = xrAttachSessionActionSets(vr->session, &attach);
+    if (XR_FAILED(result))
+        goto fail;
+    vr->pointer_enabled = 1;
+    return;
+fail:
+    xr_fail(vr, "controller setup", result);
+}
+
+void vr_pointers(Vr *vr, VrRay rays[2])
+{
+    memset(rays, 0, 2 * sizeof *rays);
+    if (!vr->pointer_enabled)
+        return;
+    XrActiveActionSet active = {vr->actions, XR_NULL_PATH};
+    XrActionsSyncInfo sync = {
+        .type = XR_TYPE_ACTIONS_SYNC_INFO, .countActiveActionSets = 1, .activeActionSets = &active,
+    };
+    if (xrSyncActions(vr->session, &sync) != XR_SUCCESS)
+        return;
+    for (int i = 0; i < 2; ++i) {
+        XrActionStateGetInfo get = {
+            .type = XR_TYPE_ACTION_STATE_GET_INFO, .action = vr->aim, .subactionPath = vr->hands[i],
+        };
+        XrActionStatePose pose = {.type = XR_TYPE_ACTION_STATE_POSE};
+        XrSpaceLocation loc = {.type = XR_TYPE_SPACE_LOCATION};
+        XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_VALID_BIT |
+                                     XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+        if (XR_FAILED(xrGetActionStatePose(vr->session, &get, &pose)) || !pose.isActive ||
+            XR_FAILED(xrLocateSpace(vr->rays[i], vr->space, vr->display_time, &loc)) ||
+            (loc.locationFlags & valid) != valid)
+            continue;
+        float m[9];
+        quat_matrix(&loc.pose.orientation, m);
+        XrVector3f p = loc.pose.position;
+        rays[i] = (VrRay){.origin = {p.x, p.y, p.z}, .direction = {-m[2], -m[5], -m[8]}};
+        get.action = vr->select;
+        XrActionStateBoolean click = {.type = XR_TYPE_ACTION_STATE_BOOLEAN};
+        if (XR_SUCCEEDED(xrGetActionStateBoolean(vr->session, &get, &click)))
+            rays[i].pressed = click.isActive && click.currentState;
+    }
 }
 
 /* Start in unmodified LOCAL. Only an explicit user request moves the

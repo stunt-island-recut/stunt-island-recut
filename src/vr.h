@@ -50,6 +50,16 @@ void vr_end_frame(Vr *vr);
  * headset shows both eyes side by side. */
 void vr_mirror(Vr *vr, int x, int y, int w, int h);
 
+/* Enable before the session starts. Sample during VR_RENDER, in the
+ * same space and at the same predicted display time as the eyes.
+ * Inactive hands have a zero direction. */
+typedef struct {
+    float origin[3], direction[3];
+    int pressed;
+} VrRay;
+void vr_enable_pointer(Vr *vr);
+void vr_pointers(Vr *vr, VrRay rays[2]);
+
 void vr_recenter(Vr *vr);
 /* The runtime asked the program to quit. */
 int vr_exit_requested(const Vr *vr);

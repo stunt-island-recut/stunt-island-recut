@@ -27,9 +27,13 @@ typedef struct FilmRenderer FilmRenderer;
    Release it there before closing on the main thread. */
 FilmRenderer *film_renderer_open(const char *directory, bool vr,
                                  const uint8_t *image, size_t size, uint16_t ss);
-bool film_renderer_screen(FilmRenderer *renderer, const uint8_t *panel);
+typedef struct {
+    bool hit, pressed;
+    float u, v;
+} LivePointer;
+bool film_renderer_screen(FilmRenderer *renderer, const uint8_t *panel, LivePointer *pointer);
 bool film_renderer_draw(FilmRenderer *renderer, const LiveView *view,
-                        const uint8_t *panel, uint8_t *rgba);
+                        const uint8_t *panel, uint8_t *rgba, LivePointer *pointer);
 /* The main thread edits settings between draws. */
 bool film_menu_open(const FilmRenderer *renderer);
 bool film_menu_event(FilmRenderer *renderer, SDL_Window *window, const SDL_Event *event);

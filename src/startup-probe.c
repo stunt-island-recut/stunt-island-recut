@@ -83,7 +83,7 @@ typedef struct {
     uint8_t joystick_buttons, menu_buttons;
     uint16_t mouse_buttons, mouse_clicks;
     float mouse_dx, mouse_dy, mouse_x, mouse_y;
-    bool absolute_mouse, mouse_position_pending;
+    bool absolute_mouse, mouse_position_pending, vr_left, vr_trigger;
     uint16_t cursor_x;
     uint16_t mouse_min_x, mouse_max_x, mouse_min_y, mouse_max_y;
     uint16_t mouse_presses[3], mouse_releases[3];
@@ -158,6 +158,7 @@ static void toggle_speed(Trace *trace)
 
 static void clear_mouse_input(Trace *trace)
 {
+    trace->vr_left = false;
     trace->mouse_buttons = trace->mouse_clicks = 0;
     trace->mouse_dx = trace->mouse_dy = 0;
     SDL_zeroa(trace->mouse_presses);
@@ -602,6 +603,45 @@ static void mouse_event(Trace *trace, SDL_Event *event)
     }
 }
 
+/* Keep the controller button separate so losing tracking or leaving
+   the panel releases it without cancelling a physical mouse press. */
+static void controller_mouse(Trace *trace, LivePointer pointer)
+{
+    bool down = pointer.hit && pointer.pressed;
+    bool click = down && !trace->vr_trigger;
+    trace->vr_trigger = pointer.pressed;
+    if (trace->vr_left && !down) {
+        trace->vr_left = false;
+        ++trace->mouse_releases[0];
+    }
+    if (!pointer.hit)
+        return;
+
+    if (live_menu_open(trace->live)) {
+        /* The renderer menu takes SDL window coordinates in a 4:3 frame. */
+        int w, h;
+        if (!SDL_GetWindowSize(trace->window, &w, &h))
+            return;
+        float unit = SDL_min(w / 4.f, h / 3.f);
+        float x = w / 2.f + (pointer.u - 0.5f) * 4 * unit;
+        float y = h / 2.f + (pointer.v - 0.5f) * 3 * unit;
+        SDL_Event event = {.motion = {.type = SDL_EVENT_MOUSE_MOTION, .x = x, .y = y}};
+        if (click)
+            event.button = (SDL_MouseButtonEvent){.type = SDL_EVENT_MOUSE_BUTTON_DOWN,
+                                                  .button = SDL_BUTTON_LEFT, .x = x, .y = y};
+        handle_menu(trace, &event);
+        return;
+    }
+    trace->mouse_x = (int)(pointer.u * STUNT_WIDTH);
+    trace->mouse_y = (int)(pointer.v * STUNT_HEIGHT);
+    trace->mouse_position_pending = trace->absolute_mouse;
+    if (click) {
+        trace->vr_left = true;
+        trace->mouse_clicks |= 1;
+        ++trace->mouse_presses[0];
+    }
+}
+
 /* The game has already saved the relative mickeys for other controls.
    Substitute cursor movement before its axis locks and redraw checks. */
 static void move_game_cursor(uc_engine *cpu, uint64_t address, uint32_t size,
@@ -678,7 +718,7 @@ static bool mouse_interrupt(Trace *trace, DosRegs *r)
         r->bx = 3;
         return true;
     case 3:
-        r->bx = trace->mouse_buttons;
+        r->bx = trace->mouse_buttons | trace->vr_left;
         if (trace->editor) {
             /* Keep a press visible if SDL delivered both events in one poll. */
             r->bx |= trace->mouse_clicks;
@@ -702,7 +742,7 @@ static bool mouse_interrupt(Trace *trace, DosRegs *r)
     case 6: {
         unsigned button = r->bx;
         unsigned function = r->ax;
-        r->ax = trace->mouse_buttons | trace->mouse_clicks;
+        r->ax = trace->mouse_buttons | trace->vr_left | trace->mouse_clicks;
         trace->mouse_clicks = 0;
         uint16_t *counts = function == 5 ? trace->mouse_presses : trace->mouse_releases;
         r->bx = button < 3 ? counts[button] : 0;
@@ -1195,6 +1235,9 @@ static void show_frame(Trace *trace, uc_engine *cpu)
     }
     /* Static menus still need a fresh headset pose. */
     bool ok = stunt_video_set_palette(&trace->video, trace->palette);
+    LivePointer pointer;
+    if (live_pointer(trace->live, &pointer))
+        controller_mouse(trace, pointer);
     if (ok && vga && trace->enhanced)
         live_screen(trace->live, indices, trace->video.colors);
     if (ok && !trace->palette_changed && !trace->redraw &&
