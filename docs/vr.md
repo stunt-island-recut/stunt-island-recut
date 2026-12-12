@@ -5,6 +5,11 @@
 not involved. The film player draws the island and the models
 itself, so the second eye needs no help from `STUNT.EXE`.
 
+Both `stunt-sdl3` and `stunt-film` start in the OpenXR runtime’s LOCAL
+space. Use the runtime to set your preferred seated position. Recenter
+VR in the game or R in the film player places the origin at the headset’s
+current position and uses its horizontal heading for this session.
+
 ## Desktop stereo
 
 ```sh

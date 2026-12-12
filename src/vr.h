@@ -8,9 +8,8 @@
  * window shows a mirror. A simulated headset draws the same way with a
  * fixed pose and no runtime, for captures and tests.
  *
- * OpenXR axes: x right, y up, z backward, metres. The seat is the
- * reference space turned about the vertical and moved so that it is
- * where the head was, looking level, when the view was last centered. */
+ * OpenXR axes: x right, y up, z backward, metres. The seat starts in
+ * OpenXR LOCAL. Explicit recentering places it at VIEW with yaw only. */
 
 typedef struct Vr Vr;
 

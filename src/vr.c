@@ -61,13 +61,8 @@ struct Vr {
     BlitFramebuffer blit;
     Eye eye[2];
     char description[640];
-    float seat_yaw;
-    float origin[3];
     int recenter_pending;
-    /* Rendered frames left that center the view again. The first
-     * poses can come before the tracking settles, with the runtime's
-     * own forward instead of the head's. */
-    int settle_frames;
+    XrSpace local, head;
     XrInstance instance;
     XrSystemId system;
     XrSession session;
@@ -354,6 +349,14 @@ static int open_runtime(Vr *vr, const char *app_name)
         return 0;
     }
 
+    vr->local = vr->space;
+    rsci.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+    r = xrCreateReferenceSpace(vr->session, &rsci, &vr->head);
+    if (XR_FAILED(r)) {
+        xr_fail(vr, "xrCreateReferenceSpace(VIEW)", r);
+        return 0;
+    }
+
     /* The palette's colors are sRGB values and are written as they
      * are, with GL_FRAMEBUFFER_SRGB off. */
     r = xrEnumerateSwapchainFormats(vr->session, 0, &n, NULL);
@@ -435,8 +438,6 @@ Vr *vr_open(const char *app_name, int simulate)
         free(vr);
         return NULL;
     }
-    vr->recenter_pending = 1;
-    vr->settle_frames = 90;
     vr->sim = simulate;
     if (simulate) {
         for (int i = 0; i < 2; i++) {
@@ -474,6 +475,10 @@ void vr_close(Vr *vr)
         if (e->texture)
             glDeleteTextures(1, &e->texture);
     }
+    if (vr->head)
+        xrDestroySpace(vr->head);
+    if (vr->local && vr->local != vr->space)
+        xrDestroySpace(vr->local);
     if (vr->space != XR_NULL_HANDLE)
         xrDestroySpace(vr->space);
     if (vr->session != XR_NULL_HANDLE)
@@ -530,32 +535,39 @@ static void quat_matrix(const XrQuaternionf *q, float m[9])
     m[6] = 2 * (x * z - y * w);     m[7] = 2 * (y * z + x * w);     m[8] = 1 - 2 * (x * x + y * y);
 }
 
-/* The orientation midway between the eyes, which differ by a few
- * degrees on headsets with canted displays. */
-static void midway(const float a[9], const float b[9], float out[9])
+/* Start in unmodified LOCAL. Only an explicit user request moves the
+ * origin. Always measure VIEW against the original LOCAL so repeated
+ * resets do not accumulate offsets or depend on the eye geometry. */
+static void recenter(Vr *vr)
 {
-    float z[3], y[3], x[3];
-    for (int r = 0; r < 3; r++) {
-        z[r] = a[r * 3 + 2] + b[r * 3 + 2];
-        y[r] = a[r * 3 + 1] + b[r * 3 + 1];
+    XrSpaceLocation head = {.type = XR_TYPE_SPACE_LOCATION};
+    XrSpaceLocationFlags valid = XR_SPACE_LOCATION_POSITION_VALID_BIT |
+                                 XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    if (XR_FAILED(xrLocateSpace(vr->head, vr->local, vr->display_time, &head)) ||
+        (head.locationFlags & valid) != valid)
+        return;
+
+    float m[9];
+    quat_matrix(&head.pose.orientation, m);
+    float yaw = atan2f(m[2], m[8]);
+    XrReferenceSpaceCreateInfo info = {
+        .type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO,
+        .referenceSpaceType = XR_REFERENCE_SPACE_TYPE_LOCAL,
+        .poseInReferenceSpace = {
+            .position = head.pose.position,
+            .orientation = {.y = sinf(yaw / 2), .w = cosf(yaw / 2)},
+        },
+    };
+    XrSpace space;
+    XrResult result = xrCreateReferenceSpace(vr->session, &info, &space);
+    vr->recenter_pending = 0;
+    if (XR_FAILED(result)) {
+        xr_fail(vr, "recenter", result);
+        return;
     }
-    float zl = sqrtf(z[0] * z[0] + z[1] * z[1] + z[2] * z[2]);
-    for (int r = 0; r < 3; r++)
-        z[r] = zl > 1e-6f ? z[r] / zl : (r == 2);
-    float d = y[0] * z[0] + y[1] * z[1] + y[2] * z[2];
-    for (int r = 0; r < 3; r++)
-        y[r] -= d * z[r];
-    float yl = sqrtf(y[0] * y[0] + y[1] * y[1] + y[2] * y[2]);
-    for (int r = 0; r < 3; r++)
-        y[r] = yl > 1e-6f ? y[r] / yl : (r == 1);
-    x[0] = y[1] * z[2] - y[2] * z[1];
-    x[1] = y[2] * z[0] - y[0] * z[2];
-    x[2] = y[0] * z[1] - y[1] * z[0];
-    for (int r = 0; r < 3; r++) {
-        out[r * 3] = x[r];
-        out[r * 3 + 1] = y[r];
-        out[r * 3 + 2] = z[r];
-    }
+    if (vr->space != vr->local)
+        xrDestroySpace(vr->space);
+    vr->space = space;
 }
 
 static void sim_eyes(VrEye eye[2])
@@ -596,6 +608,8 @@ int vr_begin_frame(Vr *vr, VrEye eye[2])
         return VR_IDLE;
     vr->frame_begun = 1;
     vr->display_time = fs.predictedDisplayTime;
+    if (vr->recenter_pending && fs.shouldRender)
+        recenter(vr);
     XrViewLocateInfo li = {.type = XR_TYPE_VIEW_LOCATE_INFO};
     li.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
     li.displayTime = vr->display_time;
@@ -606,48 +620,18 @@ int vr_begin_frame(Vr *vr, VrEye eye[2])
     vr->views[1] = (XrView){.type = XR_TYPE_VIEW};
     if (!fs.shouldRender ||
         XR_FAILED(xrLocateViews(vr->session, &li, &vs, 2, &n, vr->views)) || n != 2 ||
-        !(vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT)) {
+        !(vs.viewStateFlags & XR_VIEW_STATE_ORIENTATION_VALID_BIT) ||
+        !(vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT)) {
         end_frame(vr, 0);
         return VR_SKIP;
     }
-    float pose[2][9], at[2][3];
-    for (int i = 0; i < 2; i++) {
-        quat_matrix(&vr->views[i].pose.orientation, pose[i]);
-        at[i][0] = vr->views[i].pose.position.x;
-        at[i][1] = vr->views[i].pose.position.y;
-        at[i][2] = vr->views[i].pose.position.z;
-    }
-    int tracked = (vs.viewStateFlags & XR_VIEW_STATE_POSITION_VALID_BIT) != 0;
-    if (vr->settle_frames > 0) {
-        vr->settle_frames--;
-        vr->recenter_pending = 1;
-    }
-    if (vr->recenter_pending) {
-        float head[9];
-        midway(pose[0], pose[1], head);
-        /* The head's z axis, backward, projected on the floor. */
-        vr->seat_yaw = atan2f(head[2], head[8]);
-        for (int r = 0; r < 3; r++)
-            vr->origin[r] = tracked ? (at[0][r] + at[1][r]) * 0.5f : 0.f;
-        vr->recenter_pending = 0;
-    }
-    /* The seat is the reference space turned by seat_yaw about y.
-     * Into the seat is the transpose of that turn. */
-    float c = cosf(vr->seat_yaw), s = sinf(vr->seat_yaw);
     for (int i = 0; i < 2; i++) {
         VrEye *e = &eye[i];
-        for (int col = 0; col < 3; col++) {
-            float x = pose[i][col], y = pose[i][3 + col], z = pose[i][6 + col];
-            e->rot[col] = c * x - s * z;
-            e->rot[3 + col] = y;
-            e->rot[6 + col] = s * x + c * z;
-        }
-        float d[3];
-        for (int r = 0; r < 3; r++)
-            d[r] = tracked ? at[i][r] - vr->origin[r] : at[i][r] - (at[0][r] + at[1][r]) * 0.5f;
-        e->pos[0] = c * d[0] - s * d[2];
-        e->pos[1] = d[1];
-        e->pos[2] = s * d[0] + c * d[2];
+        const XrPosef *pose = &vr->views[i].pose;
+        quat_matrix(&pose->orientation, e->rot);
+        e->pos[0] = pose->position.x;
+        e->pos[1] = pose->position.y;
+        e->pos[2] = pose->position.z;
         e->tan_left = tanf(vr->views[i].fov.angleLeft);
         e->tan_right = tanf(vr->views[i].fov.angleRight);
         e->tan_down = tanf(vr->views[i].fov.angleDown);
