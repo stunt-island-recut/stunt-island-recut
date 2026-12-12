@@ -883,9 +883,12 @@ static bool schedule_irq(Trace *trace, uc_engine *cpu, uint64_t now, uint64_t ad
 
 static bool update_bios_ticks(Trace *trace, uc_engine *cpu, uint64_t now)
 {
-    uint32_t ticks = (uint32_t)((now / SDL_NS_PER_MS) * 1193182 /
-                                (65536 * UINT64_C(1000)));
-    if (ticks != trace->bios_ticks) {
+    uint32_t target = (uint32_t)((now / SDL_NS_PER_MS) * 1193182 /
+                                 (65536 * UINT64_C(1000)));
+    if (target != trace->bios_ticks) {
+        /* The joystick probe waits for exactly three BIOS ticks. After a
+           host stall, let the guest observe each tick as it catches up. */
+        uint32_t ticks = trace->bios_ticks + 1;
         uint8_t bytes[4] = { (uint8_t)ticks, (uint8_t)(ticks >> 8),
                              (uint8_t)(ticks >> 16), (uint8_t)(ticks >> 24) };
         trace->error = uc_mem_write(cpu, 0x46c, bytes, sizeof(bytes));
@@ -1679,7 +1682,6 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
         .mouse_y = STUNT_HEIGHT / 2,
         .mouse_max_x = STUNT_WIDTH * 2 - 2,
         .mouse_max_y = STUNT_HEIGHT - 1,
-        .clock_real = SDL_GetTicksNS(),
         .speed = 1,
         .frame_period = fps ? SDL_NS_PER_SECOND / fps : 0,
         .enhanced = true,
@@ -1808,7 +1810,9 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
     else if (trace.log_interrupts)
         printf("Unicorn fault marker at context offset %zu\n", fault_marker);
     FaultState fault_state = { &trace, fault_context, fault_marker };
-    uint64_t deadline = SDL_GetTicksNS() + UINT64_C(5000000000);
+    /* Host setup, including shader compilation, precedes the guest clock. */
+    trace.clock_real = SDL_GetTicksNS();
+    uint64_t deadline = trace.clock_real + UINT64_C(5000000000);
     trace.snapshot_deadline = snapshot ? deadline : 0;
     QuickSlot *slot = NULL;
     while (error == UC_ERR_OK) {
