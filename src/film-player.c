@@ -1134,17 +1134,18 @@ static const char *fragment_src =
     "uniform mediump float u_bri;\n"
     "uniform mediump float u_glow_bri;\n"
     "uniform sampler2D u_bitmap;\n"
-    "uniform bool u_textured;\n"
+    "uniform int u_textured;\n"
     "void main() {\n"
     "  mediump vec3 color = v_color;\n"
-    "  if (u_textured) {\n"
+    "  if (u_textured != 0) {\n"
     "    mediump vec4 pixel = texture2D(u_bitmap, v_color.rg);\n"
+    "    if (u_textured == 2) { gl_FragColor = pixel; return; }\n"
     "    if (pixel.a == 0.0) discard;\n"
     "    color = pixel.rgb;\n"
     "  }\n"
     "#ifdef HAVE_AO\n"
     "  highp float shade = 0.0;\n"
-    "  if (u_ao >= 2 && !u_textured) {\n"
+    "  if (u_ao >= 2 && u_textured == 0) {\n"
     "    highp vec2 uv = (gl_FragCoord.xy - u_rect.xy) / u_rect.zw;\n"
     "    highp vec3 p = position(uv, v_depth);\n"
     "    highp vec3 n = normalize(cross(dFdx(p), dFdy(p)));\n"
@@ -1154,7 +1155,7 @@ static const char *fragment_src =
     "    }\n"
     "    shade = filteredAO(uv, p, n);\n"
     "  }\n"
-    "  if ((u_ao == 1 || u_ao == 2) && u_textured) discard;\n"
+    "  if ((u_ao == 1 || u_ao == 2) && u_textured != 0) discard;\n"
     "  if (u_ao == 1) {\n"
     "    highp float depth = min(v_depth / 16384.0, 0.99999);\n"
     "    highp vec3 enc = fract(depth * vec3(1.0, 255.0, 65025.0));\n"
@@ -1187,7 +1188,7 @@ static const char *fragment_src =
     "    }\n"
     "  }\n"
     "#ifdef HAVE_AO\n"
-    "  if (u_ao == 3 && !u_textured)\n"
+    "  if (u_ao == 3 && u_textured == 0)\n"
     "    rgb *= 1.0 - shade * (1.0 - v_glow);\n"
     "#endif\n"
     "  if (u_haze_mode > 0.5) {\n"
@@ -7694,6 +7695,7 @@ struct FilmRenderer {
     Vr *vr;
     GLuint textures[256];
     GLuint panel;
+    uint8_t panel_pixels[STUNT_FRAME_BYTES * 4];
     int pointer_hand;
     GLuint target, color, depth;
     int target_width, target_height, max_size;
@@ -7862,6 +7864,30 @@ void film_renderer_close(FilmRenderer *r)
     free(r);
 }
 
+/* Tracking refreshes even on a static menu. Keep the mip chain until
+ * the image changes and share it between the two eye projections. */
+static void update_panel(FilmRenderer *r, const uint8_t *pixels)
+{
+    if (r->panel && !memcmp(r->panel_pixels, pixels, sizeof r->panel_pixels))
+        return;
+    if (!r->panel) {
+        glGenTextures(1, &r->panel);
+        glBindTexture(GL_TEXTURE_2D, r->panel);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, STUNT_WIDTH, STUNT_HEIGHT, 0,
+                     GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    } else {
+        glBindTexture(GL_TEXTURE_2D, r->panel);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, STUNT_WIDTH, STUNT_HEIGHT,
+                        GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+    }
+    glGenerateMipmap(GL_TEXTURE_2D);
+    memcpy(r->panel_pixels, pixels, sizeof r->panel_pixels);
+}
+
 /* Seat-fixed guest art. The transparent opening reveals the independently
  * projected world, so head movement never moves the instruments. */
 static void draw_guest_panel(FilmRenderer *r, const VrEye *eye)
@@ -7873,11 +7899,17 @@ static void draw_guest_panel(FilmRenderer *r, const VrEye *eye)
     float pm[16];
     panel_mvp(pm, eye);
     glUniformMatrix4fv(r->gl.mvp, 1, GL_FALSE, pm);
-    glUniform1i(r->gl.textured, 1);
+    /* Panel texels are opaque VGA colors or transparent black. Filtering
+     * gives premultiplied coverage at cockpit and glyph edges. Use the
+     * sampled RGBA directly, bypassing the scene's cutout and grading. */
+    glUniform1i(r->gl.textured, 2);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glBindTexture(GL_TEXTURE_2D, r->panel);
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof quad[0], quad[0]);
     glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof quad[0], quad[0] + 3);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glDisable(GL_BLEND);
     glUniform1i(r->gl.textured, 0);
 }
 
@@ -7938,17 +7970,7 @@ static void draw_headset(FilmRenderer *r, const uint8_t *panel,
             current.pressed = rays[r->pointer_hand].pressed;
             *pointer = current;
         }
-        if (!r->panel) {
-            glGenTextures(1, &r->panel);
-            glBindTexture(GL_TEXTURE_2D, r->panel);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        }
-        glBindTexture(GL_TEXTURE_2D, r->panel);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, STUNT_WIDTH, STUNT_HEIGHT, 0,
-                     GL_RGBA, GL_UNSIGNED_BYTE, panel);
+        update_panel(r, panel);
         for (int e = 0; e < 2; ++e) {
             if (scene) {
                 draw_xr_eye(&r->gl, r->vr, e, &xr[e], scene, view, 1.f);
