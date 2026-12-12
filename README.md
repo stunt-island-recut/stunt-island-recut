@@ -128,7 +128,10 @@ original pixels. It slows emulation by roughly a quarter to a half. See
 `--wide` fills the pillarbox beside full-width 3D views with more of
 the scene when the window is wider than 4:3. It opens at 16:9 and
 follows the window's aspect up to 95 extra columns per side. Menus and
-2D screens keep their black sides. With `--hires`, the strips are
+2D screens keep their black sides. In both `--wide` and desktop `--gl`
+Full mode, the Pitts Special, Cessna 172, Piper Cherokee and V-35 Bonanza
+have extended dashboard padding and side panels. The original instruments
+stay centered. With `--hires`, the strips are
 drawn at the same scale. F10 switches between the enhanced view (`--hires` or `--wide`) and
 the original frame. See
 [Widescreen side passes](docs/REVERSE_ENGINEERING.md#widescreen-side-passes).

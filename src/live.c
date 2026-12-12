@@ -1,5 +1,6 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
+#include "cockpit.h"
 #include "live.h"
 #include "scene.h"
 #include "signature.h"
@@ -39,6 +40,7 @@ struct Live {
     uint8_t *panel, *rgba;
     uint32_t *frame;
     size_t capacity;
+    uint32_t scheme[16];
     uint32_t overlay[STUNT_FRAME_BYTES], next[STUNT_FRAME_BYTES];
 };
 
@@ -266,6 +268,7 @@ static bool capture_overlay(Live *l, const uint8_t *palette)
     if ((embedded_view(&l->front) && uc_mem_read(l->cpu, 0xa0000, indices, sizeof indices)) ||
         !stunt_video_set_palette(&video, palette))
         return false;
+    memcpy(l->scheme, video.colors + 240, sizeof l->scheme);
     make_overlay(l, l->overlay, indices, video.colors, true);
     if (l->panel) {
         for (int i = 0; i < STUNT_FRAME_BYTES; ++i) {
@@ -328,7 +331,8 @@ static void compose_pixels(Live *l)
 {
     const LiveView *v = &l->front;
     /* Keep cockpit art and text on the original pixel grid, centered
-       between the extra columns. Only the world fills the side strips. */
+       between the extra columns. */
+    bool light = v->side && cockpit_light(NULL, 1, l->front_hud.pixels);
     int logical = STUNT_WIDTH + 2 * v->side;
     for (int y = 0; y < v->height; ++y) {
         int t = y * STUNT_HEIGHT / v->height;
@@ -339,6 +343,12 @@ static void compose_pixels(Live *l)
         for (int x = 0; x < v->width; ++x) {
             int u = (int)((int64_t)x * logical / v->width) - v->side;
             uint32_t color = (unsigned)u < STUNT_WIDTH ? overlay[u] : 0;
+            if (light && (unsigned)u >= STUNT_WIDTH) {
+                int d = u < 0 ? -u : u - STUNT_WIDTH + 1;
+                uint8_t ink = cockpit_light_pixel(d, t);
+                if (ink)
+                    color = l->scheme[ink - 240];
+            }
             if (!color && row) {
                 const uint8_t *p = row + 4 * x;
                 color = 0xff000000u | p[0] << 16 | p[1] << 8 | p[2];
@@ -355,7 +365,9 @@ LiveFrame live_compose(Live *l, const uint8_t *indices, const uint32_t *colors)
     if (!l->visible)
         return (LiveFrame){STUNT_WIDTH, STUNT_HEIGHT, 0, l->next};
     /* Mouse, menu or palette updates can also arrive between flips. */
-    if (memcmp(l->next, l->overlay, sizeof l->overlay)) {
+    if (memcmp(l->next, l->overlay, sizeof l->overlay) ||
+        memcmp(l->scheme, colors + 240, sizeof l->scheme)) {
+        memcpy(l->scheme, colors + 240, sizeof l->scheme);
         memcpy(l->overlay, l->next, sizeof l->overlay);
         compose_pixels(l);
     }

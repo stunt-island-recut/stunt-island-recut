@@ -1,5 +1,6 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
 
+#include "cockpit.h"
 #include "wide.h"
 #include "scene.h"
 
@@ -335,6 +336,7 @@ void wide_compose(const Wide *wide, const uint8_t *center, uint8_t *out)
     const Strips *frame = &wide->frame;
     size_t k = (size_t)wide->scale;
     size_t side = (size_t)wide->side * k, width = WIDTH * k, stride = width + 2 * side;
+    bool light = cockpit_light(center, wide->scale, NULL);
     size_t strip_pitch = WIDE_MAX_SIDE * k;
     /* After a resize the strips can be narrower or wider than the frame's
        sides. The left strip stays aligned to the view's left edge. */
@@ -346,14 +348,21 @@ void wide_compose(const Wide *wide, const uint8_t *center, uint8_t *out)
         memset(row, 0, side);
         memcpy(row + side, center + y * width, width);
         memset(row + side + width, 0, side);
-        if (y < first || y >= last)
-            continue;
-        const uint8_t *left = frame->pixels[0] + y * strip_pitch;
-        const uint8_t *right = frame->pixels[1] + y * strip_pitch;
-        if (frame->valid[0])
-            memcpy(row + side - count, left + (size_t)frame->side * k - count, count);
-        if (frame->valid[1])
-            memcpy(row + side + width, right, count);
+        if (y >= first && y < last) {
+            const uint8_t *left = frame->pixels[0] + y * strip_pitch;
+            const uint8_t *right = frame->pixels[1] + y * strip_pitch;
+            if (frame->valid[0])
+                memcpy(row + side - count, left + (size_t)frame->side * k - count, count);
+            if (frame->valid[1])
+                memcpy(row + side + width, right, count);
+        }
+        if (light) {
+            for (size_t x = 0; x < side; ++x) {
+                uint8_t ink = cockpit_light_pixel(x / k + 1, y / k);
+                if (ink)
+                    row[side - x - 1] = row[side + width + x] = ink;
+            }
+        }
     }
 }
 
