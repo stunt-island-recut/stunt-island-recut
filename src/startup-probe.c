@@ -858,7 +858,13 @@ static void acknowledge_irq(Trace *trace, unsigned irq, uint64_t now, uint64_t r
         if (trace->sound.repeat)
             trace->sound_resume = resume;
     } else {
-        trace->pit_deadline = now + trace->pit_period;
+        /* The guest mixer counts PIT ticks between DMA transfers. Keep
+           the timer phase when a present delays delivery, or the mixer
+           falls behind a little more on each frame. Limit catch-up to
+           one BIOS tick after a long stall or system suspend. */
+        trace->pit_deadline += trace->pit_period;
+        if (now > trace->pit_deadline + 65536 * UINT64_C(1000000000) / 1193182)
+            trace->pit_deadline = now + trace->pit_period;
     }
 }
 
