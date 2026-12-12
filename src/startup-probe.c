@@ -7,6 +7,7 @@
 #include "mz.h"
 #include "midi.h"
 #include "hires.h"
+#include "live.h"
 #include "launch.h"
 #include "render.h"
 #include "report.h"
@@ -60,6 +61,7 @@ typedef struct {
     Controls controls;
     FlightPhysics physics;
     Render render;
+    Live *live;
     Hires *hires;
     uint8_t *hires_frame;
     Report *report;
@@ -126,7 +128,7 @@ static uint64_t guest_time(const Trace *trace, uint64_t now)
 static void set_title(Trace *trace)
 {
     char title[128];
-    bool enhancements = trace->hires || trace->wide;
+    bool enhancements = trace->live || trace->hires || trace->wide;
     const char *capture = SDL_GetWindowRelativeMouseMode(trace->window)
                           ? "F12 to release mouse | " : "F12 to capture mouse | ";
     SDL_snprintf(title, sizeof(title), "%s [%sAlt+Enter fullscreen | F11 %s%s]",
@@ -174,6 +176,8 @@ static void set_mouse_capture(Trace *trace, bool capture)
    view is on. */
 static int frame_scale(const Trace *trace)
 {
+    if (trace->live && trace->enhanced)
+        return LIVE_SCALE;
     return trace->hires && trace->enhanced ? hires_scale(trace->hires) : 1;
 }
 
@@ -190,6 +194,17 @@ static void update_side(Trace *trace)
         side = (width * trace->video.display_height / height - STUNT_WIDTH) / 2;
     wide_set_side(trace->wide, side);
     trace->redraw = true;
+}
+
+static bool toggle_view(Trace *trace)
+{
+    if (!trace->live && !trace->wide && !trace->hires)
+        return false;
+    trace->enhanced = !trace->enhanced;
+    trace->redraw = true;
+    update_side(trace);
+    set_title(trace);
+    return true;
 }
 
 static bool start_video(Trace *trace, uc_engine *cpu)
@@ -725,6 +740,16 @@ static bool script_shot(Trace *trace, uc_engine *cpu, const char *path)
     bool ok = uc_mem_read(cpu, 0xa0000, vga, sizeof(vga)) == UC_ERR_OK;
     int width = STUNT_WIDTH, scale = frame_scale(trace);
     const uint8_t *frame = ok ? compose_frame(trace, cpu, vga, &width) : vga;
+    if (ok && trace->live && trace->enhanced) {
+        if (!stunt_video_set_palette(&trace->video, trace->palette))
+            return false;
+        const uint32_t *pixels = live_compose(trace->live, vga, trace->video.colors);
+        SDL_Surface *rgb = SDL_CreateSurfaceFrom(width * scale, STUNT_HEIGHT * scale,
+            SDL_PIXELFORMAT_ARGB8888, (void *)pixels, width * scale * 4);
+        ok = rgb && SDL_SaveBMP(rgb, path);
+        SDL_DestroySurface(rgb);
+        return ok;
+    }
     SDL_Surface *surface = SDL_CreateSurface(width * scale, STUNT_HEIGHT * scale,
                                              SDL_PIXELFORMAT_INDEX8);
     SDL_Palette *palette = surface ? SDL_CreateSurfacePalette(surface) : NULL;
@@ -769,6 +794,8 @@ static void run_script(Trace *trace, uc_engine *cpu, uint64_t now)
         float x, y;
         bool ok = true;
         if (!strcmp(command, "key")) {
+            if (!SDL_strcasecmp(argument, "F10") && toggle_view(trace))
+                continue;
             uint16_t key = script_key(argument);
             ok = key != 0;
             if (ok && trace->controls.active)
@@ -941,12 +968,9 @@ static void present_frame(uc_engine *cpu, uint64_t address, uint32_t size, void 
             continue;
         }
         if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F10 &&
-            (trace->hires || trace->wide)) {
-            if (!event.key.repeat) {
-                trace->enhanced = !trace->enhanced;
-                update_side(trace);
-                set_title(trace);
-            }
+            (trace->live || trace->hires || trace->wide)) {
+            if (!event.key.repeat)
+                toggle_view(trace);
             continue;
         }
         if (!trace->editor && event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F12) {
@@ -1025,6 +1049,8 @@ static void flip_done(uc_engine *cpu, uint64_t address, uint32_t size, void *use
         !wide_in_pass(trace->wide) && !wide_in_live(trace->wide) &&
         !pace_flip(trace, cpu, address))
         return;
+    if (trace->live && live_flip(trace->live, trace->enhanced, trace->palette))
+        trace->redraw = true;
     if (trace->hires)
         hires_flip_done(trace->hires, cpu);
     if (trace->wide && wide_flip_done(trace->wide))
@@ -1051,7 +1077,10 @@ static void show_frame(Trace *trace, uc_engine *cpu)
     trace->display_side = (width - STUNT_WIDTH) / 2;
     if (!stunt_video_resize(&trace->video, trace->renderer, width, frame_scale(trace)) ||
         !stunt_video_set_palette(&trace->video, trace->palette) ||
-        !stunt_video_draw(&trace->video, trace->renderer, frame)) {
+        !(trace->live && trace->enhanced
+            ? stunt_video_draw_rgb(&trace->video, trace->renderer,
+                                   live_compose(trace->live, indices, trace->video.colors))
+            : stunt_video_draw(&trace->video, trace->renderer, frame))) {
         trace->video_failed = true;
         uc_emu_stop(cpu);
         return;
@@ -1532,6 +1561,7 @@ static uc_err quick_load(const QuickSlot *save, uc_engine *cpu, Trace *trace)
     }
 
     SDL_Gamepad *gamepad = trace->gamepad;
+    Live *live = trace->live;
     Hires *hires = trace->hires;
     uint8_t *hires_frame = trace->hires_frame;
     Wide *wide = trace->wide;
@@ -1548,6 +1578,8 @@ static uc_err quick_load(const QuickSlot *save, uc_engine *cpu, Trace *trace)
     *trace = save->guest;
     trace->dos = restored;
     trace->gamepad = gamepad;
+    trace->live = live;
+    live_reset(live);
     trace->hires = hires;
     trace->hires_frame = hires_frame;
     trace->wide = wide;
@@ -1597,7 +1629,7 @@ static int copy_scene_without_failures(uint8_t *data, size_t size)
 static bool run_game(uint8_t *image, const MzEntry *entry, int root,
                      int config_root, int state_root, const char *snapshot, int hires,
                      bool wide, const char *scene, bool editor, unsigned fps,
-                     bool fix_flight)
+                     bool fix_flight, const char *gl_directory, bool vr)
 {
     const char *script = getenv("STUNT_SCRIPT");
     uc_engine *cpu = NULL;
@@ -1706,6 +1738,14 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
                             trace.render.flip_return, trace.render.flip_return);
     if (error == UC_ERR_OK && !editor && !trace.snapshot)
         error = install_absolute_mouse(&trace, cpu, image, entry->image_size, image_address);
+    if (error == UC_ERR_OK && gl_directory) {
+        trace.live = live_create(cpu, image, entry->image_size, image_address, entry->ss,
+                                 &trace.render, gl_directory, vr);
+        if (!trace.live) {
+            fprintf(stderr, "stunt-sdl3: cannot initialize the live GL renderer\n");
+            error = UC_ERR_ARG;
+        }
+    }
     if (error == UC_ERR_OK && hires) {
         trace.hires = hires_create(cpu, image, entry->image_size, (uint32_t)image_address,
                                    &trace.render, hires);
@@ -1808,6 +1848,7 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
     dos_close_files(&trace.dos);
     report_destroy(trace.report);
     launch_destroy(trace.launch);
+    live_destroy(trace.live);
     hires_destroy(trace.hires);
     free(trace.hires_frame);
     wide_destroy(trace.wide);
@@ -2039,6 +2080,8 @@ static void print_help(bool editor)
          "                frame.\n"
          "  --lod8        Enable the 8x renderer detail patch in memory.\n"
          "  --hires[=N]   Draw the 3D view at N times 320x200 (2-8, default 4).\n"
+         "  --gl          Render live 3D views with the film player (F10 toggles).\n"
+         "  --vr          Also render live views on an OpenXR headset (implies --gl).\n"
          "  --wide        Extend full-width 3D views into the window's sides.\n"
          "  --fps N       Limit guest frame flips per guest second (1-1000).\n"
          "  --fix-flight  Preserve fractional pitch and roll rate changes.\n"
@@ -2059,6 +2102,7 @@ int main(int argc, char **argv)
     const char *output = NULL;
     bool lod8 = false;
     int hires = 0;
+    bool gl = false, vr = false;
     bool wide = false;
     unsigned fps = 0;
     bool fix_flight = false;
@@ -2076,6 +2120,10 @@ int main(int argc, char **argv)
             lod8 = true;
         } else if (options && !editor && !strcmp(argument, "--wide")) {
             wide = true;
+        } else if (options && !editor && !strcmp(argument, "--gl")) {
+            gl = true;
+        } else if (options && !editor && !strcmp(argument, "--vr")) {
+            gl = vr = true;
         } else if (options && !editor && !strcmp(argument, "--fix-flight")) {
             fix_flight = true;
         } else if (options && !editor && !strcmp(argument, "--no-fail")) {
@@ -2129,6 +2177,10 @@ int main(int argc, char **argv)
     }
     if (output && !*output) {
         fprintf(stderr, "stunt-sdl3: --output expects a .bmp file\n");
+        return 2;
+    }
+    if (gl && (wide || hires)) {
+        fprintf(stderr, "stunt-sdl3: --gl and --vr cannot be combined with --wide or --hires\n");
         return 2;
     }
     if (!executable && editor)
@@ -2234,9 +2286,12 @@ int main(int argc, char **argv)
             } else {
                 int config_root = root, state_root = root;
                 if (editor || dos_open_user_dirs(&config_root, &state_root)) {
+                    /* The native OpenXR binding uses GLX or EGL on X11. */
+                    if (vr && !getenv("STUNT_VR_SIM") && !getenv("SDL_VIDEO_DRIVER"))
+                        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11");
                     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
                         ok = run_game(image, &entry, root, config_root, state_root, output, hires, wide,
-                                      scene, editor, fps, fix_flight);
+                                      scene, editor, fps, fix_flight, gl ? directory : NULL, vr);
                         SDL_Quit();
                     } else {
                         fprintf(stderr, "stunt-sdl3: could not initialize SDL3: %s\n",

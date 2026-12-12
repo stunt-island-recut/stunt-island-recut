@@ -110,17 +110,19 @@ HELP
           stunt-map = mkNative "stunt-map" "island-map.c island.c mesh.c mz.c signature.c" [ ] "";
           frame-viewer = mkNative "stunt-frame-viewer" "frame-viewer.c video.c"
             [ pkgs.sdl3 ] "sdl3";
-          film-player = (mkNative "stunt-film" "film-player.c film-audio.c mesh.c island.c mz.c signature.c vr.c video.c"
-            [ pkgs.sdl3 pkgs.libglvnd pkgs.unicorn pkgs.fluidsynth pkgs.openxr-loader ]
-            "sdl3 glesv2 unicorn fluidsynth openxr").overrideAttrs (old: {
+          renderSources = "film-player.c film-audio.c mesh.c island.c mz.c signature.c vr.c video.c";
+          renderLibraries = [ pkgs.sdl3 pkgs.libglvnd pkgs.unicorn pkgs.fluidsynth pkgs.openxr-loader ];
+          renderModules = "sdl3 glesv2 unicorn fluidsynth openxr";
+          # SteamVR loads these libraries by name. vr.c preloads them
+          # from the wrapped executable's RUNPATH.
+          vrRunpath = name: ''
+            patchelf --add-rpath ${pkgs.lib.makeLibraryPath [ pkgs.libuuid pkgs.libglvnd pkgs.vulkan-loader ]} \
+              "$out/bin/.${name}-wrapped"
+          '';
+          film-player = (mkNative "stunt-film" "film-main.c ${renderSources}"
+            renderLibraries renderModules).overrideAttrs (old: {
               nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.makeWrapper ];
-              # --vr with SteamVR: its runtime loads these by name and does
-              # not know the store. src/vr.c loads them first from this
-              # RUNPATH. wrapProgram renamed the binary.
-              postFixup = (old.postFixup or "") + ''
-                patchelf --add-rpath ${pkgs.lib.makeLibraryPath [ pkgs.libuuid pkgs.libglvnd pkgs.vulkan-loader ]} \
-                  "$out/bin/.stunt-film-wrapped"
-              '';
+              postFixup = (old.postFixup or "") + vrRunpath "stunt-film";
               postInstall = ''
                 wrapProgram "$out/bin/stunt-film" \
                   --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.innoextract pkgs.coreutils pkgs.xvfb-run ]} \
@@ -130,9 +132,11 @@ HELP
                   "${pkgs.soundfont-generaluser-gs}/share/soundfonts/GeneralUser-GS.sf2"
               '';
             });
-          stunt-sdl3 = (mkNative "stunt-sdl3" "startup-probe.c mz.c dos.c video.c sound.c midi.c controls.c flight.c render.c signature.c hires.c report.c scene.c wide.c launch.c"
-            [ pkgs.sdl3 pkgs.unicorn pkgs.fluidsynth ] "sdl3 unicorn fluidsynth").overrideAttrs (old: {
+          stunt-sdl3 = (mkNative "stunt-sdl3"
+            "startup-probe.c dos.c sound.c midi.c controls.c flight.c render.c hires.c report.c scene.c wide.c launch.c live.c ${renderSources}"
+            renderLibraries renderModules).overrideAttrs (old: {
               nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.makeWrapper ];
+              postFixup = (old.postFixup or "") + vrRunpath "stunt-sdl3";
               postInstall = ''
                 wrapProgram "$out/bin/stunt-sdl3" \
                   --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.innoextract pkgs.coreutils ]} \

@@ -12,6 +12,8 @@
  * message. Any other nonzero value means the image did not unpack or
  * has no world tree. An unpack error is printed. */
 int island_load_exe(const char *exe_path);
+/* The host already has the relocated image and its initial stack segment. */
+int island_load_image(const uint8_t *image, size_t size, uint16_t ss);
 
 /* Choose the scenery instances around this eye. The buffers below
  * stay valid until the next call. Nearer models are kept first. A

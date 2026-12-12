@@ -1,0 +1,17 @@
+/* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
+#ifndef STUNT_LIVE_H
+#define STUNT_LIVE_H
+
+#include "film-render.h"
+#include "render.h"
+#include <unicorn/unicorn.h>
+
+typedef struct Live Live;
+Live *live_create(uc_engine *cpu, const uint8_t *image, size_t size, uint32_t base, uint16_t ss,
+                  const Render *render, const char *directory, bool vr);
+void live_destroy(Live *live);
+void live_reset(Live *live);
+bool live_flip(Live *live, bool enhanced, const uint8_t *palette);
+const uint32_t *live_compose(Live *live, const uint8_t *indices, const uint32_t *colors);
+
+#endif

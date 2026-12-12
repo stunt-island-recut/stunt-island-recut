@@ -23,22 +23,6 @@ static const Signature dispatch = SIGNATURE(
     0xe8);                                    /* call */
 enum { DISPATCH_KEY = 2, DISPATCH_HOOK = 6, DISPATCH_IDLE = 8 };
 
-/* 67c3: camera setup. Takes the camera object and its zoom from the scene
-   record and normalizes the zoom into a mantissa and a shift. */
-static const Signature camera = SIGNATURE(
-    0x8b, 0xf0, 0xd1, 0xe6,                   /* mov si,ax; shl si,1 */
-    0x8b, 0x40, ANY,                          /* mov ax,[bx+si+zooms] */
-    0x8b, 0x70, ANY,                          /* mov si,[bx+si+objects] */
-    0x89, 0x36, ANY, ANY,                     /* mov [camera object],si */
-    0xf7, 0x26, ANY, ANY,                     /* mul [global zoom] */
-    0xb9, 0x03, 0x00,
-    0xf7, 0xc2, 0x00, 0x40, 0x75, 0x0a,
-    0xd1, 0xe0, 0xd1, 0xd2, 0xf7, 0xc2, 0x00, 0x40, 0xe1, 0xf6,
-    0x8b, 0xc2,
-    0xa3, ANY, ANY,                           /* mov [zoom mantissa],ax */
-    0x89, 0x0e, ANY, ANY);                    /* mov [zoom shift],cx */
-enum { CAMERA_ZOOMS = 6, CAMERA_OBJECTS = 9, CAMERA_GLOBAL_ZOOM = 16 };
-
 /* 6833: the look direction, 0 ahead, 1 left, 2 right, 3 behind, and 4 a
    view chosen elsewhere. */
 static const Signature look = SIGNATURE(
@@ -244,12 +228,12 @@ static void on_view(uc_engine *cpu, uint64_t address, uint32_t size, void *user)
 Report *report_create(uc_engine *cpu, const uint8_t *image, size_t size,
                       uint32_t image_address, int level)
 {
-    size_t dispatch_at, camera_at, look_at;
+    size_t dispatch_at, look_at;
     SceneMap map;
     if (!signature_find_unique(image, size, &dispatch, &dispatch_at) ||
-        !signature_find_unique(image, size, &camera, &camera_at) ||
         !signature_find_unique(image, size, &look, &look_at) ||
-        !scene_find(image, size, image_address, &map))
+        !scene_find(image, size, image_address, &map) ||
+        !scene_find_camera(image, size, &map))
         return NULL;
 
     Report *report = calloc(1, sizeof(*report));
@@ -260,9 +244,9 @@ Report *report_create(uc_engine *cpu, const uint8_t *image, size_t size,
     report->original = dispatch_at + DISPATCH_HOOK == ORIGINAL_DISPATCH;
     report->key_handler = image_word(image, dispatch_at + DISPATCH_KEY);
     report->idle_handler = image_word(image, dispatch_at + DISPATCH_IDLE);
-    report->zooms = image[camera_at + CAMERA_ZOOMS];
-    report->objects = image[camera_at + CAMERA_OBJECTS];
-    report->global_zoom = image_word(image, camera_at + CAMERA_GLOBAL_ZOOM);
+    report->zooms = map.zooms;
+    report->objects = map.objects;
+    report->global_zoom = map.global_zoom;
     report->look = image_word(image, look_at + LOOK_OFFSET);
     report->map = map;
 

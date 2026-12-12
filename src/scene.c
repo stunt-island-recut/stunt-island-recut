@@ -6,6 +6,22 @@
 /* The offsets in the comments are in the original release, where the main
    code segment is 1000h and the main data segment is 2486h. */
 
+/* 67c3: camera setup. Takes the camera object and its zoom from the scene
+   record and normalizes the zoom into a mantissa and a shift. */
+static const Signature camera = SIGNATURE(
+    0x8b, 0xf0, 0xd1, 0xe6,                   /* mov si,ax; shl si,1 */
+    0x8b, 0x40, ANY,                          /* mov ax,[bx+si+zooms] */
+    0x8b, 0x70, ANY,                          /* mov si,[bx+si+objects] */
+    0x89, 0x36, ANY, ANY,                     /* mov [camera object],si */
+    0xf7, 0x26, ANY, ANY,                     /* mul [global zoom] */
+    0xb9, 0x03, 0x00,
+    0xf7, 0xc2, 0x00, 0x40, 0x75, 0x0a,
+    0xd1, 0xe0, 0xd1, 0xd2, 0xf7, 0xc2, 0x00, 0x40, 0xe1, 0xf6,
+    0x8b, 0xc2,
+    0xa3, ANY, ANY,                           /* mov [zoom mantissa],ax */
+    0x89, 0x0e, ANY, ANY);                    /* mov [zoom shift],cx */
+enum { CAMERA_ZOOMS = 6, CAMERA_OBJECTS = 9, CAMERA_GLOBAL_ZOOM = 16 };
+
 /* 6511: renders one 3D view. */
 static const Signature view = SIGNATURE(
     0x50, 0x53,                               /* push ax; push bx */
@@ -74,6 +90,7 @@ bool scene_find(const uint8_t *image, size_t size, uint32_t image_address, Scene
     if (word(v, 66) != word(v, VIEWPORT_RIGHT) || word(v, 72) != word(v, VIEWPORT_LEFT) ||
         word(v, 87) != word(v, VIEWPORT_BOTTOM) || word(v, 93) != word(v, VIEWPORT_TOP))
         return false;
+    map->sun = word(image, view_at + 4);
     map->view = image_address + (uint32_t)view_at;
     map->camera_setup = map->view + VIEW_CAMERA_SETUP;
     map->sky_done = map->view + VIEW_SKY_DONE;
@@ -91,5 +108,16 @@ bool scene_find(const uint8_t *image, size_t size, uint32_t image_address, Scene
     map->center_y = word(v, VIEWPORT_CENTER_Y);
     map->frustum_x = word(v, VIEWPORT_FRUSTUM_X);
     map->frustum_y = word(v, VIEWPORT_FRUSTUM_Y);
+    return true;
+}
+
+bool scene_find_camera(const uint8_t *image, size_t size, SceneMap *map)
+{
+    size_t camera_at;
+    if (!signature_find_unique(image, size, &camera, &camera_at))
+        return false;
+    map->zooms = image[camera_at + CAMERA_ZOOMS];
+    map->objects = image[camera_at + CAMERA_OBJECTS];
+    map->global_zoom = word(image, camera_at + CAMERA_GLOBAL_ZOOM);
     return true;
 }

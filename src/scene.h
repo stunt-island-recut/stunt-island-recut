@@ -14,6 +14,7 @@
 typedef struct {
     /* 6511: renders one view. BX is the scene record and AX the camera. */
     uint32_t view;
+    uint16_t objects, zooms, sun, global_zoom;
     /* 651c: the camera setup, after the light direction. Running from here
        to scene_done draws the sky and the scene but not the overlay
        text. */
@@ -37,5 +38,8 @@ typedef struct {
 /* Locates the routines in the relocated image, which is loaded at the
    linear guest address image_address. */
 bool scene_find(const uint8_t *image, size_t size, uint32_t image_address, SceneMap *map);
+
+/* Additional fields needed by reporting and live rendering. */
+bool scene_find_camera(const uint8_t *image, size_t size, SceneMap *map);
 
 #endif

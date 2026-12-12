@@ -17,7 +17,7 @@
 #include "vr.h"
 
 #include <SDL3/SDL.h>
-#include <SDL3/SDL_main.h>
+#include "film-render.h"
 
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
@@ -4415,10 +4415,10 @@ static void ungraded(const Gl *gl)
  * retry under Xvfb. A capture uses a fixed 640x480 window. OpenXR
  * runtimes take desktop OpenGL, not GLES. A compatibility context
  * runs the same GLES2 calls and client-side vertex arrays. */
-static int gl_open(Gl *gl, const char *title, int capturing, int desktop)
+static int gl_open(Gl *gl, const char *title, int capturing, int desktop, bool embedded)
 {
     memset(gl, 0, sizeof *gl);
-    if (!SDL_Init(SDL_INIT_VIDEO)) {
+    if (!embedded && !SDL_Init(SDL_INIT_VIDEO)) {
         fprintf(stderr, "%s\n", SDL_GetError());
         return 3;
     }
@@ -4433,19 +4433,23 @@ static int gl_open(Gl *gl, const char *title, int capturing, int desktop)
     int window_w = capturing ? 640 : 960;
     int window_h = capturing ? 480 : 540;
     SDL_WindowFlags flags = SDL_WINDOW_OPENGL;
+    if (embedded)
+        flags |= SDL_WINDOW_HIDDEN;
     if (!capturing)
         flags |= SDL_WINDOW_RESIZABLE;
     SDL_Window *window = SDL_CreateWindow(title, window_w, window_h, flags);
     if (!window) {
         fprintf(stderr, "%s\n", SDL_GetError());
-        SDL_Quit();
+        if (!embedded)
+            SDL_Quit();
         return 3;
     }
     SDL_GLContext context = SDL_GL_CreateContext(window);
     if (!context) {
         fprintf(stderr, "%s\n", SDL_GetError());
         SDL_DestroyWindow(window);
-        SDL_Quit();
+        if (!embedded)
+            SDL_Quit();
         return 3;
     }
     if (!capturing)
@@ -4453,8 +4457,11 @@ static int gl_open(Gl *gl, const char *title, int capturing, int desktop)
 
     GLuint vs = compile_shader(GL_VERTEX_SHADER, vertex_src);
     GLuint fs = compile_shader(GL_FRAGMENT_SHADER, fragment_src);
-    if (!vs || !fs)
+    if (!vs || !fs) {
+        SDL_GL_DestroyContext(context);
+        SDL_DestroyWindow(window);
         return 1;
+    }
     GLuint program = glCreateProgram();
     glAttachShader(program, vs);
     glAttachShader(program, fs);
@@ -4467,6 +4474,8 @@ static int gl_open(Gl *gl, const char *title, int capturing, int desktop)
         char log[512];
         glGetProgramInfoLog(program, sizeof log, NULL, log);
         fprintf(stderr, "%s\n", log);
+        SDL_GL_DestroyContext(context);
+        SDL_DestroyWindow(window);
         return 1;
     }
     gl->window = window;
@@ -5013,6 +5022,20 @@ static void fit43(int aspect43, int *x, int *y, int *w, int *h)
         *h = 1;
 }
 
+static void draw_xr_eye(Gl *gl, Vr *vr, int index, const VrEye *xr, const Scene *scene,
+                        const float *view, float scale)
+{
+    StereoEye se;
+    memcpy(se.rot, xr->rot, sizeof se.rot);
+    for (int k = 0; k < 3; k++)
+        se.pos[k] = xr->pos[k] * FEET_PER_METRE / scale;
+    se.fov = (Fov){xr->tan_left, xr->tan_right, xr->tan_down, xr->tan_up};
+    float ev[16];
+    eye_view(ev, &se, view);
+    vr_bind_eye(vr, index);
+    draw_scene(gl, scene, ev, se.fov, 0, 0, xr->width, xr->height);
+}
+
 /* The panel in front of a headset that carries the titles, the HUD,
  * and the menu: a virtual 1024x768 window, 3.2 metres wide, 2.5 metres
  * ahead at eye level. */
@@ -5098,6 +5121,204 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
                        const char *shot_path, const float *start_orbit, int nested, int browse,
                        int start_overview, const char *film_path, Film *next);
 
+typedef struct {
+    Sample pose;
+    unsigned shape, flags, parameter;
+    bool camera;
+} SceneObject;
+
+/* Shared scratch buffers remain valid until the next scene. Both eyes
+ * use the same world geometry and island selection. */
+static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
+                         MeshRuntime runtime, float world_x, float world_y, float world_z,
+                         float pixel, Grade *grade, int wire, int island, GLuint *textures)
+{
+    static MeshBillboard *billboards = NULL;
+    static int billboard_cap = 0;
+    static MeshCircle *circles = NULL;
+    static int circle_cap = 0;
+    static float *obj_verts[MESH_PAINTER_RANKS];
+    static int obj_count[MESH_PAINTER_RANKS];
+    static int obj_cap[MESH_PAINTER_RANKS];
+    static float *lines;
+    static int line_cap;
+    int nlines = 0;
+    static float *line_tris;
+    static int line_tri_cap;
+    int nline_tris = 0;
+    static float *shadow_verts;
+    static int shadow_cap;
+    int shadow_count = 0;
+    for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++)
+        obj_count[rank] = 0;
+    int billboard_count = 0;
+    int circle_count = 0;
+    for (int i = 0; i < count; i++) {
+        bool eye = i == eye_slot;
+        Sample pose = objects[i].pose;
+        if (!pose.has_pos)
+            continue;
+        float ox = pose.x - world_x;
+        float oy = pose.y - world_y;
+        float oz = pose.z - world_z;
+        float yaw = pose.has_ang ? pose.yaw * radians_per_turn : 0;
+        float pitch = pose.has_ang ? pose.pitch * radians_per_turn : 0;
+        float roll = pose.has_ang ? pose.roll * radians_per_turn : 0;
+        unsigned shape = objects[i].shape;
+        if (objects[i].camera && !show_cameras)
+            continue;
+        bool game_shape = (shape >> 8) == GAME_RES_BANK;
+        unsigned flags = objects[i].flags;
+        unsigned active = FILM_HAS_DEFINITION | FILM_HAS_SHAPE;
+        if (!active_shape(shape, flags))
+            continue;
+        runtime.object_parameter = objects[i].parameter;
+        const Mesh *mesh = mesh_shape_at(shape, runtime);
+        if (mesh) {
+            /* 739c runs the shadow pass 6fc3 only for an object
+             * whose flags have bit 2, and it does that for the
+             * object the camera sits in too. Cameras, most props,
+             * and the bombs leave the bit clear. The Shadows
+             * override casts one for every object drawn. */
+            bool shadow = all_shadows ||
+                (flags & (active | FILM_SHADOW)) == (active | FILM_SHADOW);
+            float gy = 0.f;
+            if (shadow && (mesh->verts || mesh->line_verts)) {
+                island_ground(pose.x, pose.y, pose.z, &gy);
+                append_shadow(&shadow_verts, &shadow_count, &shadow_cap,
+                              mesh->xyzrgb, mesh->verts, yaw, pitch, roll,
+                              pose.x, gy, pose.z);
+            }
+            if (eye)
+                continue;
+            const uint8_t *facing = facing_tests(mesh, yaw, pitch, roll, ox, oy, oz);
+            int begin = 0;
+            for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++) {
+                int n = mesh->rank_verts[rank];
+                if (n)
+                    append_object_vertices(&obj_verts[rank], &obj_count[rank],
+                                           &obj_cap[rank], mesh->xyzrgb + begin * 6, n,
+                                           mesh->light ? mesh->light + begin : NULL,
+                                           facing, yaw, pitch, roll, ox, oy, oz);
+                begin += n;
+            }
+            append_strokes(obj_verts, obj_count, obj_cap, mesh, facing, pixel,
+                           yaw, pitch, roll, ox, oy, oz);
+            static float *mesh_lines;
+            static int mesh_line_cap;
+            int mesh_line_count = 0;
+            append_object_vertices(&mesh_lines, &mesh_line_count, &mesh_line_cap,
+                                   mesh->line_xyzrgb, mesh->line_verts, NULL, NULL,
+                                   yaw, pitch, roll, ox, oy, oz);
+            /* A single-pixel tracer easily disappears between frames. */
+            float line_pixel = shape == TRACER_SHAPE ? 2.f * pixel : pixel;
+            float half = line_half_width(mesh);
+            append_wide_lines(&line_tris, &nline_tris, &line_tri_cap, mesh_lines,
+                              mesh_line_count, line_pixel, half);
+            if (shadow && mesh_line_count)
+                append_line_shadow(&shadow_verts, &shadow_count, &shadow_cap,
+                                   mesh_lines, mesh_line_count, line_pixel, half,
+                                   gy, world_x, world_y, world_z);
+            if (billboard_count + mesh->billboard_count > billboard_cap) {
+                int next = billboard_cap * 2 + mesh->billboard_count;
+                MeshBillboard *grown = realloc(billboards, (size_t)next * sizeof *grown);
+                if (!grown)
+                    continue;
+                billboards = grown;
+                billboard_cap = next;
+            }
+            for (int p = 0; p < mesh->billboard_count; p++) {
+                MeshBillboard sprite = mesh->billboards[p];
+                float x, y, z;
+                rotate_point(yaw, pitch, roll, sprite.x, sprite.y, sprite.z, &x, &y, &z);
+                sprite.x = x + ox;
+                sprite.y = y + oy;
+                sprite.z = z + oz;
+                billboards[billboard_count++] = sprite;
+            }
+            if (circle_count + mesh->circle_count > circle_cap) {
+                int next = circle_cap * 2 + mesh->circle_count;
+                MeshCircle *grown = realloc(circles, (size_t)next * sizeof *grown);
+                if (!grown)
+                    continue;
+                circles = grown;
+                circle_cap = next;
+            }
+            for (int p = 0; p < mesh->circle_count; p++) {
+                MeshCircle circle = mesh->circles[p];
+                float x, y, z;
+                rotate_point(yaw, pitch, roll, circle.x, circle.y, circle.z, &x, &y, &z);
+                circle.x = x + ox;
+                circle.y = y + oy;
+                circle.z = z + oz;
+                circles[circle_count++] = circle;
+            }
+            continue;
+        }
+        if (game_shape || eye)
+            continue;
+        float cr = (i * 47 % 255) / 255.f;
+        float cg = (i * 91 % 255) / 255.f;
+        float cb = (i * 163 % 255) / 255.f;
+        const float local[4][3] = {
+            {0, 0, 40}, {18, 0, -20}, {-18, 0, -20}, {0, 12, 0},
+        };
+        float world[4][3];
+        for (int p = 0; p < 4; p++) {
+            rotate_point(yaw, pitch, roll, local[p][0], local[p][1], local[p][2],
+                         &world[p][0], &world[p][1], &world[p][2]);
+            world[p][0] += ox;
+            world[p][1] += oy;
+            world[p][2] += oz;
+        }
+        const int edges[6][2] = {{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 3}, {2, 3}};
+        for (int e = 0; e < 6; e++) {
+            for (int end = 0; end < 2; end++) {
+                if (nlines >= line_cap) {
+                    int next = line_cap ? line_cap * 2 : 4096;
+                    float *grown = realloc(lines, (size_t)next * 6 * sizeof(float));
+                    if (!grown)
+                        break;
+                    lines = grown;
+                    line_cap = next;
+                }
+                float *v = &lines[nlines * 6];
+                int pi = edges[e][end];
+                v[0] = world[pi][0];
+                v[1] = world[pi][1];
+                v[2] = world[pi][2];
+                v[3] = cr; v[4] = cg; v[5] = cb;
+                nlines++;
+            }
+        }
+    }
+    append_wide_lines(&line_tris, &nline_tris, &line_tri_cap, lines, nlines, pixel, 0.f);
+
+    Scene scene = {
+        .grade = grade,
+        .wire = wire,
+        .island = island,
+        .haze = haze_on ? haze_feet : 0.f,
+        .speckles = speckles_on ? speckle_feet : 0.f,
+        .eye_w = {world_x, world_y, world_z},
+        .obj_verts = obj_verts,
+        .obj_count = obj_count,
+        .line_tris = line_tris,
+        .nline_tris = nline_tris,
+        .shadow = shadow_verts,
+        .shadow_count = shadow_count,
+        .billboards = billboards,
+        .billboard_count = billboard_count,
+        .circles = circles,
+        .circle_count = circle_count,
+        .textures = textures,
+    };
+    if (scene.island)
+        island_select(scene.eye_w[0], scene.eye_w[1], scene.eye_w[2]);
+
+    return scene;
+}
+
 /* Plays film in the window of glp. Returns 0 on quit, 1 on an error,
  * or APP_FILM with the film picked in the browser in next. The 3D
  * settings carry over to the next film. */
@@ -5112,10 +5333,6 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
     SDL_SetWindowTitle(window, film->title[0] ? film->title : "stunt-film");
     GLint mvp_loc = gl.mvp;
     GLuint textures[256] = {0};
-    MeshBillboard *billboards = NULL;
-    int billboard_cap = 0;
-    MeshCircle *circles = NULL;
-    int circle_cap = 0;
     glDisable(GL_CULL_FACE);
     SDL_Gamepad *pad = NULL;
     if (!capturing) {
@@ -5488,186 +5705,21 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         if (vr_live)
             pixel = (xr[0].tan_up - xr[0].tan_down) / (float)xr[0].height;
 
-        static float *obj_verts[MESH_PAINTER_RANKS];
-        static int obj_count[MESH_PAINTER_RANKS];
-        static int obj_cap[MESH_PAINTER_RANKS];
-        static float *lines;
-        static int line_cap;
-        int nlines = 0;
-        static float *line_tris;
-        static int line_tri_cap;
-        int nline_tris = 0;
-        static float *shadow_verts;
-        static int shadow_cap;
-        int shadow_count = 0;
-        for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++)
-            obj_count[rank] = 0;
-        int billboard_count = 0;
-        int circle_count = 0;
+        SceneObject objects[MAX_SLOTS];
         int tick = (int)film_time;
-        MeshRuntime runtime = mesh_runtime_at(film, tick);
-        for (int i = 0; i < MAX_SLOTS; i++) {
-            bool eye = use_film && !cam.on && i == eye_slot;
-            Sample pose = pose_at(&film->slots[i], film_time);
-            if (!pose.has_pos)
-                continue;
-            float ox = pose.x - world_x;
-            float oy = pose.y - world_y;
-            float oz = pose.z - world_z;
-            float yaw = pose.has_ang ? pose.yaw * radians_per_turn : 0;
-            float pitch = pose.has_ang ? pose.pitch * radians_per_turn : 0;
-            float roll = pose.has_ang ? pose.roll * radians_per_turn : 0;
-            unsigned shape = shape_at(&film->slots[i], film_time);
-            if (film->slots[i].camera && !show_cameras)
-                continue;
-            bool game_shape = (shape >> 8) == GAME_RES_BANK;
-            unsigned flags = word_at_time(&film->slots[i].definitions, film_time);
-            unsigned active = FILM_HAS_DEFINITION | FILM_HAS_SHAPE;
-            if (!active_shape(shape, flags))
-                continue;
-            runtime.object_parameter = model_parameter_at(&film->slots[i], tick);
-            const Mesh *mesh = mesh_shape_at(shape, runtime);
-            if (mesh) {
-                /* 739c runs the shadow pass 6fc3 only for an object
-                 * whose flags have bit 2, and it does that for the
-                 * object the camera sits in too. Cameras, most props,
-                 * and the bombs leave the bit clear. The Shadows
-                 * override casts one for every object drawn. */
-                bool shadow = all_shadows ||
-                    (flags & (active | FILM_SHADOW)) == (active | FILM_SHADOW);
-                float gy = 0.f;
-                if (shadow && (mesh->verts || mesh->line_verts)) {
-                    island_ground(pose.x, pose.y, pose.z, &gy);
-                    append_shadow(&shadow_verts, &shadow_count, &shadow_cap,
-                                  mesh->xyzrgb, mesh->verts, yaw, pitch, roll,
-                                  pose.x, gy, pose.z);
-                }
-                if (eye)
-                    continue;
-                const uint8_t *facing = facing_tests(mesh, yaw, pitch, roll, ox, oy, oz);
-                int begin = 0;
-                for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++) {
-                    int n = mesh->rank_verts[rank];
-                    if (n)
-                        append_object_vertices(&obj_verts[rank], &obj_count[rank],
-                                               &obj_cap[rank], mesh->xyzrgb + begin * 6, n,
-                                               mesh->light ? mesh->light + begin : NULL,
-                                               facing, yaw, pitch, roll, ox, oy, oz);
-                    begin += n;
-                }
-                append_strokes(obj_verts, obj_count, obj_cap, mesh, facing, pixel,
-                               yaw, pitch, roll, ox, oy, oz);
-                static float *mesh_lines;
-                static int mesh_line_cap;
-                int mesh_line_count = 0;
-                append_object_vertices(&mesh_lines, &mesh_line_count, &mesh_line_cap,
-                                       mesh->line_xyzrgb, mesh->line_verts, NULL, NULL,
-                                       yaw, pitch, roll, ox, oy, oz);
-                /* A single-pixel tracer easily disappears between frames. */
-                float line_pixel = shape == TRACER_SHAPE ? 2.f * pixel : pixel;
-                float half = line_half_width(mesh);
-                append_wide_lines(&line_tris, &nline_tris, &line_tri_cap, mesh_lines,
-                                  mesh_line_count, line_pixel, half);
-                if (shadow && mesh_line_count)
-                    append_line_shadow(&shadow_verts, &shadow_count, &shadow_cap,
-                                       mesh_lines, mesh_line_count, line_pixel, half,
-                                       gy, world_x, world_y, world_z);
-                if (billboard_count + mesh->billboard_count > billboard_cap) {
-                    int next = billboard_cap * 2 + mesh->billboard_count;
-                    MeshBillboard *grown = realloc(billboards, (size_t)next * sizeof *grown);
-                    if (!grown)
-                        continue;
-                    billboards = grown;
-                    billboard_cap = next;
-                }
-                for (int p = 0; p < mesh->billboard_count; p++) {
-                    MeshBillboard sprite = mesh->billboards[p];
-                    float x, y, z;
-                    rotate_point(yaw, pitch, roll, sprite.x, sprite.y, sprite.z, &x, &y, &z);
-                    sprite.x = x + ox;
-                    sprite.y = y + oy;
-                    sprite.z = z + oz;
-                    billboards[billboard_count++] = sprite;
-                }
-                if (circle_count + mesh->circle_count > circle_cap) {
-                    int next = circle_cap * 2 + mesh->circle_count;
-                    MeshCircle *grown = realloc(circles, (size_t)next * sizeof *grown);
-                    if (!grown)
-                        continue;
-                    circles = grown;
-                    circle_cap = next;
-                }
-                for (int p = 0; p < mesh->circle_count; p++) {
-                    MeshCircle circle = mesh->circles[p];
-                    float x, y, z;
-                    rotate_point(yaw, pitch, roll, circle.x, circle.y, circle.z, &x, &y, &z);
-                    circle.x = x + ox;
-                    circle.y = y + oy;
-                    circle.z = z + oz;
-                    circles[circle_count++] = circle;
-                }
-                continue;
-            }
-            if (game_shape || eye)
-                continue;
-            float cr = (i * 47 % 255) / 255.f;
-            float cg = (i * 91 % 255) / 255.f;
-            float cb = (i * 163 % 255) / 255.f;
-            const float local[4][3] = {
-                {0, 0, 40}, {18, 0, -20}, {-18, 0, -20}, {0, 12, 0},
+        for (int i = 0; i < MAX_SLOTS; ++i) {
+            Slot *slot = &film->slots[i];
+            objects[i] = (SceneObject){
+                .pose = pose_at(slot, film_time),
+                .shape = shape_at(slot, film_time),
+                .camera = slot->camera,
+                .flags = word_at_time(&slot->definitions, film_time),
+                .parameter = model_parameter_at(slot, tick),
             };
-            float world[4][3];
-            for (int p = 0; p < 4; p++) {
-                rotate_point(yaw, pitch, roll, local[p][0], local[p][1], local[p][2],
-                             &world[p][0], &world[p][1], &world[p][2]);
-                world[p][0] += ox;
-                world[p][1] += oy;
-                world[p][2] += oz;
-            }
-            const int edges[6][2] = {{0, 1}, {1, 2}, {2, 0}, {0, 3}, {1, 3}, {2, 3}};
-            for (int e = 0; e < 6; e++) {
-                for (int end = 0; end < 2; end++) {
-                    if (nlines >= line_cap) {
-                        int next = line_cap ? line_cap * 2 : 4096;
-                        float *grown = realloc(lines, (size_t)next * 6 * sizeof(float));
-                        if (!grown)
-                            break;
-                        lines = grown;
-                        line_cap = next;
-                    }
-                    float *v = &lines[nlines * 6];
-                    int pi = edges[e][end];
-                    v[0] = world[pi][0];
-                    v[1] = world[pi][1];
-                    v[2] = world[pi][2];
-                    v[3] = cr; v[4] = cg; v[5] = cb;
-                    nlines++;
-                }
-            }
         }
-        append_wide_lines(&line_tris, &nline_tris, &line_tri_cap, lines, nlines, pixel, 0.f);
-
-        Scene scene = {
-            .grade = &grade,
-            .wire = wire,
-            .island = hero.has_pos || cam.on,
-            .haze = haze_on ? haze_feet : 0.f,
-            .speckles = speckles_on ? speckle_feet : 0.f,
-            .eye_w = {world_x, world_y, world_z},
-            .obj_verts = obj_verts,
-            .obj_count = obj_count,
-            .line_tris = line_tris,
-            .nline_tris = nline_tris,
-            .shadow = shadow_verts,
-            .shadow_count = shadow_count,
-            .billboards = billboards,
-            .billboard_count = billboard_count,
-            .circles = circles,
-            .circle_count = circle_count,
-            .textures = textures,
-        };
-        if (scene.island)
-            island_select(scene.eye_w[0], scene.eye_w[1], scene.eye_w[2]);
+        Scene scene = build_scene(objects, MAX_SLOTS, use_film && !cam.on ? eye_slot : -1,
+                                  mesh_runtime_at(film, tick), world_x, world_y, world_z,
+                                  pixel, &grade, wire, hero.has_pos || cam.on, textures);
 
         int frame = (int)film_time;
         if (frame < 0)
@@ -5702,15 +5754,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
 
         if (vr_live) {
             for (int e = 0; e < 2; e++) {
-                StereoEye se;
-                memcpy(se.rot, xr[e].rot, sizeof se.rot);
-                for (int k = 0; k < 3; k++)
-                    se.pos[k] = xr[e].pos[k] * FEET_PER_METRE / vr_scale;
-                se.fov = (Fov){xr[e].tan_left, xr[e].tan_right, xr[e].tan_down, xr[e].tan_up};
-                float ev[16];
-                eye_view(ev, &se, view);
-                vr_bind_eye(vr, e);
-                draw_scene(&gl, &scene, ev, se.fov, 0, 0, xr[e].width, xr[e].height);
+                draw_xr_eye(&gl, vr, e, &xr[e], &scene, view, vr_scale);
                 /* The titles, and the HUD and the menu while they are
                  * wanted, on a panel ahead of the seat. */
                 float pm[16];
@@ -5799,8 +5843,6 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
     film_audio_close(audio);
     if (pad)
         SDL_CloseGamepad(pad);
-    free(billboards);
-    free(circles);
     glDeleteTextures(2, gl.ao_texture);
     glDeleteRenderbuffers(1, &gl.ao_buffer);
     glDeleteFramebuffers(1, &gl.ao_frame);
@@ -7266,7 +7308,7 @@ static int relaunch_xvfb(int argc, char **argv)
     return 1;
 }
 
-int main(int argc, char **argv)
+int film_main(int argc, char **argv)
 {
     const char *path = NULL;
     const char *game = NULL;
@@ -7575,7 +7617,7 @@ int main(int argc, char **argv)
     /* One window serves the films and the model viewer. OpenXR
      * runtimes take desktop OpenGL, not GLES. */
     Gl gl;
-    int status = gl_open(&gl, "stunt-film", capturing, v3d.vr != 0);
+    int status = gl_open(&gl, "stunt-film", capturing, v3d.vr != 0, false);
     if (status) {
         free_film(&film);
         if (status == 3 && fallback)
@@ -7616,4 +7658,141 @@ int main(int argc, char **argv)
     vr_close(vr);
     gl_close(&gl);
     return status;
+}
+
+struct FilmRenderer {
+    Gl gl;
+    Vr *vr;
+    GLuint textures[256];
+    GLuint panel;
+    uint16_t previous_propeller;
+};
+
+FilmRenderer *film_renderer_open(const char *directory, bool vr,
+                                 const uint8_t *image, size_t size, uint16_t ss)
+{
+    char path[PATH_MAX];
+    if (snprintf(path, sizeof path, "%s/RES", directory) >= (int)sizeof path ||
+        mesh_load(path) != 0 ||
+        island_load_image(image, size, ss) != 0) {
+        fprintf(stderr, "Cannot load island and meshes from %s\n", directory);
+        return NULL;
+    }
+    FilmRenderer *r = calloc(1, sizeof *r);
+    if (!r)
+        return NULL;
+    if (vr)
+        vr_preload();
+    if (gl_open(&r->gl, "Stunt Island 3D", 1, vr, true)) {
+        free(r);
+        return NULL;
+    }
+    if (vr) {
+        const char *sim = getenv("STUNT_VR_SIM");
+        r->vr = vr_open("stunt-sdl3", sim && !strcmp(sim, "1"));
+        if (!r->vr) {
+            film_renderer_close(r);
+            return NULL;
+        }
+        fprintf(stderr, "stunt-sdl3: VR: %s\n", vr_description(r->vr));
+    }
+    SDL_GL_MakeCurrent(r->gl.window, NULL);
+    SDL_GL_ResetAttributes();
+    return r;
+}
+
+void film_renderer_close(FilmRenderer *r)
+{
+    if (!r)
+        return;
+    SDL_GL_MakeCurrent(r->gl.window, r->gl.context);
+    if (r->vr)
+        vr_close(r->vr);
+    SDL_GL_DestroyContext(r->gl.context);
+    SDL_DestroyWindow(r->gl.window);
+    free(r);
+}
+
+/* Seat-fixed guest art. The transparent opening reveals the independently
+ * projected world, so head movement never moves the instruments. */
+static void draw_guest_panel(FilmRenderer *r, const VrEye *eye)
+{
+    static const float quad[4][5] = {
+        {0, PANEL_H, 0, 0, 0}, {0, 0, 0, 0, 1},
+        {PANEL_W, PANEL_H, 0, 1, 0}, {PANEL_W, 0, 0, 1, 1}
+    };
+    float pm[16];
+    panel_mvp(pm, eye);
+    glUniformMatrix4fv(r->gl.mvp, 1, GL_FALSE, pm);
+    glUniform1i(r->gl.textured, 1);
+    glBindTexture(GL_TEXTURE_2D, r->panel);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof quad[0], quad[0]);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof quad[0], quad[0] + 3);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    glUniform1i(r->gl.textured, 0);
+}
+
+bool film_renderer_draw(FilmRenderer *r, const LiveView *v,
+                        const uint8_t *panel, uint8_t *rgba)
+{
+    SDL_Window *window = SDL_GL_GetCurrentWindow();
+    SDL_GLContext context = SDL_GL_GetCurrentContext();
+    if (!SDL_GL_MakeCurrent(r->gl.window, r->gl.context))
+        return false;
+    SceneObject objects[LIVE_OBJECTS] = {0};
+    for (unsigned i = 0; i < v->count; ++i) {
+        const uint8_t *record = v->objects[i];
+        size_t pos = 4;
+        read_pose(record, sizeof v->objects[i], &pos, FILM_POSITION | FILM_ANGLES,
+                  &objects[i].pose);
+        objects[i].flags = record[1];
+        if ((record[1] & 3) == 3)
+            objects[i].shape = rd16(record + 2);
+        objects[i].camera = objects[i].shape == CAMERA_PROP_SHAPE;
+        objects[i].parameter = rd16(record + 0x16);
+    }
+    Sample eye = objects[v->eye].pose;
+    float view[16];
+    object_basis(view, -turns(v->yaw) * radians_per_turn, turns(v->pitch) * radians_per_turn,
+                 turns(v->roll) * radians_per_turn);
+    Grade grade;
+    grade_build(&grade, round_high(v->saturation), round_high(v->brightness), v->sun);
+    unsigned delta = (uint16_t)(v->propeller - r->previous_propeller);
+    MeshRuntime runtime = {
+        .scene_time = v->time << 12, .gear_angle = v->gear,
+        .propeller_angle = r->previous_propeller << 8,
+        .propeller_speed = SDL_min(delta, 255u) << 8,
+    };
+    r->previous_propeller = v->propeller;
+    Scene scene = build_scene(objects, v->count, v->eye, runtime, eye.x, eye.y, eye.z,
+                              1.f / (LIVE_SCALE * v->focal), &grade, 0, 1, r->textures);
+    VrEye xr[2];
+    if (r->vr && vr_begin_frame(r->vr, xr) == VR_RENDER) {
+        if (!r->panel) {
+            glGenTextures(1, &r->panel);
+            glBindTexture(GL_TEXTURE_2D, r->panel);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        }
+        glBindTexture(GL_TEXTURE_2D, r->panel);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, STUNT_WIDTH, STUNT_HEIGHT, 0,
+                     GL_RGBA, GL_UNSIGNED_BYTE, panel);
+        for (int e = 0; e < 2; ++e) {
+            draw_xr_eye(&r->gl, r->vr, e, &xr[e], &scene, view, 1.f);
+            draw_guest_panel(r, &xr[e]);
+        }
+        vr_end_frame(r->vr);
+    }
+    /* The desktop cockpit has an asymmetric frustum. Keep its projection
+       independent of the headset so the guest panel still lines up. */
+    Fov fov = {(v->left - v->cx) / v->focal, (v->right + 1 - v->cx) / v->focal,
+               (v->cy - v->bottom - 1) / v->focal, (v->cy - v->top) / v->focal};
+    int w = (v->right + 1 - v->left) * LIVE_SCALE;
+    int h = (v->bottom + 1 - v->top) * LIVE_SCALE;
+    draw_scene(&r->gl, &scene, view, fov, 0, 0, w, h);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    bool ok = glGetError() == GL_NO_ERROR;
+    return SDL_GL_MakeCurrent(window, context) && ok;
 }

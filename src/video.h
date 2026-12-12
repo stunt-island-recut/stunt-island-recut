@@ -30,6 +30,7 @@ bool stunt_video_fullscreen_key(SDL_Window *window, const SDL_KeyboardEvent *key
 bool stunt_video_set_palette(StuntVideo *video, const Uint8 *rgb6);
 bool stunt_video_draw(StuntVideo *video, SDL_Renderer *renderer,
                       const Uint8 *indices);
+bool stunt_video_draw_rgb(StuntVideo *video, SDL_Renderer *renderer, const Uint32 *pixels);
 void stunt_video_destroy(StuntVideo *video);
 
 #endif

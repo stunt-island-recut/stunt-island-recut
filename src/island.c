@@ -384,18 +384,23 @@ int island_load_exe(const char *exe_path)
         free(image);
         return 1;
     }
-    size_t world = find_world(image, entry.image_size, entry.ss);
-    size_t vertex_base = find_vertex_base(image, entry.image_size);
+    int result = island_load_image(image, entry.image_size, entry.ss);
+    free(image);
+    return result;
+}
+
+int island_load_image(const uint8_t *image, size_t size, uint16_t ss)
+{
+    size_t world = find_world(image, size, ss);
+    size_t vertex_base = find_vertex_base(image, size);
     if (world == (size_t)-1 || vertex_base == (size_t)-1 ||
-        world + 2 > entry.image_size || vertex_base >= entry.image_size ||
+        world + 2 > size || vertex_base >= size ||
         u16_at(image + world) != 0x0004) {
-        free(image);
         return 1;
     }
-    size_t span = entry.image_size - world;
+    size_t span = size - world;
     uint8_t *seen = calloc(span, 1);
     if (!seen) {
-        free(image);
         return 1;
     }
     free(scenery_billboards);
@@ -425,14 +430,13 @@ int island_load_exe(const char *exe_path)
         .base = image + world,
         .size = span,
         .image = image,
-        .image_size = entry.image_size,
+        .image_size = size,
         .vertex_base = vertex_base,
         .seen = seen,
     };
     walk(&walk_state, 0);
     mesh_painter_clear(&terrain_painter);
     free(seen);
-    free(image);
     return (instance_count || terrain_count) ? 0 : 1;
 }
 

@@ -83,6 +83,13 @@ bool stunt_video_draw(StuntVideo *video, SDL_Renderer *renderer,
            SDL_RenderTexture(renderer, video->texture, NULL, NULL);
 }
 
+bool stunt_video_draw_rgb(StuntVideo *video, SDL_Renderer *renderer, const Uint32 *pixels)
+{
+    return SDL_UpdateTexture(video->texture, NULL, pixels, video->width * sizeof *pixels) &&
+           SDL_RenderClear(renderer) &&
+           SDL_RenderTexture(renderer, video->texture, NULL, NULL);
+}
+
 void stunt_video_destroy(StuntVideo *video)
 {
     if (video->texture)
