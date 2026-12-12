@@ -484,7 +484,7 @@ class Film:
                 dx, dy, dalt = (e - s for s, e in zip(start, end))
                 th = math.degrees(math.atan2(dx, dy))
                 tp = math.degrees(math.atan2(dalt, math.hypot(dx, dy)))
-                effect(self, f"_tracer{b}_{n}", "0x0101", [t, t + flight],
+                effect(self, f"_tracer{b}_{n}", "0x0101", [t, t + flight], shadow=True,
                        path=[[t] + list(start), [t + flight] + list(end)],
                        heading=th, pitch=tp)
                 impact = burst.get("impact", "0x0105")

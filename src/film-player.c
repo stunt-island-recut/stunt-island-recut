@@ -74,6 +74,7 @@ enum { MAX_SLOTS = FILM_KEYFRAME_BASE };
 enum {
     CAMERA_PROP_SHAPE = 0x3a26,
     GAME_RES_BANK = 0x01,
+    TRACER_SHAPE = 0x0101,
     PLANES_RES_BANK = 0x7f,
     SET_EVENT_COUNT_OFFSET = 0x53,
     SET_HEADER_SIZE = 0x54,
@@ -4318,6 +4319,30 @@ static void append_strokes(float **buffers, int *counts, int *capacities,
     }
 }
 
+static const float shadow_lift = 0.4f;
+
+/* Project the segment before widening it so the shadow stays visible
+ * at grazing angles. The line scratch buffer is eye-relative, while
+ * the island shadow pass takes world coordinates. */
+static void append_line_shadow(float **buffer, int *count, int *capacity,
+                               float *lines, int vertices, float pixel, float half,
+                               float ground, float eye_x, float eye_y, float eye_z)
+{
+    for (int i = 0; i < vertices; i++) {
+        float *v = lines + i * 6;
+        v[1] = ground + shadow_lift - eye_y;
+        v[3] = v[4] = v[5] = 0.f;
+    }
+    int start = *count;
+    append_wide_lines(buffer, count, capacity, lines, vertices, pixel, half);
+    for (int i = start; i < *count; i++) {
+        float *v = *buffer + i * 6;
+        v[0] += eye_x;
+        v[1] += eye_y;
+        v[2] += eye_z;
+    }
+}
+
 /* The game's shadow pass clears the vertical row of the object matrix
  * and redraws the model in color 0. Here the posed mesh is dropped
  * onto one terrain height, the ground under the object's origin.
@@ -4345,7 +4370,7 @@ static void append_shadow(float **buffer, int *count, int *capacity,
         float rx, ry, rz;
         rotate_point(yaw, pitch, roll, s[0], s[1], s[2], &rx, &ry, &rz);
         v[0] = rx + x;
-        v[1] = y + 0.4f;
+        v[1] = y + shadow_lift;
         v[2] = rz + z;
         v[3] = 0.f;
         v[4] = 0.f;
@@ -5508,10 +5533,10 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                  * object the camera sits in too. Cameras, most props,
                  * and the bombs leave the bit clear. The Shadows
                  * override casts one for every object drawn. */
-                if ((all_shadows ||
-                     (flags & (active | FILM_SHADOW)) == (active | FILM_SHADOW)) &&
-                    mesh->verts) {
-                    float gy = 0.f;
+                bool shadow = all_shadows ||
+                    (flags & (active | FILM_SHADOW)) == (active | FILM_SHADOW);
+                float gy = 0.f;
+                if (shadow && (mesh->verts || mesh->line_verts)) {
                     island_ground(pose.x, pose.y, pose.z, &gy);
                     append_shadow(&shadow_verts, &shadow_count, &shadow_cap,
                                   mesh->xyzrgb, mesh->verts, yaw, pitch, roll,
@@ -5538,8 +5563,15 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                 append_object_vertices(&mesh_lines, &mesh_line_count, &mesh_line_cap,
                                        mesh->line_xyzrgb, mesh->line_verts, NULL, NULL,
                                        yaw, pitch, roll, ox, oy, oz);
+                /* A single-pixel tracer easily disappears between frames. */
+                float line_pixel = shape == TRACER_SHAPE ? 2.f * pixel : pixel;
+                float half = line_half_width(mesh);
                 append_wide_lines(&line_tris, &nline_tris, &line_tri_cap, mesh_lines,
-                                  mesh_line_count, pixel, line_half_width(mesh));
+                                  mesh_line_count, line_pixel, half);
+                if (shadow && mesh_line_count)
+                    append_line_shadow(&shadow_verts, &shadow_count, &shadow_cap,
+                                       mesh_lines, mesh_line_count, line_pixel, half,
+                                       gy, world_x, world_y, world_z);
                 if (billboard_count + mesh->billboard_count > billboard_cap) {
                     int next = billboard_cap * 2 + mesh->billboard_count;
                     MeshBillboard *grown = realloc(billboards, (size_t)next * sizeof *grown);
