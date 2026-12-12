@@ -1193,11 +1193,14 @@ static void show_frame(Trace *trace, uc_engine *cpu)
             return;
         }
     }
-    if (!trace->palette_changed && !trace->redraw &&
+    /* Static menus still need a fresh headset pose. */
+    bool ok = stunt_video_set_palette(&trace->video, trace->palette);
+    if (ok && vga && trace->enhanced)
+        live_screen(trace->live, indices, trace->video.colors);
+    if (ok && !trace->palette_changed && !trace->redraw &&
         (!vga || !memcmp(indices, trace->indices, sizeof indices)))
         return;
 
-    bool ok = stunt_video_set_palette(&trace->video, trace->palette);
     if (ok && trace->live && (trace->enhanced || live_menu_open(trace->live))) {
         LiveFrame live = live_compose(trace->live, indices, trace->video.colors);
         trace->display_side = live.side;
@@ -2226,7 +2229,7 @@ static void print_help(bool editor)
          "  --lod8        Enable the 8x renderer detail patch in memory.\n"
          "  --hires[=N]   Draw the 3D view at N times 320x200 (2-8, default 4).\n"
          "  --gl          Render live 3D views (M/Start menu, F10 original).\n"
-         "  --vr          Also render live views on an OpenXR headset (implies --gl).\n"
+         "  --vr          Show gameplay and DOS screens in OpenXR (implies --gl).\n"
          "  --fullscreen  Start in fullscreen (Alt+Enter toggles).\n"
          "  --wide        Extend full-width 3D views into the window's sides.\n"
          "  --fps N       Limit guest frame flips per guest second (1-1000).\n"

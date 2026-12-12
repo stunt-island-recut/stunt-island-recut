@@ -17,6 +17,7 @@ bool live_menu_open(const Live *live);
 bool live_menu_event(Live *live, SDL_Window *window, const SDL_Event *event);
 /* Submit once per flip. Returns true if presentation needs a redraw. */
 bool live_submit(Live *live, SDL_Window *window, bool enhanced, const uint8_t *palette);
+void live_screen(Live *live, const uint8_t *indices, const uint32_t *colors);
 bool live_needs_vga(const Live *live);
 bool live_drawing(const Live *live);
 /* Wait up to one millisecond, publishing a completed frame if available. */

@@ -26,7 +26,7 @@ struct Live {
     FilmRenderer *renderer;
     SDL_Thread *thread;
     SDL_Semaphore *submit, *done;
-    bool stop, success, drawing;
+    bool stop, success, drawing, screen;
     EGLDisplay egl_display;
     EGLContext egl_context;
     EGLSurface egl_surface;
@@ -45,6 +45,7 @@ struct Live {
 };
 
 static void compose_pixels(Live *l);
+static bool embedded_view(const LiveView *v);
 
 /* SDL owns both windows on the main thread. Bind the hidden window's
    detached context to the render thread with the native Linux API.
@@ -65,9 +66,14 @@ static int SDLCALL draw_frames(void *user)
         SDL_WaitSemaphore(l->submit);
         if (l->stop)
             break;
-        l->success = film_renderer_draw(l->renderer, &l->front, l->panel, l->rgba);
-        if (l->success)
-            compose_pixels(l);
+        if (l->screen) {
+            l->success = film_renderer_screen(l->renderer, l->panel);
+        } else {
+            const uint8_t *panel = embedded_view(&l->front) ? NULL : l->panel;
+            l->success = film_renderer_draw(l->renderer, &l->front, panel, l->rgba);
+            if (l->success)
+                compose_pixels(l);
+        }
         SDL_SignalSemaphore(l->done);
     }
     if (l->egl_context)
@@ -186,8 +192,24 @@ static void end_view(uc_engine *cpu, uint64_t address, uint32_t size, void *user
     l->started = false;
 }
 
+/* Flat frames can run alongside DOS. Join before reusing the worker
+   for a scene or letting a menu event recenter the headset. */
+static bool finish_screen(Live *l, int timeout)
+{
+    if (!l->screen)
+        return true;
+    if (!SDL_WaitSemaphoreTimeout(l->done, timeout))
+        return false;
+    l->screen = false;
+    if (!l->success)
+        fprintf(stderr, "stunt-sdl3: VR screen draw failed\n");
+    return true;
+}
+
 void live_reset(Live *l)
 {
+    if (l)
+        finish_screen(l, -1);
     if (live_drawing(l)) {
         SDL_WaitSemaphore(l->done);
         l->drawing = false;
@@ -210,7 +232,8 @@ bool live_menu_open(const Live *l)
 
 bool live_menu_event(Live *l, SDL_Window *window, const SDL_Event *event)
 {
-    return l && window && !l->drawing && film_menu_event(l->renderer, window, event);
+    return l && window && !l->drawing && finish_screen(l, -1) &&
+           film_menu_event(l->renderer, window, event);
 }
 
 static bool allocate_frame(Live *l)
@@ -261,6 +284,28 @@ static void make_overlay(Live *l, uint32_t *out, const uint8_t *indices,
     film_menu_paint(l->renderer, out);
 }
 
+static void pack_panel(Live *l, const uint32_t *pixels)
+{
+    for (int i = 0; i < STUNT_FRAME_BYTES; ++i) {
+        uint32_t color = pixels[i];
+        l->panel[4 * i] = color >> 16;
+        l->panel[4 * i + 1] = color >> 8;
+        l->panel[4 * i + 2] = color;
+        l->panel[4 * i + 3] = color >> 24;
+    }
+}
+
+void live_screen(Live *l, const uint8_t *indices, const uint32_t *colors)
+{
+    if (!l || !l->panel || (l->visible && !embedded_view(&l->front)) ||
+        !finish_screen(l, 0))
+        return;
+    make_overlay(l, l->next, indices, colors, false);
+    pack_panel(l, l->next);
+    l->screen = true;
+    SDL_SignalSemaphore(l->submit);
+}
+
 static bool capture_overlay(Live *l, const uint8_t *palette)
 {
     uint8_t indices[STUNT_FRAME_BYTES];
@@ -270,15 +315,8 @@ static bool capture_overlay(Live *l, const uint8_t *palette)
         return false;
     memcpy(l->scheme, video.colors + 240, sizeof l->scheme);
     make_overlay(l, l->overlay, indices, video.colors, true);
-    if (l->panel) {
-        for (int i = 0; i < STUNT_FRAME_BYTES; ++i) {
-            uint32_t color = l->overlay[i];
-            l->panel[4 * i] = color >> 16;
-            l->panel[4 * i + 1] = color >> 8;
-            l->panel[4 * i + 2] = color;
-            l->panel[4 * i + 3] = color >> 24;
-        }
-    }
+    if (l->panel && !embedded_view(&l->front))
+        pack_panel(l, l->overlay);
     return true;
 }
 
@@ -301,6 +339,7 @@ bool live_submit(Live *l, SDL_Window *window, bool enhanced, const uint8_t *pale
     }
     l->ready = false;
     l->visible = false;
+    finish_screen(l, -1);
     l->front = l->pending;
     film_layout(l->renderer, window, &l->front);
     if (!allocate_frame(l)) {

@@ -27,6 +27,7 @@ typedef struct FilmRenderer FilmRenderer;
    Release it there before closing on the main thread. */
 FilmRenderer *film_renderer_open(const char *directory, bool vr,
                                  const uint8_t *image, size_t size, uint16_t ss);
+bool film_renderer_screen(FilmRenderer *renderer, const uint8_t *panel);
 bool film_renderer_draw(FilmRenderer *renderer, const LiveView *view,
                         const uint8_t *panel, uint8_t *rgba);
 /* The main thread edits settings between draws. */

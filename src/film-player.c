@@ -7879,6 +7879,49 @@ static void draw_guest_panel(FilmRenderer *r, const VrEye *eye)
     glUniform1i(r->gl.textured, 0);
 }
 
+static void draw_headset(FilmRenderer *r, const uint8_t *panel,
+                         const Scene *scene, const float *view)
+{
+    VrEye xr[2];
+    if (panel && r->vr && vr_begin_frame(r->vr, xr) == VR_RENDER) {
+        if (!r->panel) {
+            glGenTextures(1, &r->panel);
+            glBindTexture(GL_TEXTURE_2D, r->panel);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        }
+        glBindTexture(GL_TEXTURE_2D, r->panel);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, STUNT_WIDTH, STUNT_HEIGHT, 0,
+                     GL_RGBA, GL_UNSIGNED_BYTE, panel);
+        for (int e = 0; e < 2; ++e) {
+            if (scene) {
+                draw_xr_eye(&r->gl, r->vr, e, &xr[e], scene, view, 1.f);
+            } else {
+                vr_bind_eye(r->vr, e);
+                glDisable(GL_SCISSOR_TEST);
+                glDisable(GL_DEPTH_TEST);
+                glClearColor(0, 0, 0, 1);
+                glClear(GL_COLOR_BUFFER_BIT);
+                glUseProgram(r->gl.program);
+                ungraded(&r->gl);
+                glEnableVertexAttribArray(0);
+                glEnableVertexAttribArray(1);
+            }
+            draw_guest_panel(r, &xr[e]);
+        }
+        vr_end_frame(r->vr);
+    }
+}
+
+bool film_renderer_screen(FilmRenderer *r, const uint8_t *panel)
+{
+    draw_headset(r, panel, NULL, NULL);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    return glGetError() == GL_NO_ERROR;
+}
+
 bool film_renderer_draw(FilmRenderer *r, const LiveView *v,
                         const uint8_t *panel, uint8_t *rgba)
 {
@@ -7912,25 +7955,7 @@ bool film_renderer_draw(FilmRenderer *r, const LiveView *v,
     int w = v->width, h = v->row_end - v->row_start;
     Scene scene = build_scene(objects, v->count, v->eye, runtime, eye.x, eye.y, eye.z,
                               (v->bottom + 1 - v->top) / (fy * h), &grade, r->wire, 1, r->textures);
-    VrEye xr[2];
-    if (r->vr && vr_begin_frame(r->vr, xr) == VR_RENDER) {
-        if (!r->panel) {
-            glGenTextures(1, &r->panel);
-            glBindTexture(GL_TEXTURE_2D, r->panel);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        }
-        glBindTexture(GL_TEXTURE_2D, r->panel);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, STUNT_WIDTH, STUNT_HEIGHT, 0,
-                     GL_RGBA, GL_UNSIGNED_BYTE, panel);
-        for (int e = 0; e < 2; ++e) {
-            draw_xr_eye(&r->gl, r->vr, e, &xr[e], &scene, view, 1.f);
-            draw_guest_panel(r, &xr[e]);
-        }
-        vr_end_frame(r->vr);
-    }
+    draw_headset(r, panel, &scene, view);
     /* The desktop cockpit has an asymmetric frustum. Keep its projection
        independent of the headset so the guest panel still lines up. */
     Fov fov = {(-v->side - v->cx) / v->focal, (STUNT_WIDTH + v->side - v->cx) / v->focal,

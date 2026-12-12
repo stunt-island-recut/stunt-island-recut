@@ -112,7 +112,9 @@ open. See [controls](docs/CONTROLS.md) for navigation.
 follows the aircraft's attitude. The instruments appear on a flat panel
 fixed to the seat. The desktop keeps its normal forward projection.
 The renderer menu appears on that panel and offers Recenter VR.
-Use the desktop for DOS menus. Headset updates follow game flips and stop
+DOS menus, location screens and embedded previews appear on a 4:3 virtual
+screen ahead of you. Head tracking continues on static screens. Full-width
+3D views follow game flips. Headset updates stop
 while F10 selects the original view. `STUNT_VR_SIM=1` exercises both eyes
 without a headset. See [VR setup](docs/vr.md).
 
