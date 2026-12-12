@@ -74,6 +74,7 @@ enum { MAX_SLOTS = FILM_KEYFRAME_BASE };
 enum {
     CAMERA_PROP_SHAPE = 0x3a26,
     GAME_RES_BANK = 0x01,
+    PLANES_RES_BANK = 0x7f,
     SET_EVENT_COUNT_OFFSET = 0x53,
     SET_HEADER_SIZE = 0x54,
     SET_EVENT_SIZE = 67,
@@ -3281,20 +3282,11 @@ static void free_forward(float yaw, float pitch, float *fx, float *fy, float *fz
     *fz = cosf(yaw) * level;
 }
 
-/* The film view has its eye at the origin. A chase view's eye is the
- * offset look() used, in the chased object's space. */
-static void free_seed(FreeCam *cam, const float *view, float hx, float hy, float hz,
-                      int film_view, float chase_x, float chase_y, float chase_z, int zoom)
+static void free_seed(FreeCam *cam, const float *view, float x, float y, float z, int zoom)
 {
-    if (film_view) {
-        cam->x = hx;
-        cam->y = hy;
-        cam->z = hz;
-    } else {
-        cam->x = hx + chase_x;
-        cam->y = hy + chase_y;
-        cam->z = hz + chase_z;
-    }
+    cam->x = x;
+    cam->y = y;
+    cam->z = z;
     float fx = -view[2], fy = -view[6], fz = -view[10];
     if (fy > 1.f)
         fy = 1.f;
@@ -3447,6 +3439,128 @@ static void free_view(const FreeCam *cam, float aspect, float *view, float *fovy
         aspect = 1.f;
     *fovy = flight_fovy(cam->zoom, aspect);
     object_basis(view, cam->yaw, cam->pitch, 0.f);
+}
+
+typedef struct {
+    float yaw, pitch, distance;
+} Orbit;
+
+enum { CAM_FILM, CAM_CHASE, CAM_ORBIT, CAM_LOCK, CAM_FLYBY, CAM_COUNT };
+static const char *const camera_names[] = {"FILM", "CHASE", "ORBIT", "LOCK", "FLYBY"};
+
+typedef struct {
+    int mode, last;
+    Orbit orbit;
+    float zoom;
+    float eye[3];
+    bool placed;
+} ExternalCam;
+
+static void reset_external(ExternalCam *cam)
+{
+    cam->orbit = (Orbit){0, -0.22f, 100.f};
+    cam->zoom = 1.f;
+    cam->placed = false;
+}
+
+static void select_camera(ExternalCam *cam, int mode, SDL_Window *window, FreeCam *free_cam)
+{
+    if (mode == CAM_FLYBY && free_cam->on && free_cam->ready) {
+        cam->eye[0] = free_cam->x;
+        cam->eye[1] = free_cam->y;
+        cam->eye[2] = free_cam->z;
+        cam->placed = true;
+    }
+    free_set(window, free_cam, 0);
+    cam->mode = mode;
+    if (mode != CAM_FILM)
+        cam->last = mode;
+}
+
+static bool active_shape(unsigned shape, unsigned flags)
+{
+    unsigned active = FILM_HAS_DEFINITION | FILM_HAS_SHAPE;
+    return shape && ((shape >> 8) != GAME_RES_BANK || (flags & active) == active);
+}
+
+static bool followable(const Slot *slot, double time)
+{
+    return !slot->camera && pose_at(slot, time).has_pos &&
+           active_shape(shape_at(slot, time), word_at_time(&slot->definitions, time));
+}
+
+static int follow_slot(const Film *film, double time, int current, int dir)
+{
+    int first = -1;
+    for (int n = 1; n <= MAX_SLOTS; n++) {
+        int i = (current + dir * n + MAX_SLOTS) % MAX_SLOTS;
+        const Slot *slot = &film->slots[i];
+        unsigned shape = shape_at(slot, time);
+        if (!followable(slot, time))
+            continue;
+        /* Prefer PLANES.RES on entry. Tab still reaches scenery. */
+        if (current >= 0 || (shape >> 8) == PLANES_RES_BANK)
+            return i;
+        if (first < 0)
+            first = i;
+    }
+    return first;
+}
+
+static void external_move(ExternalCam *cam, SDL_Gamepad *pad, float dt)
+{
+    const bool *keys = SDL_GetKeyboardState(NULL);
+    float x = keys[SDL_SCANCODE_D] - keys[SDL_SCANCODE_A];
+    float y = keys[SDL_SCANCODE_S] - keys[SDL_SCANCODE_W];
+    float in = keys[SDL_SCANCODE_EQUALS] - keys[SDL_SCANCODE_MINUS];
+    if (pad) {
+        x += stick_unit(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTX));
+        y += stick_unit(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHTY));
+        in += stick_unit(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER));
+        in -= stick_unit(SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER));
+    }
+    if (cam->mode != CAM_FLYBY) {
+        cam->orbit.yaw += x * FREE_STICK * dt;
+        cam->orbit.pitch -= y * FREE_STICK * dt;
+        cam->orbit.distance *= expf(-in * dt * 2.f);
+    } else {
+        cam->zoom *= expf(in * dt * 2.f);
+    }
+    cam->zoom *= expf((keys[SDL_SCANCODE_Z] - keys[SDL_SCANCODE_X]) * dt * 2.f);
+}
+
+/* Row two points back from the target to the eye. A locked orbit is
+ * expressed in body axes, so even an inverted loop needs no world up. */
+static void external_view(ExternalCam *cam, Sample target, float *view)
+{
+    Orbit *o = &cam->orbit;
+    o->pitch = SDL_clamp(o->pitch, -FREE_PITCH_MAX, FREE_PITCH_MAX);
+    o->distance = SDL_clamp(o->distance, 2.f, 50000.f);
+    cam->zoom = SDL_clamp(cam->zoom, 0.25f, 32.f);
+    if (cam->mode == CAM_FLYBY && cam->placed) {
+        float x = target.x - cam->eye[0], y = target.y - cam->eye[1];
+        float z = target.z - cam->eye[2];
+        object_basis(view, atan2f(x, z), atan2f(y, hypotf(x, z)), 0);
+        return;
+    }
+    float heading = target.has_ang ? target.yaw * radians_per_turn : 0;
+    if (cam->mode == CAM_LOCK && target.has_ang) {
+        float local[16], body[16];
+        object_basis(local, o->yaw, o->pitch, 0);
+        object_basis(body, heading, target.pitch * radians_per_turn,
+                     target.roll * radians_per_turn);
+        /* Undo object_basis's +Z to -Z conversion between transforms. */
+        body[2] *= -1;
+        body[6] *= -1;
+        body[10] *= -1;
+        multiply(view, local, body);
+    } else {
+        object_basis(view, o->yaw + (cam->mode == CAM_ORBIT ? 0 : heading), o->pitch, 0);
+    }
+    cam->eye[0] = target.x + view[2] * o->distance;
+    cam->eye[1] = target.y + view[6] * o->distance;
+    cam->eye[2] = target.z + view[10] * o->distance;
+    cam->placed = true;
 }
 
 static GLuint billboard_texture(GLuint textures[256], unsigned sprite)
@@ -4984,20 +5098,15 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         open_gamepad(&pad);
     }
 
-    int chase = 0;
-    for (int i = 0; i < MAX_SLOTS; i++) {
-        if (film->slots[i].count && film->slots[i].samples[0].has_pos) {
-            chase = i;
-            break;
-        }
-    }
+    int chase = follow_slot(film, 0, -1, 1);
+    ExternalCam external = {.last = CAM_CHASE};
+    reset_external(&external);
     double film_time = 0;
     int paused = 0;
     int pad_seek = 0;
     double pad_seek_until = 0;
     int pad_step = 0;
     double pad_step_until = 0;
-    int film_cam = 1;
     int wire = 0;
     int aspect43 = 0;
     int full_bright = 0;
@@ -5124,8 +5233,25 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                     step_frame(&film_time, -1, &paused);
                 if (event.key.key == SDLK_F && !event.key.repeat)
                     free_set(window, &cam, !cam.on);
-                if (event.key.key == SDLK_C)
-                    film_cam = !film_cam;
+                if (!event.key.repeat) {
+                    int mode = -1;
+                    switch (event.key.key) {
+                    case SDLK_C: mode = external.mode == CAM_FILM ? external.last : CAM_FILM; break;
+                    case SDLK_F1: mode = CAM_FILM; break;
+                    case SDLK_F2: mode = CAM_CHASE; break;
+                    case SDLK_F3: mode = CAM_ORBIT; break;
+                    case SDLK_F4: mode = CAM_LOCK; break;
+                    case SDLK_F5: mode = CAM_FLYBY; break;
+                    case SDLK_0: reset_external(&external); break;
+                    case SDLK_TAB:
+                        chase = follow_slot(film, film_time, chase,
+                                            event.key.mod & SDL_KMOD_SHIFT ? -1 : 1);
+                        mode = external.mode ? external.mode : external.last;
+                        break;
+                    }
+                    if (mode >= 0)
+                        select_camera(&external, mode, window, &cam);
+                }
                 if (event.key.key == SDLK_L && !event.key.repeat)
                     wire = !wire;
                 if (event.key.key == SDLK_B && !event.key.repeat)
@@ -5148,14 +5274,19 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                     vr_recenter(vr);
                 if (event.key.key == SDLK_H && !event.key.repeat && vr)
                     vr_level = !vr_level;
-                if (event.key.key == SDLK_TAB) {
-                    for (int n = 1; n <= MAX_SLOTS; n++) {
-                        int i = (chase + n) % MAX_SLOTS;
-                        if (film->slots[i].count) {
-                            chase = i;
-                            break;
-                        }
-                    }
+            }
+            if (!cam.on && external.mode != CAM_FILM) {
+                if (event.type == SDL_EVENT_MOUSE_MOTION &&
+                    (event.motion.state & SDL_BUTTON_LMASK) && external.mode != CAM_FLYBY) {
+                    external.orbit.yaw += event.motion.xrel * FREE_MOUSE;
+                    external.orbit.pitch -= event.motion.yrel * FREE_MOUSE;
+                }
+                if (event.type == SDL_EVENT_MOUSE_WHEEL) {
+                    float scale = expf(event.wheel.y * 0.15f);
+                    if (external.mode == CAM_FLYBY || (SDL_GetModState() & SDL_KMOD_SHIFT))
+                        external.zoom *= scale;
+                    else
+                        external.orbit.distance /= scale;
                 }
             }
             if (event.type == SDL_EVENT_MOUSE_MOTION && cam.on && cam.ready && !cam.eat_mouse) {
@@ -5181,6 +5312,12 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                     menu_open(&menu, window);
                 if (event.gbutton.button == SDL_GAMEPAD_BUTTON_BACK)
                     free_set(window, &cam, !cam.on);
+                if (event.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_STICK)
+                    select_camera(&external, (external.mode + 1) % CAM_COUNT, window, &cam);
+                if (event.gbutton.button == SDL_GAMEPAD_BUTTON_LEFT_STICK) {
+                    chase = follow_slot(film, film_time, chase, 1);
+                    select_camera(&external, external.mode ? external.mode : external.last, window, &cam);
+                }
                 if (event.gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH)
                     paused = !paused;
                 if (event.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH && vr)
@@ -5211,7 +5348,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
              * film where it was, starting on the followed object. */
             want_models = 0;
             film_audio_update(audio, film_time, false);
-            unsigned shape = shape_at(&film->slots[chase], film_time);
+            unsigned shape = chase >= 0 ? shape_at(&film->slots[chase], film_time) : 0;
             int r = view_models(&gl, shape, -1, NULL, NULL, 1, 0, 0, film->path, next);
             if (r != APP_BACK) {
                 result = r;
@@ -5257,18 +5394,13 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         int vr_live = vr_state == VR_RENDER;
 
         Shot shot = shot_at(film, film_time);
-        int eye_slot = chase;
-        int use_film = 0;
-        if (film_cam) {
-            int slot = shot.camera >= 0 ? shot.camera : 0;
-            if (film->slots[slot].count) {
-                eye_slot = slot;
-                use_film = 1;
-            }
-        }
+        if (chase < 0 || !followable(&film->slots[chase], film_time))
+            chase = follow_slot(film, film_time, -1, 1);
+        int eye_slot = shot.camera >= 0 ? shot.camera : 0;
         Sample hero = pose_at(&film->slots[eye_slot], film_time);
-        if (use_film && !hero.has_pos)
-            use_film = 0;
+        int use_film = hero.has_pos && (external.mode == CAM_FILM || chase < 0);
+        if (!use_film && chase >= 0)
+            hero = pose_at(&film->slots[chase], film_time);
         int w = 1, h = 1;
         SDL_GetWindowSizeInPixels(window, &w, &h);
         /* The window rectangle of the first eye sets the aspect and the
@@ -5290,43 +5422,38 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         Grade grade;
         grade_build(&grade, sat, bri, sun);
 
-        float eye_x = -80, eye_y = 40, eye_z = -120;
-        float at_x = 0, at_y = 0, at_z = 0;
-        float fovy = 0.9f;
+        float world_x = hero.x, world_y = hero.y, world_z = hero.z;
         /* The projection's aspect. Pixel shape Game shrinks the view
          * vertically so the scene comes out stretched like the game's. */
         float stretch = v3d.game_pixels && !vr_live ? GAME_PIXEL_ASPECT : 1.f;
         float aspect = (float)vw / (float)vh * stretch;
-        int film_view = 0;
         float view[16];
+        float step_dt = dt > 0.1 ? 0.1f : (float)dt;
+        int zoom = shot.zoom;
         if (use_film) {
             float yaw = hero.has_ang ? hero.yaw * radians_per_turn : 0;
             float pitch = hero.has_ang ? hero.pitch * radians_per_turn : 0;
             float roll = hero.has_ang ? hero.roll * radians_per_turn : 0;
-            fovy = flight_fovy(shot.zoom, aspect);
             object_basis(view, yaw, pitch, roll);
-            film_view = 1;
-        } else if (hero.has_ang) {
-            float ox, oy, oz;
-            rotate_point(hero.yaw * radians_per_turn, hero.pitch * radians_per_turn,
-                         hero.roll * radians_per_turn, 0, 0, -1, &ox, &oy, &oz);
-            eye_x = ox * 140.f;
-            eye_y = oy * 140.f + 50.f;
-            eye_z = oz * 140.f;
+        } else {
+            if (!cam.on && !menu.open && !browser.open && external.mode != CAM_FILM)
+                external_move(&external, pad, step_dt);
+            external_view(&external, hero, view);
+            world_x = external.eye[0];
+            world_y = external.eye[1];
+            world_z = external.eye[2];
+            zoom = FLIGHT_DEFAULT_ZOOM * external.zoom;
         }
-        if (!film_view)
-            look(view, eye_x, eye_y, eye_z, at_x, at_y, at_z);
+        float fovy = flight_fovy(zoom, aspect);
         if (cam.on) {
-            if (!cam.ready) {
-                float hx = hero.has_pos ? hero.x : 0;
-                float hy = hero.has_pos ? hero.y : 0;
-                float hz = hero.has_pos ? hero.z : 0;
-                free_seed(&cam, view, hx, hy, hz, film_view, eye_x, eye_y, eye_z, shot.zoom);
-            }
-            float step_dt = dt > 0.1 ? 0.1f : (float)dt;
+            if (!cam.ready)
+                free_seed(&cam, view, world_x, world_y, world_z, zoom);
             if (!menu.open && !browser.open)
                 free_move(&cam, pad, step_dt);
             free_view(&cam, aspect, view, &fovy);
+            world_x = cam.x;
+            world_y = cam.y;
+            world_z = cam.z;
         }
         /* The headset sets the field of view, and the head turns the
          * camera. */
@@ -5352,14 +5479,6 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
             obj_count[rank] = 0;
         int billboard_count = 0;
         int circle_count = 0;
-        float world_x = hero.x;
-        float world_y = hero.has_pos ? hero.y : 0;
-        float world_z = hero.z;
-        if (cam.on) {
-            world_x = cam.x;
-            world_y = cam.y;
-            world_z = cam.z;
-        }
         int tick = (int)film_time;
         MeshRuntime runtime = mesh_runtime_at(film, tick);
         for (int i = 0; i < MAX_SLOTS; i++) {
@@ -5374,14 +5493,12 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
             float pitch = pose.has_ang ? pose.pitch * radians_per_turn : 0;
             float roll = pose.has_ang ? pose.roll * radians_per_turn : 0;
             unsigned shape = shape_at(&film->slots[i], film_time);
-            if (!shape)
-                continue;
             if (film->slots[i].camera && !show_cameras)
                 continue;
             bool game_shape = (shape >> 8) == GAME_RES_BANK;
             unsigned flags = word_at_time(&film->slots[i].definitions, film_time);
             unsigned active = FILM_HAS_DEFINITION | FILM_HAS_SHAPE;
-            if (game_shape && (flags & active) != active)
+            if (!active_shape(shape, flags))
                 continue;
             runtime.object_parameter = model_parameter_at(&film->slots[i], tick);
             const Mesh *mesh = mesh_shape_at(shape, runtime);
@@ -5504,8 +5621,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
             .island = hero.has_pos || cam.on,
             .haze = haze_on ? haze_feet : 0.f,
             .speckles = speckles_on ? speckle_feet : 0.f,
-            .eye_w = {cam.on ? cam.x : hero.x, cam.on ? cam.y : hero.y,
-                      cam.on ? cam.z : hero.z},
+            .eye_w = {world_x, world_y, world_z},
             .obj_verts = obj_verts,
             .obj_count = obj_count,
             .line_tris = line_tris,
@@ -5530,15 +5646,17 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         if (cam.on)
             snprintf(label, sizeof label, "FRAME %d / %d  FREE",
                      frame, film->frames);
-        else if (film_cam && shot.camera > 0)
+        else if (external.mode != CAM_FILM && chase < 0)
+            snprintf(label, sizeof label, "FRAME %d / %d  NO TARGET", frame, film->frames);
+        else if (external.mode == CAM_FILM && shot.camera > 0)
             snprintf(label, sizeof label, "FRAME %d / %d  CAM %d",
                      frame, film->frames, shot.camera);
-        else if (film_cam)
+        else if (external.mode == CAM_FILM)
             snprintf(label, sizeof label, "FRAME %d / %d  COCKPIT",
                      frame, film->frames);
         else
-            snprintf(label, sizeof label, "FRAME %d / %d  CHASE %d",
-                     frame, film->frames, chase);
+            snprintf(label, sizeof label, "FRAME %d / %d  %s %d  %.1fX",
+                     frame, film->frames, camera_names[external.mode], chase, external.zoom);
         if (wire) {
             size_t used = strlen(label);
             snprintf(label + used, sizeof label - used, "  WIRE");
@@ -5567,7 +5685,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                 panel_mvp(pm, &xr[e]);
                 glViewport(0, 0, xr[e].width, xr[e].height);
                 glUniformMatrix4fv(mvp_loc, 1, GL_FALSE, pm);
-                if (!cam.on)
+                if (!cam.on && external.mode == CAM_FILM)
                     draw_tris(title_verts, build_title(film, film_time, PANEL_W, PANEL_H));
                 if (paused || menu.open || browser.open)
                     draw_tris(hud, build_hud(hud, 4096, film, film_time, label, PANEL_W));
@@ -5616,11 +5734,11 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                 if (stereo == STEREO_SIDE_BY_SIDE || stereo == STEREO_CROSS) {
                     int tx, ty, tw, th;
                     stereo_region(stereo, e, w, h, &tx, &ty, &tw, &th);
-                    if (!cam.on)
+                    if (!cam.on && external.mode == CAM_FILM)
                         draw_title(&gl, film, film_time, tx, ty, tw, th);
                 }
             }
-            if (!cam.on && stereo != STEREO_SIDE_BY_SIDE && stereo != STEREO_CROSS)
+            if (!cam.on && external.mode == CAM_FILM && stereo != STEREO_SIDE_BY_SIDE && stereo != STEREO_CROSS)
                 draw_title(&gl, film, film_time, 0, 0, w, h);
         }
         glViewport(0, 0, w, h);
@@ -5940,10 +6058,6 @@ static void draw_model_alone(const Gl *gl, ModelBuffers *mb, const Mesh *mesh,
         glUniform1i(gl->textured, 0);
     }
 }
-
-typedef struct {
-    float yaw, pitch, distance;
-} Orbit;
 
 /* Scancodes, so the layout and Shift do not matter. */
 static char hex_digit(SDL_Scancode code)
@@ -6780,7 +6894,7 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
         view[8] = -view[8];
         if (cam.on) {
             if (!cam.ready)
-                free_seed(&cam, view, eye[0], eye[1], eye[2], 1, 0, 0, 0, FLIGHT_DEFAULT_ZOOM);
+                free_seed(&cam, view, eye[0], eye[1], eye[2], FLIGHT_DEFAULT_ZOOM);
             if (!entering && !menu.open && !browser.open)
                 free_move(&cam, view_pad, dt);
             free_view(&cam, aspect, view, &fovy);
@@ -7008,8 +7122,13 @@ static void print_help_input(void)
          "  Left, Right             D-pad               Seek two seconds\n"
          "  Comma, Period           LB, RB              Step one frame and pause\n"
          "  Click the timeline                          Seek (not with the free camera)\n"
-         "  C                                           Toggle the film camera\n"
-         "  Tab                                         Follow the next object\n"
+         "  C                                           Toggle film / last external view\n"
+         "  F1 to F5                Click right stick   Film, chase, orbit, lock, flyby (stick cycles)\n"
+         "  Tab, Shift+Tab          Click left stick    Next / previous target (stick advances)\n"
+         "  Left drag, WASD         Right stick         Orbit the target except in flyby\n"
+         "  Wheel, = / -            RT / LT             Move closer / farther (zoom in flyby)\n"
+         "  Shift+wheel, Z / X                          Zoom in / out\n"
+         "  0                                           Reset external view\n"
          "  F                       Back                Toggle the free camera\n"
          "  L                                           Toggle the wireframe\n"
          "  B                                           Hold full brightness\n"

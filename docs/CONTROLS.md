@@ -141,14 +141,37 @@ fullscreen in the film and in the model viewer.
 | Left, Right | D-pad | Seek two seconds |
 | Comma, Period | LB, RB | Step one frame and pause |
 | Click the timeline |  | Seek (not with the free camera) |
-| C |  | Toggle the film camera |
-| Tab |  | Follow the next object |
+| C |  | Toggle film / last external view |
+| F1 to F5 | Click right stick | Film, chase, orbit, lock, flyby (stick cycles) |
+| Tab, Shift+Tab | Click left stick | Next / previous target (stick advances) |
+| Left drag, WASD | Right stick | Orbit the target except in flyby |
+| Wheel, = / - | RT / LT | Move closer / farther (zoom in flyby) |
+| Shift+wheel, Z / X |  | Zoom in / out |
+| 0 |  | Reset external view |
 | F | Back | Toggle the free camera |
 | L |  | Toggle the wireframe |
 | B |  | Hold full brightness |
 | O |  | Open a film |
 | M, right button | Start | Menu |
 | Escape |  | Quit |
+
+### External cameras
+
+Start with **F2**. The player prefers the first aircraft and skips camera
+props. Tab also reaches other objects. The HUD shows the mode, target slot
+and lens zoom. Pause to frame a shot, then resume or step through the stunt.
+External views hide title cards. Press B to see through a film fade.
+
+- **F2 Chase** follows the aircraft's heading while keeping the horizon level.
+- **F3 Orbit** follows position alone. The plane can turn under the camera.
+- **F4 Lock** attaches the view to the aircraft. Drag to a wingtip or nose
+  view and the camera will pitch and roll with the plane.
+- **F5 Flyby** holds the eye still and tracks the target as it passes.
+  For a runway shot, use F to fly to the runway, then press F5 to stay
+  there. Press 0 to place the camera near the target again.
+
+Use the wheel to change distance and Shift+wheel to change lens zoom.
+**F1** returns to the film's cuts. In VR, H enables pitch and roll.
 
 ### Free camera (title cards stay off)
 
