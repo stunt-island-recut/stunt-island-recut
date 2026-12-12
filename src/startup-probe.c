@@ -117,6 +117,7 @@ typedef struct {
 typedef struct {
     Trace guest;
     uc_context *cpu;
+    HudLayer hud;
     uint8_t memory[REAL_MODE_SIZE];
 } QuickSlot;
 
@@ -764,7 +765,8 @@ static const uint8_t *compose_frame(Trace *trace, uc_engine *cpu, const uint8_t 
 static bool script_shot(Trace *trace, uc_engine *cpu, const char *path)
 {
     uint8_t vga[STUNT_FRAME_BYTES];
-    bool ok = uc_mem_read(cpu, 0xa0000, vga, sizeof(vga)) == UC_ERR_OK;
+    bool ok = !live_needs_vga(trace->live) ||
+              uc_mem_read(cpu, 0xa0000, vga, sizeof(vga)) == UC_ERR_OK;
     int width = STUNT_WIDTH, scale = frame_scale(trace);
     const uint8_t *frame = ok ? compose_frame(trace, cpu, vga, &width) : vga;
     if (ok && trace->live && (trace->enhanced || live_menu_open(trace->live))) {
@@ -1124,13 +1126,16 @@ static void show_frame(Trace *trace, uc_engine *cpu)
 {
     trace->next_present = SDL_GetTicksNS() + SDL_NS_PER_SECOND / 70;
     uint8_t indices[STUNT_FRAME_BYTES];
-    trace->error = uc_mem_read(cpu, 0xa0000, indices, sizeof(indices));
-    if (trace->error != UC_ERR_OK) {
-        uc_emu_stop(cpu);
-        return;
+    bool vga = live_needs_vga(trace->live);
+    if (vga) {
+        trace->error = uc_mem_read(cpu, 0xa0000, indices, sizeof(indices));
+        if (trace->error != UC_ERR_OK) {
+            uc_emu_stop(cpu);
+            return;
+        }
     }
     if (!trace->palette_changed && !trace->redraw &&
-        memcmp(indices, trace->indices, sizeof(indices)) == 0)
+        (!vga || !memcmp(indices, trace->indices, sizeof indices)))
         return;
 
     bool ok = stunt_video_set_palette(&trace->video, trace->palette);
@@ -1152,7 +1157,7 @@ static void show_frame(Trace *trace, uc_engine *cpu)
         uc_emu_stop(cpu);
         return;
     }
-    bool visible = false;
+    bool visible = !vga;
     for (size_t pixel = 0; trace->snapshot && pixel < sizeof(indices) && !visible; ++pixel)
         visible = (trace->video.colors[indices[pixel]] & 0xffffffu) != 0;
 
@@ -1170,7 +1175,8 @@ static void show_frame(Trace *trace, uc_engine *cpu)
         return;
     }
 
-    memcpy(trace->indices, indices, sizeof(indices));
+    if (vga)
+        memcpy(trace->indices, indices, sizeof indices);
     trace->palette_changed = false;
     trace->redraw = false;
     trace->visible_frame |= visible;
@@ -1582,6 +1588,8 @@ static void quick_save(QuickSlot **slot, uc_engine *cpu, const Trace *trace)
     }
 
     save->guest = *trace;
+    if (trace->live)
+        save->hud = *live_hud(trace->live);
     save->cpu = NULL;
     if (!dos_clone_readonly(&trace->dos, &save->guest.dos)) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION, "Quicksave: DOS files could not be saved");
@@ -1649,6 +1657,8 @@ static uc_err quick_load(const QuickSlot *save, uc_engine *cpu, Trace *trace)
     trace->video = video;
     trace->live = live;
     live_reset(live);
+    if (live)
+        *live_hud(live) = save->hud;
     trace->hires = hires;
     trace->hires_frame = hires_frame;
     trace->wide = wide;

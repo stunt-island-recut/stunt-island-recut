@@ -293,7 +293,7 @@ complete view of that operation.
 | --- | --- | --- | --- | --- |
 | 0 | `918f` | `e685` | Allocate and clear buffers, build row table, set mode 13h | 1 |
 | 1 | `9191` | `e6e1` | Flip (see above) | 3,769 |
-| 2 | `9193` | `e866` | Bresenham line from (AX,BX) to (CX,DX), color AL | 140,634 |
+| 2 | `9193` | `e866` | Bresenham line from (AX,BX) to (CX,DX), color in low byte of DI | 140,634 |
 | 3 | `9195` | `e8c6` | Flat polygon fill from a span-list chain at DS:SI, color CL | 273,104 |
 | 4 | `9197` | `e8b6` | Pixel at (AX,BX), color CL | 4,403 |
 | 5 | `9199` | `ec0b` | Not observed | 0 |
@@ -304,10 +304,25 @@ complete view of that operation.
 | 10 | `91a3` | `ecc8` | Not observed | 0 |
 | 11 | `91a5` | `eee4` | Not observed | 0 |
 | 12 | `91a7` | `ef42` | Not observed | 0 |
-| 13 | `91a9` | `e772` | 8×8 font glyph | 9,272 |
-| 14 | `91ab` | `ef83` | Not observed | 0 |
+| 13 | `91a9` | `e772` | NUL-terminated DS:SI text using 8×8 glyphs | 9,272 |
+| 14 | `91ab` | `ef83` | FASTSPR sprite at (AX,BX), resource in ES | 0 |
 | 15 | `91ad` | `f107` | Convert a resource palette from 8-bit to 6-bit and upload it through slot 9 | 0 |
 | 16 | `91af` | `f13b` | Scaled transparent bitmap; color 0 is transparent (inner loop `f23d`–`f31a`) | 74 |
+
+For live GL and VR, `src/hud.c` finds the table template from slots 1
+and 13. It replays slots 2, 3, 4, 13 and 14 between the end of scene
+traversal and the flip. The guest still runs the script and computes
+instrument positions. The host draws the commands into a persistent
+indexed layer. Each view clears only its viewport, since the panel
+and lamps outside it can survive many flips without a draw command.
+The separate transparent value preserves opaque black and pixels that
+match the underlying sky or terrain. Only embedded views need VGA
+pixels for the DOS interface around them.
+
+Run `python3 tools/test-live-hud.py result/bin/stunt-sdl3 ../StuntIsl`
+after building the host. This requires offscreen GL. The test captures
+the GL and F10 frames within one script poll, then compares the bottom
+panel and the black crosshair at guest pixel centers.
 
 The span list used by slot 3 has this layout: `+4` first row, `+6` last
 row, `+8` pointer to the next list (zero ends the chain), and then one

@@ -87,11 +87,11 @@ nix run .#stunt-sdl3 -- --vr --set ../StuntIsl/SETS/STALL.SET ../StuntIsl/STUNT.
 ```
 
 `--gl` draws the live island, aircraft, props and sky at window resolution using
-the game's camera, zoom and viewport. The game still draws its own frame.
-The host compares the scene before overlays with the finished frame to
-keep the cockpit, instruments and text. Overlays can lose pixels where
-their palette index matches the scene. The aircraft's own 3D nose
-silhouette is missing. Menus and unsupported views use the original frame.
+the game's camera, zoom and viewport. The host draws cockpit sprites,
+gauges, crosshairs and text on a separate transparent layer at the
+original pixel resolution. The game still runs its cockpit scripts and
+draws the comparison frame for F10. The aircraft's own 3D nose silhouette
+is missing. DOS menus and unsupported views use the original frame.
 These options require a GL-capable SDL video driver and exclude `--hires`
 and `--wide`.
 

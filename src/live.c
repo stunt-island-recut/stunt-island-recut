@@ -21,7 +21,7 @@ struct Live {
     uc_engine *cpu;
     uc_hook hooks[3];
     SceneMap map;
-    Render render;
+    Hud hud;
     FilmRenderer *renderer;
     SDL_Thread *thread;
     SDL_Semaphore *submit, *done;
@@ -35,10 +35,8 @@ struct Live {
     GLXContext context;
     LiveView pending, front;
     bool started, oriented, ready, visible;
-    uint16_t buffer;
-    uint8_t *panel;
-    uint8_t scene[STUNT_FRAME_BYTES], reference[STUNT_FRAME_BYTES];
-    uint8_t *rgba;
+    HudLayer front_hud;
+    uint8_t *panel, *rgba;
     uint32_t *frame;
     size_t capacity;
     uint32_t overlay[STUNT_FRAME_BYTES], next[STUNT_FRAME_BYTES];
@@ -123,6 +121,7 @@ static void begin_view(uc_engine *cpu, uint64_t address, uint32_t size, void *us
     (void)address;
     (void)size;
     Live *l = user;
+    l->hud.active = false;
     l->started = l->oriented = l->ready = false;
     SceneMap *m = &l->map;
     uint16_t ds = reg(cpu, UC_X86_REG_DS), bx = reg(cpu, UC_X86_REG_BX);
@@ -157,7 +156,6 @@ static void begin_view(uc_engine *cpu, uint64_t address, uint32_t size, void *us
                                    sizeof v->objects[i]) != UC_ERR_OK)
             return;
     }
-    l->buffer = word(cpu, ds, l->render.draw_buffer);
     l->started = true;
 }
 
@@ -176,9 +174,13 @@ static void end_view(uc_engine *cpu, uint64_t address, uint32_t size, void *user
 {
     (void)address;
     (void)size;
+    (void)cpu;
     Live *l = user;
-    l->ready = l->oriented && l->buffer &&
-        uc_mem_read(cpu, l->buffer * 16u, l->scene, sizeof l->scene) == UC_ERR_OK;
+    l->ready = l->oriented;
+    if (l->ready) {
+        LiveView *v = &l->pending;
+        hud_begin(&l->hud, v->left, v->top, v->right, v->bottom);
+    }
     l->started = false;
 }
 
@@ -188,16 +190,15 @@ void live_reset(Live *l)
         SDL_WaitSemaphore(l->done);
         l->drawing = false;
     }
-    if (l)
+    if (l) {
+        l->hud.active = false;
         l->started = l->oriented = l->ready = l->visible = false;
+    }
 }
 
-static bool world_pixel(const Live *l, int x, int y, const uint8_t *indices)
+HudLayer *live_hud(Live *l)
 {
-    const LiveView *v = &l->front;
-    int i = y * STUNT_WIDTH + x;
-    return x >= v->left && x <= v->right && y >= v->top && y <= v->bottom &&
-           indices[i] == l->reference[i];
+    return &l->hud.layer;
 }
 
 bool live_menu_open(const Live *l)
@@ -230,14 +231,31 @@ static bool allocate_frame(Live *l)
     return true;
 }
 
-/* Compare against the draw buffer before cockpit art and text. Pixels
-   outside the clip rectangle always come from the guest. */
+static bool embedded_view(const LiveView *v)
+{
+    return v->left || v->right != STUNT_WIDTH - 1 || v->top;
+}
+
+bool live_needs_vga(const Live *l)
+{
+    return !l || !l->visible || embedded_view(&l->front);
+}
+
+/* Keep DOS chrome around embedded views. Full-width flight scenes
+   use only native drawing commands, including opaque palette zero. */
 static void make_overlay(Live *l, uint32_t *out, const uint8_t *indices,
                          const uint32_t *colors, bool scene)
 {
-    for (int i = 0; i < STUNT_FRAME_BYTES; ++i)
-        out[i] = scene && world_pixel(l, i % STUNT_WIDTH, i / STUNT_WIDTH, indices)
-                 ? 0 : colors[indices[i]];
+    const LiveView *v = &l->front;
+    bool embedded = embedded_view(v);
+    for (int i = 0; i < STUNT_FRAME_BYTES; ++i) {
+        int x = i % STUNT_WIDTH, y = i / STUNT_WIDTH;
+        uint16_t ink = l->front_hud.pixels[i];
+        if (!scene || (embedded && (x < v->left || x > v->right || y < v->top || y > v->bottom)))
+            out[i] = colors[indices[i]];
+        else
+            out[i] = ink ? colors[ink - 1] : 0;
+    }
     film_menu_paint(l->renderer, out);
 }
 
@@ -245,7 +263,7 @@ static bool capture_overlay(Live *l, const uint8_t *palette)
 {
     uint8_t indices[STUNT_FRAME_BYTES];
     StuntVideo video = {0};
-    if (uc_mem_read(l->cpu, 0xa0000, indices, sizeof indices) != UC_ERR_OK ||
+    if ((embedded_view(&l->front) && uc_mem_read(l->cpu, 0xa0000, indices, sizeof indices)) ||
         !stunt_video_set_palette(&video, palette))
         return false;
     make_overlay(l, l->overlay, indices, video.colors, true);
@@ -272,6 +290,7 @@ bool live_submit(Live *l, SDL_Window *window, bool enhanced, const uint8_t *pale
 {
     if (l->drawing)
         return true;
+    l->hud.active = false;
     if (!l->ready || !enhanced) {
         bool previous = l->visible;
         l->ready = l->visible = false;
@@ -285,7 +304,7 @@ bool live_submit(Live *l, SDL_Window *window, bool enhanced, const uint8_t *pale
         fprintf(stderr, "stunt-sdl3: cannot allocate %dx%d frame\n", l->front.width, l->front.height);
         return true;
     }
-    memcpy(l->reference, l->scene, sizeof l->scene);
+    l->front_hud = l->hud.layer;
     if (!capture_overlay(l, palette))
         return true;
     l->drawing = true;
@@ -357,14 +376,15 @@ Live *live_create(uc_engine *cpu, const uint8_t *image, size_t size, uint32_t ba
         return NULL;
     l->cpu = cpu;
     l->map = map;
-    l->render = *render;
+
     if (vr && !(l->panel = malloc(STUNT_FRAME_BYTES * 4))) {
         free(l);
         return NULL;
     }
     l->renderer = film_renderer_open(directory, vr, image, size, ss);
     uint64_t angles = base + at + 8;
-    if (!l->renderer || !start_worker(l) ||
+    if (!l->renderer || !hud_init(&l->hud, cpu, image, size, base, render->flip_entry, &map) ||
+        !start_worker(l) ||
         uc_hook_add(cpu, &l->hooks[0], UC_HOOK_CODE, begin_view, l, map.view, map.view) ||
         uc_hook_add(cpu, &l->hooks[1], UC_HOOK_CODE, on_attitude, l, angles, angles) ||
         uc_hook_add(cpu, &l->hooks[2], UC_HOOK_CODE, end_view, l, map.scene_done, map.scene_done)) {
@@ -389,6 +409,7 @@ void live_destroy(Live *l)
     }
     SDL_DestroySemaphore(l->submit);
     SDL_DestroySemaphore(l->done);
+    hud_destroy(&l->hud, l->cpu);
     film_renderer_close(l->renderer);
     free(l->rgba);
     free(l->frame);
