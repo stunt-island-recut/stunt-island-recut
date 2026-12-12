@@ -898,6 +898,19 @@ static bool update_bios_ticks(Trace *trace, uc_engine *cpu, uint64_t now)
     return true;
 }
 
+/* SDL delivers Ctrl-C as a quit event when the main thread pumps events.
+   The guest can spend an arbitrary time outside mode 13h, including after
+   restoring text mode on exit. Leave input queued for the normal poll. */
+static bool check_quit(Trace *trace, uc_engine *cpu)
+{
+    SDL_PumpEvents();
+    if (!SDL_HasEvent(SDL_EVENT_QUIT) && !SDL_HasEvent(SDL_EVENT_WINDOW_CLOSE_REQUESTED))
+        return false;
+    trace->quit = true;
+    uc_emu_stop(cpu);
+    return true;
+}
+
 static void present_frame(uc_engine *cpu, uint64_t address, uint32_t size, void *user)
 {
     (void)size;
@@ -925,6 +938,8 @@ static void present_frame(uc_engine *cpu, uint64_t address, uint32_t size, void 
         uc_emu_stop(cpu);
         return;
     }
+    if (!servicing && (!trace->mode13 || due_irq(trace, now)) && check_quit(trace, cpu))
+        return;
     if (!servicing)
         report_set_time(trace->report, now);
     if (schedule_irq(trace, cpu, now, address) || servicing)
@@ -1810,7 +1825,7 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
             error = trace.error;
         if (error == UC_ERR_OK)
             error = trace.physics.error;
-        if (error != UC_ERR_OK)
+        if (error != UC_ERR_OK || trace.quit || trace.stopped || trace.video_failed)
             break;
         /* An IRQ stops at a block boundary. If the camera hook also ran,
            let it capture a fresh snapshot after the interrupt returns. */
