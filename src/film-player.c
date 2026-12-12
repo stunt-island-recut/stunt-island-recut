@@ -1000,30 +1000,60 @@ static const char *fragment_src =
     "highp vec3 position(highp vec2 uv, highp float z) {\n"
     "  return vec3(u_rays.xy + uv * u_rays.zw, -1.0) * z;\n"
     "}\n"
-    "highp float occlusion() {\n"
-    "  highp vec2 uv = (gl_FragCoord.xy - u_rect.xy) / u_rect.zw;\n"
-    "  highp vec3 p = position(uv, v_depth);\n"
-    "  highp vec3 n = normalize(cross(dFdx(p), dFdy(p)));\n"
+    "uniform highp sampler2D u_samples;\n"
+    "highp float depthAt(highp vec2 uv) {\n"
+    "  highp vec3 digits = texture2D(u_depth, uv).rgb;\n"
+    "  return dot(digits, vec3(1.0, 1.0/255.0, 1.0/65025.0)) * 16384.0;\n"
+    "}\n"
+    "highp float occlusion(highp vec2 uv, highp vec3 p, highp vec3 n) {\n"
     "  highp vec2 scale = u_rect.zw / (v_depth * u_rays.zw);\n"
     /* Up to twelve feet, capped at 1/12 of the view height in close-ups.
-     * A fixed golden-angle spiral avoids frame-to-frame noise. */
+     * Rotate the spiral with interleaved gradient noise. Each pixel
+     * keeps its angle across frames, while neighbors fill in gaps. */
     "  highp float radius = min(12.0, u_rect.w / (12.0 * scale.y));\n"
     "  if (scale.y * radius < 1.0 || v_depth > 16000.0) return 0.0;\n"
-    "  highp vec2 dir = vec2(1.0, 0.0);\n"
+    "  highp float angle = 6.2831853 * fract(52.9829189 *\n"
+    "      fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));\n"
+    "  highp vec2 dir = vec2(cos(angle), sin(angle));\n"
+    "  const int count = 64;\n"
     "  highp float sum = 0.0;\n"
-    "  for (int i = 0; i < 32; ++i) {\n"
-    "    highp float t = (float(i) + 0.5) / 32.0;\n"
+    "  for (int i = 0; i < count; ++i) {\n"
+    "    highp float t = (float(i) + 0.5) / float(count);\n"
     "    highp vec2 q = uv + floor(dir * scale * radius * t + 0.5) / u_rect.zw;\n"
     "    dir = mat2(-0.737369, 0.675490, -0.675490, -0.737369) * dir;\n"
     "    if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0)))) continue;\n"
-    "    highp vec3 digits = texture2D(u_depth, q).rgb;\n"
-    "    highp float z = dot(digits, vec3(1.0, 1.0/255.0, 1.0/65025.0)) * 16384.0;\n"
+    "    highp float z = depthAt(q);\n"
     "    highp vec3 delta = position(q, z) - p;\n"
     "    highp float d = length(delta);\n"
     "    highp float cosine = (dot(n, delta) - 0.006) / max(d, 0.001);\n"
     "    sum += max(cosine - 0.05, 0.0) * (1.0 - smoothstep(0.2 * radius, radius, d));\n"
     "  }\n"
-    "  return min(0.32, sum * (1.5 / 32.0)) * smoothstep(1.0, 5.0, scale.y * radius);\n"
+    "  return min(0.32, sum * (1.5 / float(count))) * smoothstep(1.0, 5.0, scale.y * radius);\n"
+    "}\n"
+    /* Bilateral weights use distance to the tangent plane, so a
+     * receding runway still filters along its length. Reject other
+     * faces by normal even where they meet at the same depth. */
+    "highp float filteredAO(highp vec2 uv, highp vec3 p, highp vec3 n) {\n"
+    "  if (v_depth > 16000.0) return 0.0;\n"
+    "  highp float tolerance = 0.004 + 0.5 * v_depth * u_rays.w / u_rect.w;\n"
+    "  highp float sum = 0.0;\n"
+    "  highp float weights = 0.0;\n"
+    "  for (int y = -2; y <= 2; ++y) {\n"
+    "    for (int x = -2; x <= 2; ++x) {\n"
+    "      highp vec2 offset = vec2(float(x), float(y));\n"
+    "      highp vec2 q = uv + offset / u_rect.zw;\n"
+    "      if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0)))) continue;\n"
+    "      highp vec4 tap = texture2D(u_samples, q);\n"
+    "      highp vec3 delta = position(q, depthAt(q)) - p;\n"
+    "      highp float plane = abs(dot(n, delta)) / tolerance;\n"
+    "      highp float alignment = dot(n, tap.rgb * 2.0 - 1.0);\n"
+    "      highp float weight = exp(-0.32 * dot(offset, offset))\n"
+    "          * smoothstep(0.90, 0.99, alignment) * (1.0 - smoothstep(0.25, 1.0, plane));\n"
+    "      weights += weight;\n"
+    "      sum += weight * tap.a;\n"
+    "    }\n"
+    "  }\n"
+    "  return sum / max(weights, 0.001);\n"
     "}\n"
     "#endif\n"
     "uniform bool u_dither;\n"
@@ -1095,8 +1125,19 @@ static const char *fragment_src =
     "    color = pixel.rgb;\n"
     "  }\n"
     "#ifdef HAVE_AO\n"
+    "  highp float shade = 0.0;\n"
+    "  if (u_ao >= 2 && !u_textured) {\n"
+    "    highp vec2 uv = (gl_FragCoord.xy - u_rect.xy) / u_rect.zw;\n"
+    "    highp vec3 p = position(uv, v_depth);\n"
+    "    highp vec3 n = normalize(cross(dFdx(p), dFdy(p)));\n"
+    "    if (u_ao == 2) {\n"
+    "      gl_FragColor = vec4(n * 0.5 + 0.5, occlusion(uv, p, n));\n"
+    "      return;\n"
+    "    }\n"
+    "    shade = filteredAO(uv, p, n);\n"
+    "  }\n"
+    "  if ((u_ao == 1 || u_ao == 2) && u_textured) discard;\n"
     "  if (u_ao == 1) {\n"
-    "    if (u_textured) discard;\n"
     "    highp float depth = min(v_depth / 16384.0, 0.99999);\n"
     "    highp vec3 enc = fract(depth * vec3(1.0, 255.0, 65025.0));\n"
     "    enc.xy -= enc.yz / 255.0;\n"
@@ -1118,8 +1159,8 @@ static const char *fragment_src =
     "    rgb = k > 0.0 ? mix(rgb, vec3(bri), 0.3 * k) : rgb * (1.0 + 0.35 * k);\n"
     "  }\n"
     "#ifdef HAVE_AO\n"
-    "  if (u_ao == 2 && !u_textured)\n"
-    "    rgb *= 1.0 - occlusion() * (1.0 - v_glow);\n"
+    "  if (u_ao == 3 && !u_textured)\n"
+    "    rgb *= 1.0 - shade * (1.0 - v_glow);\n"
     "#endif\n"
     "  if (u_haze_mode > 0.5) {\n"
     "    mediump vec3 rel = v_rel;\n"
@@ -4181,8 +4222,8 @@ typedef struct {
     GLuint program;
     GLint mvp, eye, bias, sat, bri, glow_bri, time_colors, textured;
     GLint haze_mode, haze_unit, haze_density, haze_eye, haze_color, sky_ray;
-    GLint ao, depth, rect, rays;
-    GLuint ao_frame, ao_texture, ao_buffer;
+    GLint ao, depth, samples, rect, rays;
+    GLuint ao_frame, ao_texture[2], ao_buffer;
     int ao_width, ao_height;
     GLint dither;
     GLint speckle, spk_eye, spk_px, spk_dot, spk_reach;
@@ -4286,6 +4327,7 @@ static int gl_open(Gl *gl, const char *title, int capturing, int desktop)
     gl->spk_px = glGetUniformLocation(program, "u_spk_px");
     gl->spk_dot = glGetUniformLocation(program, "u_spk_dot");
     gl->ao = glGetUniformLocation(program, "u_ao");
+    gl->samples = glGetUniformLocation(program, "u_samples");
     gl->depth = glGetUniformLocation(program, "u_depth");
     gl->rect = glGetUniformLocation(program, "u_rect");
     gl->rays = glGetUniformLocation(program, "u_rays");
@@ -4561,20 +4603,22 @@ static void prepare_occlusion(Gl *gl, const Scene *sc, const float *view, Fov fo
     glGetBooleanv(GL_COLOR_WRITEMASK, mask);
     if (!gl->ao_frame) {
         glGenFramebuffers(1, &gl->ao_frame);
-        glGenTextures(1, &gl->ao_texture);
+        glGenTextures(2, gl->ao_texture);
         glGenRenderbuffers(1, &gl->ao_buffer);
     }
     glBindFramebuffer(GL_FRAMEBUFFER, gl->ao_frame);
     if (gl->ao_width != w || gl->ao_height != h) {
-        glBindTexture(GL_TEXTURE_2D, gl->ao_texture);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
-                               gl->ao_texture, 0);
+        for (int i = 0; i < 2; ++i) {
+            glBindTexture(GL_TEXTURE_2D, gl->ao_texture[i]);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        }
         glBindTexture(GL_TEXTURE_2D, 0);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                               gl->ao_texture[0], 0);
         glBindRenderbuffer(GL_RENDERBUFFER, gl->ao_buffer);
         glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24_OES, w, h);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER,
@@ -4590,6 +4634,11 @@ static void prepare_occlusion(Gl *gl, const Scene *sc, const float *view, Fov fo
         gl->ao_height = h;
     }
     glUniform1i(gl->depth, 1);
+    glUniform1i(gl->samples, 2);
+    glUniform4f(gl->rect, 0, 0, w, h);
+    glUniform4f(gl->rays, fov.left, fov.down, fov.right - fov.left, fov.up - fov.down);
+    glActiveTexture(GL_TEXTURE2);
+    glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE1);
     glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0);
@@ -4598,13 +4647,22 @@ static void prepare_occlusion(Gl *gl, const Scene *sc, const float *view, Fov fo
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     GLboolean dither = glIsEnabled(GL_DITHER);
     glDisable(GL_DITHER);
-    glClearColor(1, 1, 1, 1);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    glUniform1i(gl->ao, 1);
+    /* First record depth, then the visible face normals and raw AO.
+     * Replay the same geometry to retain exact normals at silhouettes. */
     Scene solids = *sc;
     solids.shadow_count = 0;
     int mode = speckle_mode;
-    draw_geometry(gl, &solids, view, fov, h);
+    for (int i = 0; i < 2; ++i) {
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                               gl->ao_texture[i], 0);
+        glClearColor(1, 1, 1, i == 0 ? 1 : 0);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        glUniform1i(gl->ao, i + 1);
+        draw_geometry(gl, &solids, view, fov, h);
+        glActiveTexture(GL_TEXTURE1 + i);
+        glBindTexture(GL_TEXTURE_2D, gl->ao_texture[i]);
+        glActiveTexture(GL_TEXTURE0);
+    }
     speckle_mode = mode;
     if (dither)
         glEnable(GL_DITHER);
@@ -4612,12 +4670,8 @@ static void prepare_occlusion(Gl *gl, const Scene *sc, const float *view, Fov fo
     glViewport(x, y, w, h);
     glScissor(x, y, w, h);
     glColorMask(mask[0], mask[1], mask[2], mask[3]);
-    glActiveTexture(GL_TEXTURE1);
-    glBindTexture(GL_TEXTURE_2D, gl->ao_texture);
-    glActiveTexture(GL_TEXTURE0);
     glUniform4f(gl->rect, x, y, w, h);
-    glUniform4f(gl->rays, fov.left, fov.down, fov.right - fov.left, fov.up - fov.down);
-    glUniform1i(gl->ao, 2);
+    glUniform1i(gl->ao, 3);
 }
 
 /* The ocean, the sky, the island, and the objects, seen through view
@@ -5570,7 +5624,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         SDL_CloseGamepad(pad);
     free(billboards);
     free(circles);
-    glDeleteTextures(1, &gl.ao_texture);
+    glDeleteTextures(2, gl.ao_texture);
     glDeleteRenderbuffers(1, &gl.ao_buffer);
     glDeleteFramebuffers(1, &gl.ao_frame);
     glDeleteTextures(256, textures);
