@@ -15,7 +15,7 @@ enum {
 
 typedef struct {
     SDL_Texture *texture;
-    int width, height, display_height;
+    int width, height, logical_width, display_height;
     Uint32 colors[256];
 } StuntVideo;
 
@@ -26,6 +26,8 @@ bool stunt_video_init(StuntVideo *video, SDL_Renderer *renderer, int display_hei
                       int width, int scale);
 /* Changes the frame size. Keeps the texture when the size is unchanged. */
 bool stunt_video_resize(StuntVideo *video, SDL_Renderer *renderer, int width, int scale);
+bool stunt_video_resize_pixels(StuntVideo *video, SDL_Renderer *renderer, int logical_width,
+                               int width, int height);
 bool stunt_video_fullscreen_key(SDL_Window *window, const SDL_KeyboardEvent *key);
 bool stunt_video_set_palette(StuntVideo *video, const Uint8 *rgb6);
 bool stunt_video_draw(StuntVideo *video, SDL_Renderer *renderer,

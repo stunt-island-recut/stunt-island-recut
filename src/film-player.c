@@ -1523,6 +1523,7 @@ static int title_quad(int n, float x, float y, float w, float h,
 typedef struct {
     float ox, oy, sx, sy;
     int win_h;
+    uint32_t *pixels; /* Optional 320x200 software surface for live overlays. */
 } Frame43;
 
 static Frame43 frame43(int win_w, int win_h)
@@ -1542,6 +1543,14 @@ static Frame43 frame43(int win_w, int win_h)
 static int vga_rect(int n, const Frame43 *f, float gx, float gy, float gw, float gh,
                     const float rgb[3])
 {
+    if (f->pixels) {
+        uint32_t color = 0xff000000u | (uint32_t)lroundf(rgb[0] * 255) << 16 |
+                         (uint32_t)lroundf(rgb[1] * 255) << 8 | (uint32_t)lroundf(rgb[2] * 255);
+        for (int y = SDL_max(0, (int)gy); y < SDL_min(VGA_HEIGHT, (int)(gy + gh)); ++y)
+            for (int x = SDL_max(0, (int)gx); x < SDL_min(VGA_WIDTH, (int)(gx + gw)); ++x)
+                f->pixels[y * VGA_WIDTH + x] = color;
+        return n;
+    }
     float y = (float)f->win_h - f->oy - (gy + gh) * f->sy;
     return title_quad(n, f->ox + gx * f->sx, y, gw * f->sx, gh * f->sy,
                       rgb[0], rgb[1], rgb[2]);
@@ -1679,7 +1688,7 @@ enum {
     MENU_X = 64,
     MENU_W = 192,
     MENU_ROW_STEP = 18,
-    MENU_BUTTON_W = 35,
+    MENU_BUTTON_W = 39,
     MENU_BUTTON_H = 14,
     MENU_ACTION_W = 128,
     MENU_ACTION_X = MENU_X + (MENU_W - MENU_ACTION_W) / 2,
@@ -1860,12 +1869,11 @@ static int vga_panel(int n, const Frame43 *f, int x, int y, int w, int h, const 
                     ui_title_ink, ui_panel_dark, ui_panel_light);
 }
 
-static int build_menu(Menu *top, int win_w, int win_h)
+static int paint_menu(Menu *top, Frame43 f)
 {
     if (!top->open)
         return 0;
     const Menu *menu = menu_shown(top);
-    Frame43 f = frame43(win_w, win_h);
     int n = vga_panel(0, &f, MENU_X, menu_y(menu), MENU_W, menu_h(menu), menu->title);
     for (int r = 0; r < menu->rows; r++) {
         const MenuRow *row = &menu->row[r];
@@ -1890,6 +1898,11 @@ static int build_menu(Menu *top, int win_w, int win_h)
     }
     return vga_framed_button(n, &f, MENU_OK_X, menu_ok_y(menu), MENU_OK_W,
                              menu->parent ? "Back" : "OK", menu->focus == menu->rows);
+}
+
+static int build_menu(Menu *top, int win_w, int win_h)
+{
+    return paint_menu(top, frame43(win_w, win_h));
 }
 
 /* The row and choice under a point in game pixels. Choice -1 is an
@@ -5319,6 +5332,35 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
     return scene;
 }
 
+typedef struct {
+    Menu display, effects, debug;
+} RenderMenus;
+
+static void render_menus(Menu *menu, RenderMenus *m, int *aspect43, int *game_pixels,
+                         int *fullscreen, int *wire, int *full_bright, int *resolution)
+{
+    *m = (RenderMenus){
+        .display.title = "DISPLAY", .effects.title = "EFFECTS", .debug.title = "DEBUG"
+    };
+    menu_option(&m->display, "Aspect ratio", aspect43, "Full", "4:3");
+    menu_option(&m->display, "Pixel shape", game_pixels, "Square", "Game");
+    menu_option(&m->display, "Fullscreen", fullscreen, "Off", "On");
+    if (resolution)
+        *menu_row(&m->display) = (MenuRow){.label = "Resolution", .choices = 3,
+            .choice = {"25%", "50%", "100%"}, .value = resolution};
+    menu_option(&m->effects, "Haze", &haze_on, "Off", "On");
+    menu_option(&m->effects, "Ambient occlusion", &ao_on, "Off", "On");
+    menu_option(&m->effects, "Dithering", &dither_on, "Off", "On");
+    menu_option(&m->effects, "Speckles", &speckles_on, "Off", "On");
+    menu_option(&m->debug, "Wireframe", wire, "Off", "On");
+    menu_option(&m->debug, "Brightness", full_bright, resolution ? "Game" : "Film", "Full");
+    menu_option(&m->debug, "Camera models", &show_cameras, "Hidden", "Shown");
+    menu_option(&m->debug, "Shadows", &all_shadows, "Game", "All");
+    menu_submenu(menu, "Display...", &m->display);
+    menu_submenu(menu, "Effects...", &m->effects);
+    menu_submenu(menu, "Debug...", &m->debug);
+}
+
 /* Plays film in the window of glp. Returns 0 on quit, 1 on an error,
  * or APP_FILM with the film picked in the browser in next. The 3D
  * settings carry over to the next film. */
@@ -5356,23 +5398,9 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
     float vr_scale = 1.f;
     int vr_level = 1;
     Menu menu = {.title = "MENU"};
-    Menu display_menu = {.title = "DISPLAY"};
-    Menu effects_menu = {.title = "EFFECTS"};
-    Menu debug_menu = {.title = "DEBUG"};
-    menu_option(&display_menu, "Aspect ratio", &aspect43, "Full", "4:3");
-    menu_option(&display_menu, "Pixel shape", &v3d.game_pixels, "Square", "Game");
-    menu_option(&display_menu, "Fullscreen", &fullscreen, "Off", "On");
-    menu_option(&effects_menu, "Haze", &haze_on, "Off", "On");
-    menu_option(&effects_menu, "Ambient occlusion", &ao_on, "Off", "On");
-    menu_option(&effects_menu, "Dithering", &dither_on, "Off", "On");
-    menu_option(&effects_menu, "Speckles", &speckles_on, "Off", "On");
-    menu_option(&debug_menu, "Wireframe", &wire, "Off", "On");
-    menu_option(&debug_menu, "Brightness", &full_bright, "Film", "Full");
-    menu_option(&debug_menu, "Camera models", &show_cameras, "Hidden", "Shown");
-    menu_option(&debug_menu, "Shadows", &all_shadows, "Game", "All");
-    menu_submenu(&menu, "Display...", &display_menu);
-    menu_submenu(&menu, "Effects...", &effects_menu);
-    menu_submenu(&menu, "Debug...", &debug_menu);
+    RenderMenus settings;
+    render_menus(&menu, &settings, &aspect43, &v3d.game_pixels, &fullscreen,
+                 &wire, &full_bright, NULL);
     menu_action(&menu, "Model viewer", ACT_MODELS);
     menu_action(&menu, "Open film...", ACT_OPEN);
     browser.open = 0;
@@ -7665,6 +7693,12 @@ struct FilmRenderer {
     Vr *vr;
     GLuint textures[256];
     GLuint panel;
+    GLuint target, color, depth;
+    int target_width, target_height, max_size;
+    Menu menu;
+    RenderMenus settings;
+    int aspect43, game_pixels, fullscreen, wire, full_bright, resolution;
+    bool captured, cursor_visible;
     uint16_t previous_propeller;
 };
 
@@ -7678,6 +7712,7 @@ FilmRenderer *film_renderer_open(const char *directory, bool vr,
         fprintf(stderr, "Cannot load island and meshes from %s\n", directory);
         return NULL;
     }
+    load_font(path);
     FilmRenderer *r = calloc(1, sizeof *r);
     if (!r)
         return NULL;
@@ -7696,8 +7731,119 @@ FilmRenderer *film_renderer_open(const char *directory, bool vr,
         }
         fprintf(stderr, "stunt-sdl3: VR: %s\n", vr_description(r->vr));
     }
+    glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &r->max_size);
+    r->resolution = 2;
+    r->menu.title = "MENU";
+    render_menus(&r->menu, &r->settings, &r->aspect43, &r->game_pixels, &r->fullscreen,
+                 &r->wire, &r->full_bright, &r->resolution);
+    if (vr)
+        menu_action(&r->menu, "Recenter VR", 1);
     SDL_GL_ResetAttributes();
     return r;
+}
+
+bool film_menu_open(const FilmRenderer *r)
+{
+    return r->menu.open;
+}
+
+bool film_menu_event(FilmRenderer *r, SDL_Window *window, const SDL_Event *event)
+{
+    if (event->type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ||
+        event->type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) {
+        r->fullscreen = event->type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
+        return r->menu.open;
+    }
+    if (!r->menu.open) {
+        bool start = event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+                     event->gbutton.button == SDL_GAMEPAD_BUTTON_START;
+        bool key = event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_M &&
+                   !(event->key.mod & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL | SDL_KMOD_ALT));
+        if (!start && !key)
+            return false;
+        if (key && event->key.repeat)
+            return true;
+        r->fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+        r->captured = SDL_GetWindowRelativeMouseMode(window);
+        r->cursor_visible = SDL_CursorVisible();
+        menu_open(&r->menu, window);
+        SDL_ShowCursor();
+        return true;
+    }
+    if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST)
+        r->captured = false;
+    if (event->type != SDL_EVENT_KEY_DOWN && event->type != SDL_EVENT_KEY_UP &&
+        event->type != SDL_EVENT_MOUSE_BUTTON_DOWN && event->type != SDL_EVENT_MOUSE_BUTTON_UP &&
+        event->type != SDL_EVENT_MOUSE_MOTION && event->type != SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+        event->type != SDL_EVENT_GAMEPAD_AXIS_MOTION)
+        return false;
+    int was = r->fullscreen;
+    menu_event(&r->menu, window, event);
+    menu_fullscreen(window, was, r->fullscreen);
+    if (!r->menu.open) {
+        if (r->captured)
+            SDL_SetWindowRelativeMouseMode(window, true);
+        if (!r->cursor_visible)
+            SDL_HideCursor();
+        if (r->menu.action && r->vr)
+            vr_recenter(r->vr);
+    }
+    return true;
+}
+
+void film_menu_paint(FilmRenderer *r, uint32_t *pixels)
+{
+    paint_menu(&r->menu, (Frame43){.pixels = pixels});
+}
+
+void film_layout(FilmRenderer *r, SDL_Window *window, LiveView *v)
+{
+    int w, h;
+    if (!SDL_GetWindowSizeInPixels(window, &w, &h) || w <= 0 || h <= 0) {
+        w = STUNT_WIDTH;
+        h = STUNT_DISPLAY_HEIGHT;
+    }
+    /* Preserve the centered guest frame. A full-width viewport can
+       reveal more world on either side while the panel stays 4:3. */
+    double width = STUNT_WIDTH;
+    if (!r->aspect43 && v->left == 0 && v->right == STUNT_WIDTH - 1)
+        width = fmax(width, (double)w * STUNT_DISPLAY_HEIGHT / h);
+    /* Round guest coordinates independently of the physical target. */
+    v->side = (int)lround((width - STUNT_WIDTH) / 2);
+    double scale = fmin(w / width, (double)h / STUNT_DISPLAY_HEIGHT) / (1 << (2 - r->resolution));
+    scale = fmin(scale, r->max_size / width);
+    v->width = SDL_max(1, (int)lround(width * scale));
+    v->height = SDL_max(1, (int)lround(STUNT_DISPLAY_HEIGHT * scale));
+    v->row_start = SDL_min(v->height - 1,
+                           (v->top * v->height + STUNT_HEIGHT - 1) / STUNT_HEIGHT);
+    v->row_end = SDL_max(v->row_start + 1,
+                         ((v->bottom + 1) * v->height + STUNT_HEIGHT - 1) / STUNT_HEIGHT);
+}
+
+/* The hidden GL window only supplies a context. Its drawable does not
+   follow the SDL presentation window, especially on fullscreen changes. */
+static bool bind_desktop(FilmRenderer *r, int w, int h)
+{
+    if (!r->target) {
+        glGenFramebuffers(1, &r->target);
+        glGenRenderbuffers(1, &r->color);
+        glGenRenderbuffers(1, &r->depth);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, r->target);
+    if (r->target_width == w && r->target_height == h)
+        return true;
+    glBindRenderbuffer(GL_RENDERBUFFER, r->color);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8_OES, w, h);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, r->color);
+    glBindRenderbuffer(GL_RENDERBUFFER, r->depth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24_OES, w, h);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, r->depth);
+    glBindRenderbuffer(GL_RENDERBUFFER, 0);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+        return false;
+    r->target_width = w;
+    r->target_height = h;
+    return true;
 }
 
 void film_renderer_close(FilmRenderer *r)
@@ -7751,7 +7897,8 @@ bool film_renderer_draw(FilmRenderer *r, const LiveView *v,
     object_basis(view, -turns(v->yaw) * radians_per_turn, turns(v->pitch) * radians_per_turn,
                  turns(v->roll) * radians_per_turn);
     Grade grade;
-    grade_build(&grade, round_high(v->saturation), round_high(v->brightness), v->sun);
+    grade_build(&grade, round_high(v->saturation),
+                r->full_bright ? PALETTE_GRADE_UNITY : round_high(v->brightness), v->sun);
     unsigned delta = (uint16_t)(v->propeller - r->previous_propeller);
     MeshRuntime runtime = {
         .scene_time = v->time << 12, .gear_angle = v->gear,
@@ -7759,8 +7906,10 @@ bool film_renderer_draw(FilmRenderer *r, const LiveView *v,
         .propeller_speed = SDL_min(delta, 255u) << 8,
     };
     r->previous_propeller = v->propeller;
+    float fy = r->game_pixels ? v->focal : v->focal / GAME_PIXEL_ASPECT;
+    int w = v->width, h = v->row_end - v->row_start;
     Scene scene = build_scene(objects, v->count, v->eye, runtime, eye.x, eye.y, eye.z,
-                              1.f / (LIVE_SCALE * v->focal), &grade, 0, 1, r->textures);
+                              (v->bottom + 1 - v->top) / (fy * h), &grade, r->wire, 1, r->textures);
     VrEye xr[2];
     if (r->vr && vr_begin_frame(r->vr, xr) == VR_RENDER) {
         if (!r->panel) {
@@ -7782,11 +7931,12 @@ bool film_renderer_draw(FilmRenderer *r, const LiveView *v,
     }
     /* The desktop cockpit has an asymmetric frustum. Keep its projection
        independent of the headset so the guest panel still lines up. */
-    Fov fov = {(v->left - v->cx) / v->focal, (v->right + 1 - v->cx) / v->focal,
-               (v->cy - v->bottom - 1) / v->focal, (v->cy - v->top) / v->focal};
-    int w = (v->right + 1 - v->left) * LIVE_SCALE;
-    int h = (v->bottom + 1 - v->top) * LIVE_SCALE;
+    Fov fov = {(-v->side - v->cx) / v->focal, (STUNT_WIDTH + v->side - v->cx) / v->focal,
+               (v->cy - v->bottom - 1) / fy, (v->cy - v->top) / fy};
+    if (!bind_desktop(r, w, h))
+        return false;
     draw_scene(&r->gl, &scene, view, fov, 0, 0, w, h);
     glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
     return glGetError() == GL_NO_ERROR;
 }

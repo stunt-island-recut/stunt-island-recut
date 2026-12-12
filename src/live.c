@@ -17,7 +17,6 @@ static const Signature attitude = SIGNATURE(
     0x81, 0xc6, 0x00, 0x80, 0xf7, 0xdd, 0xf7, 0xdb,
     0x53, 0x55, 0x9a, ANY, ANY, ANY, ANY);
 
-enum { PIXELS = STUNT_FRAME_BYTES * LIVE_SCALE * LIVE_SCALE };
 struct Live {
     uc_engine *cpu;
     uc_hook hooks[3];
@@ -39,9 +38,13 @@ struct Live {
     uint16_t buffer;
     uint8_t *panel;
     uint8_t scene[STUNT_FRAME_BYTES], reference[STUNT_FRAME_BYTES];
-    uint8_t rgba[PIXELS * 4];
-    uint32_t frame[PIXELS];
+    uint8_t *rgba;
+    uint32_t *frame;
+    size_t capacity;
+    uint32_t overlay[STUNT_FRAME_BYTES], next[STUNT_FRAME_BYTES];
 };
+
+static void compose_pixels(Live *l);
 
 /* SDL owns both windows on the main thread. Bind the hidden window's
    detached context to the render thread with the native Linux API.
@@ -63,6 +66,8 @@ static int SDLCALL draw_frames(void *user)
         if (l->stop)
             break;
         l->success = film_renderer_draw(l->renderer, &l->front, l->panel, l->rgba);
+        if (l->success)
+            compose_pixels(l);
         SDL_SignalSemaphore(l->done);
     }
     if (l->egl_context)
@@ -195,19 +200,65 @@ static bool world_pixel(const Live *l, int x, int y, const uint8_t *indices)
            indices[i] == l->reference[i];
 }
 
-static void update_panel(Live *l, const uint8_t *palette)
+bool live_menu_open(const Live *l)
+{
+    return l && film_menu_open(l->renderer);
+}
+
+bool live_menu_event(Live *l, SDL_Window *window, const SDL_Event *event)
+{
+    return l && window && !l->drawing && film_menu_event(l->renderer, window, event);
+}
+
+static bool allocate_frame(Live *l)
+{
+    size_t pixels = (size_t)l->front.width * l->front.height;
+    if (pixels <= l->capacity)
+        return true;
+    uint32_t *frame = malloc(pixels * sizeof *frame);
+    uint8_t *rgba = malloc(pixels * 4);
+    if (!frame || !rgba) {
+        free(frame);
+        free(rgba);
+        return false;
+    }
+    free(l->frame);
+    free(l->rgba);
+    l->frame = frame;
+    l->rgba = rgba;
+    l->capacity = pixels;
+    return true;
+}
+
+/* Compare against the draw buffer before cockpit art and text. Pixels
+   outside the clip rectangle always come from the guest. */
+static void make_overlay(Live *l, uint32_t *out, const uint8_t *indices,
+                         const uint32_t *colors, bool scene)
+{
+    for (int i = 0; i < STUNT_FRAME_BYTES; ++i)
+        out[i] = scene && world_pixel(l, i % STUNT_WIDTH, i / STUNT_WIDTH, indices)
+                 ? 0 : colors[indices[i]];
+    film_menu_paint(l->renderer, out);
+}
+
+static bool capture_overlay(Live *l, const uint8_t *palette)
 {
     uint8_t indices[STUNT_FRAME_BYTES];
-    if (uc_mem_read(l->cpu, 0xa0000, indices, sizeof indices) != UC_ERR_OK) {
-        memset(l->panel, 0, STUNT_FRAME_BYTES * 4);
-        return;
+    StuntVideo video = {0};
+    if (uc_mem_read(l->cpu, 0xa0000, indices, sizeof indices) != UC_ERR_OK ||
+        !stunt_video_set_palette(&video, palette))
+        return false;
+    make_overlay(l, l->overlay, indices, video.colors, true);
+    if (l->panel) {
+        for (int i = 0; i < STUNT_FRAME_BYTES; ++i) {
+            uint32_t color = l->overlay[i];
+            l->panel[4 * i] = color >> 16;
+            l->panel[4 * i + 1] = color >> 8;
+            l->panel[4 * i + 2] = color;
+            l->panel[4 * i + 3] = color >> 24;
+        }
     }
-    for (int i = 0; i < STUNT_FRAME_BYTES; ++i) {
-        const uint8_t *rgb = palette + indices[i] * 3;
-        for (int k = 0; k < 3; ++k)
-            l->panel[4 * i + k] = (rgb[k] << 2) | (rgb[k] >> 4);
-        l->panel[4 * i + 3] = world_pixel(l, i % STUNT_WIDTH, i / STUNT_WIDTH, indices) ? 0 : 255;
-    }
+    return true;
 }
 
 bool live_drawing(const Live *l)
@@ -217,7 +268,7 @@ bool live_drawing(const Live *l)
 
 /* The flip hook runs again after each guest interrupt. Consume the
    pending scene once and keep its inputs stable until the worker signals. */
-bool live_submit(Live *l, bool enhanced, const uint8_t *palette)
+bool live_submit(Live *l, SDL_Window *window, bool enhanced, const uint8_t *palette)
 {
     if (l->drawing)
         return true;
@@ -229,9 +280,14 @@ bool live_submit(Live *l, bool enhanced, const uint8_t *palette)
     l->ready = false;
     l->visible = false;
     l->front = l->pending;
+    film_layout(l->renderer, window, &l->front);
+    if (!allocate_frame(l)) {
+        fprintf(stderr, "stunt-sdl3: cannot allocate %dx%d frame\n", l->front.width, l->front.height);
+        return true;
+    }
     memcpy(l->reference, l->scene, sizeof l->scene);
-    if (l->panel)
-        update_panel(l, palette);
+    if (!capture_overlay(l, palette))
+        return true;
     l->drawing = true;
     SDL_SignalSemaphore(l->submit);
     return true;
@@ -247,26 +303,44 @@ void live_wait(Live *l)
         fprintf(stderr, "stunt-sdl3: GL frame failed, showing VGA\n");
 }
 
-/* Compare against the draw buffer before cockpit art and text. Pixels
-   outside the clip rectangle always come from the guest. */
-const uint32_t *live_compose(Live *l, const uint8_t *indices, const uint32_t *colors)
+/* Run the full-resolution pass on the GL worker so the emulation
+   thread can continue delivering sound interrupts. */
+static void compose_pixels(Live *l)
 {
     const LiveView *v = &l->front;
-    int width = (v->right - v->left + 1) * LIVE_SCALE;
-    for (int y = 0; y < STUNT_HEIGHT * LIVE_SCALE; ++y) {
-        for (int x = 0; x < STUNT_WIDTH * LIVE_SCALE; ++x) {
-            int u = x / LIVE_SCALE, t = y / LIVE_SCALE;
-            int i = t * STUNT_WIDTH + u;
-            uint32_t color = colors[indices[i]];
-            if (l->visible && world_pixel(l, u, t, indices)) {
-                int row = (v->bottom + 1) * LIVE_SCALE - y - 1;
-                const uint8_t *p = l->rgba + 4 * (row * width + x - v->left * LIVE_SCALE);
+    /* Keep cockpit art and text on the original pixel grid, centered
+       between the extra columns. Only the world fills the side strips. */
+    int logical = STUNT_WIDTH + 2 * v->side;
+    for (int y = 0; y < v->height; ++y) {
+        int t = y * STUNT_HEIGHT / v->height;
+        uint32_t *out = l->frame + (size_t)y * v->width;
+        const uint32_t *overlay = l->overlay + t * STUNT_WIDTH;
+        bool scene = y >= v->row_start && y < v->row_end;
+        const uint8_t *row = scene ? l->rgba + (size_t)(v->row_end - 1 - y) * v->width * 4 : NULL;
+        for (int x = 0; x < v->width; ++x) {
+            int u = (int)((int64_t)x * logical / v->width) - v->side;
+            uint32_t color = (unsigned)u < STUNT_WIDTH ? overlay[u] : 0;
+            if (!color && row) {
+                const uint8_t *p = row + 4 * x;
                 color = 0xff000000u | p[0] << 16 | p[1] << 8 | p[2];
             }
-            l->frame[y * STUNT_WIDTH * LIVE_SCALE + x] = color;
+            out[x] = color | 0xff000000u;
         }
     }
-    return l->frame;
+}
+
+LiveFrame live_compose(Live *l, const uint8_t *indices, const uint32_t *colors)
+{
+    const LiveView *v = &l->front;
+    make_overlay(l, l->next, indices, colors, l->visible);
+    if (!l->visible)
+        return (LiveFrame){STUNT_WIDTH, STUNT_HEIGHT, 0, l->next};
+    /* Mouse, menu or palette updates can also arrive between flips. */
+    if (memcmp(l->next, l->overlay, sizeof l->overlay)) {
+        memcpy(l->overlay, l->next, sizeof l->overlay);
+        compose_pixels(l);
+    }
+    return (LiveFrame){v->width, v->height, v->side, l->frame};
 }
 
 Live *live_create(uc_engine *cpu, const uint8_t *image, size_t size, uint32_t base, uint16_t ss,
@@ -316,6 +390,8 @@ void live_destroy(Live *l)
     SDL_DestroySemaphore(l->submit);
     SDL_DestroySemaphore(l->done);
     film_renderer_close(l->renderer);
+    free(l->rgba);
+    free(l->frame);
     free(l->panel);
     free(l);
 }

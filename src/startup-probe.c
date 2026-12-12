@@ -70,7 +70,7 @@ typedef struct {
     uint8_t *wide_frame;
     /* F10 switches between the enhanced view (--hires, widescreen) and the
        original 320x200 frame. */
-    bool enhanced;
+    bool enhanced, fullscreen;
     bool editor;
     /* The DOS handles the running side pass opened. */
     bool side_pass_files[DOS_FILE_HANDLES];
@@ -79,7 +79,7 @@ typedef struct {
     unsigned joystick_reads, joystick_axis[4];
     uint64_t joystick_at, throttle_at;
     uint16_t throttle;
-    uint8_t joystick_buttons;
+    uint8_t joystick_buttons, menu_buttons;
     uint16_t mouse_buttons, mouse_clicks;
     float mouse_dx, mouse_dy, mouse_x, mouse_y;
     bool absolute_mouse, mouse_position_pending;
@@ -131,9 +131,9 @@ static void set_title(Trace *trace)
     bool enhancements = trace->live || trace->hires || trace->wide;
     const char *capture = SDL_GetWindowRelativeMouseMode(trace->window)
                           ? "F12 to release mouse | " : "F12 to capture mouse | ";
-    SDL_snprintf(title, sizeof(title), "%s [%sAlt+Enter fullscreen | F11 %s%s]",
+    SDL_snprintf(title, sizeof(title), "%s [%s%sAlt+Enter fullscreen | F11 %s%s]",
                  trace->editor ? "Stunt Island Editor" : "Stunt Island",
-                 trace->editor ? "" : capture,
+                 trace->live ? "M/Start menu | " : "", trace->editor ? "" : capture,
                  trace->speed == 1 ? "fast-forward" : "4x fast-forward on",
                  !enhancements ? "" : trace->enhanced ? " | F10 original view" : " | F10 enhanced view");
     SDL_SetWindowTitle(trace->window, title);
@@ -176,8 +176,6 @@ static void set_mouse_capture(Trace *trace, bool capture)
    view is on. */
 static int frame_scale(const Trace *trace)
 {
-    if (trace->live && trace->enhanced)
-        return LIVE_SCALE;
     return trace->hires && trace->enhanced ? hires_scale(trace->hires) : 1;
 }
 
@@ -201,9 +199,28 @@ static bool toggle_view(Trace *trace)
     if (!trace->live && !trace->wide && !trace->hires)
         return false;
     trace->enhanced = !trace->enhanced;
+    live_reset(trace->live);
     trace->redraw = true;
     update_side(trace);
     set_title(trace);
+    return true;
+}
+
+/* The menu owns keys, pointer and controller navigation until it closes.
+   Entering or leaving it must not pass a held mouse button to DOS. */
+static bool handle_menu(Trace *trace, const SDL_Event *event)
+{
+    if (!trace->live || !trace->window || trace->snapshot)
+        return false;
+    bool open = live_menu_open(trace->live);
+    if (!live_menu_event(trace->live, trace->window, event))
+        return false;
+    if (open != live_menu_open(trace->live)) {
+        clear_mouse_input(trace);
+        trace->menu_buttons = 0x30;
+        set_title(trace);
+    }
+    trace->redraw = true;
     return true;
 }
 
@@ -214,13 +231,17 @@ static bool start_video(Trace *trace, uc_engine *cpu)
         return true;
     int texture_scale = frame_scale(trace);
     int scale = trace->snapshot ? texture_scale : SDL_max(2, SDL_min(texture_scale, 4));
-    int display_height = trace->snapshot ? STUNT_HEIGHT : STUNT_DISPLAY_HEIGHT;
+    int display_height = trace->snapshot && !trace->live ? STUNT_HEIGHT : STUNT_DISPLAY_HEIGHT;
     /* Widescreen starts with the strips of a 16:9 display, 4/3 times as wide
        as the 4:3 frame. Capture mode keeps that width at square pixels. */
     int width = trace->wide ? STUNT_WIDTH * 4 / 3 : STUNT_WIDTH;
     SDL_WindowFlags flags = trace->snapshot ? SDL_WINDOW_HIDDEN : SDL_WINDOW_RESIZABLE;
-    if (!SDL_CreateWindowAndRenderer("Stunt Island", width * scale,
-                                     display_height * scale, flags,
+    if (trace->fullscreen && !trace->snapshot)
+        flags |= SDL_WINDOW_FULLSCREEN;
+    if (trace->live)
+        flags |= SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    if (!SDL_CreateWindowAndRenderer("Stunt Island", trace->live ? 960 : width * scale,
+                                     trace->live ? 540 : display_height * scale, flags,
                                      &trace->window, &trace->renderer) ||
         !stunt_video_init(&trace->video, trace->renderer, display_height, STUNT_WIDTH,
                           texture_scale)) {
@@ -289,22 +310,28 @@ static void charge_joystick(Trace *trace)
     uint64_t now = SDL_GetTicksNS();
     trace->joystick_reads = 0;
     trace->joystick_at = now;
+    SDL_Gamepad *pad = live_menu_open(trace->live) ? NULL : trace->gamepad;
     const SDL_GamepadAxis axes[] = {
         SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY, SDL_GAMEPAD_AXIS_RIGHTX
     };
     for (size_t axis = 0; axis < SDL_arraysize(axes); ++axis) {
-        int position = trace->gamepad ? SDL_GetGamepadAxis(trace->gamepad, axes[axis]) : 0;
+        int position = pad ? SDL_GetGamepadAxis(pad, axes[axis]) : 0;
         trace->joystick_axis[axis] = joystick_pulse(position);
     }
     /* Joystick B Y is the throttle: a short pulse is full power. */
-    move_throttle(trace, now);
+    if (pad)
+        move_throttle(trace, now);
     trace->joystick_axis[3] = CONTROLS_AXIS_MAX - (unsigned)trace->throttle *
                               (CONTROLS_AXIS_MAX - CONTROLS_AXIS_MIN) / CONTROLS_THROTTLE_MAX;
     trace->joystick_buttons = 0;
-    if (trace->gamepad && SDL_GetGamepadButton(trace->gamepad, SDL_GAMEPAD_BUTTON_SOUTH))
+    if (pad && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH))
         trace->joystick_buttons |= 0x10;
-    if (trace->gamepad && SDL_GetGamepadButton(trace->gamepad, SDL_GAMEPAD_BUTTON_EAST))
+    if (pad && SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST))
         trace->joystick_buttons |= 0x20;
+    if (pad) {
+        trace->menu_buttons &= trace->joystick_buttons;
+        trace->joystick_buttons &= ~trace->menu_buttons;
+    }
 }
 
 static uint8_t read_joystick(Trace *trace)
@@ -740,12 +767,12 @@ static bool script_shot(Trace *trace, uc_engine *cpu, const char *path)
     bool ok = uc_mem_read(cpu, 0xa0000, vga, sizeof(vga)) == UC_ERR_OK;
     int width = STUNT_WIDTH, scale = frame_scale(trace);
     const uint8_t *frame = ok ? compose_frame(trace, cpu, vga, &width) : vga;
-    if (ok && trace->live && trace->enhanced) {
+    if (ok && trace->live && (trace->enhanced || live_menu_open(trace->live))) {
         if (!stunt_video_set_palette(&trace->video, trace->palette))
             return false;
-        const uint32_t *pixels = live_compose(trace->live, vga, trace->video.colors);
-        SDL_Surface *rgb = SDL_CreateSurfaceFrom(width * scale, STUNT_HEIGHT * scale,
-            SDL_PIXELFORMAT_ARGB8888, (void *)pixels, width * scale * 4);
+        LiveFrame live = live_compose(trace->live, vga, trace->video.colors);
+        SDL_Surface *rgb = SDL_CreateSurfaceFrom(live.width, live.height,
+            SDL_PIXELFORMAT_ARGB8888, live.pixels, live.width * 4);
         ok = rgb && SDL_SaveBMP(rgb, path);
         SDL_DestroySurface(rgb);
         return ok;
@@ -794,6 +821,9 @@ static void run_script(Trace *trace, uc_engine *cpu, uint64_t now)
         float x, y;
         bool ok = true;
         if (!strcmp(command, "key")) {
+            SDL_Event event = {.key = {.type = SDL_EVENT_KEY_DOWN, .key = SDL_GetKeyFromName(argument)}};
+            if (event.key.key && handle_menu(trace, &event))
+                continue;
             if (!SDL_strcasecmp(argument, "F10") && toggle_view(trace))
                 continue;
             uint16_t key = script_key(argument);
@@ -976,6 +1006,8 @@ static void present_frame(uc_engine *cpu, uint64_t address, uint32_t size, void 
         if (event.type == SDL_EVENT_KEY_DOWN && !trace->snapshot &&
             stunt_video_fullscreen_key(trace->window, &event.key))
             continue;
+        if (handle_menu(trace, &event))
+            continue;
         if (event.type == SDL_EVENT_KEY_DOWN &&
             (event.key.mod & SDL_KMOD_SHIFT) &&
             (event.key.key == SDLK_F5 || event.key.key == SDLK_F8)) {
@@ -1074,7 +1106,7 @@ static void flip_done(uc_engine *cpu, uint64_t address, uint32_t size, void *use
 {
     (void)size;
     Trace *trace = user;
-    if (trace->live && live_submit(trace->live, trace->enhanced, trace->palette))
+    if (trace->live && live_submit(trace->live, trace->window, trace->enhanced, trace->palette))
         trace->redraw = true;
     bool limited = trace->frame_period && trace->mode13 &&
                    !wide_in_pass(trace->wide) && !wide_in_live(trace->wide);
@@ -1101,15 +1133,21 @@ static void show_frame(Trace *trace, uc_engine *cpu)
         memcmp(indices, trace->indices, sizeof(indices)) == 0)
         return;
 
-    int width = STUNT_WIDTH;
-    const uint8_t *frame = compose_frame(trace, cpu, indices, &width);
-    trace->display_side = (width - STUNT_WIDTH) / 2;
-    if (!stunt_video_resize(&trace->video, trace->renderer, width, frame_scale(trace)) ||
-        !stunt_video_set_palette(&trace->video, trace->palette) ||
-        !(trace->live && trace->enhanced
-            ? stunt_video_draw_rgb(&trace->video, trace->renderer,
-                                   live_compose(trace->live, indices, trace->video.colors))
-            : stunt_video_draw(&trace->video, trace->renderer, frame))) {
+    bool ok = stunt_video_set_palette(&trace->video, trace->palette);
+    if (ok && trace->live && (trace->enhanced || live_menu_open(trace->live))) {
+        LiveFrame live = live_compose(trace->live, indices, trace->video.colors);
+        trace->display_side = live.side;
+        ok = stunt_video_resize_pixels(&trace->video, trace->renderer,
+                                       STUNT_WIDTH + live.side * 2, live.width, live.height) &&
+             stunt_video_draw_rgb(&trace->video, trace->renderer, live.pixels);
+    } else if (ok) {
+        int width = STUNT_WIDTH;
+        const uint8_t *frame = compose_frame(trace, cpu, indices, &width);
+        trace->display_side = (width - STUNT_WIDTH) / 2;
+        ok = stunt_video_resize(&trace->video, trace->renderer, width, frame_scale(trace)) &&
+             stunt_video_draw(&trace->video, trace->renderer, frame);
+    }
+    if (!ok) {
         trace->video_failed = true;
         uc_emu_stop(cpu);
         return;
@@ -1590,6 +1628,7 @@ static uc_err quick_load(const QuickSlot *save, uc_engine *cpu, Trace *trace)
     }
 
     SDL_Gamepad *gamepad = trace->gamepad;
+    StuntVideo video = trace->video;
     Live *live = trace->live;
     Hires *hires = trace->hires;
     uint8_t *hires_frame = trace->hires_frame;
@@ -1607,6 +1646,7 @@ static uc_err quick_load(const QuickSlot *save, uc_engine *cpu, Trace *trace)
     *trace = save->guest;
     trace->dos = restored;
     trace->gamepad = gamepad;
+    trace->video = video;
     trace->live = live;
     live_reset(live);
     trace->hires = hires;
@@ -1658,7 +1698,7 @@ static int copy_scene_without_failures(uint8_t *data, size_t size)
 static bool run_game(uint8_t *image, const MzEntry *entry, int root,
                      int config_root, int state_root, const char *snapshot, int hires,
                      bool wide, const char *scene, bool editor, unsigned fps,
-                     bool fix_flight, const char *gl_directory, bool vr)
+                     bool fix_flight, const char *gl_directory, bool vr, bool fullscreen)
 {
     const char *script = getenv("STUNT_SCRIPT");
     uc_engine *cpu = NULL;
@@ -1696,6 +1736,7 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
         .speed = 1,
         .frame_period = fps ? SDL_NS_PER_SECOND / fps : 0,
         .enhanced = true,
+        .fullscreen = fullscreen,
         .editor = editor,
         .log_interrupts = getenv("STUNT_TRACE") != NULL,
         .dos = {
@@ -2110,8 +2151,9 @@ static void print_help(bool editor)
          "                frame.\n"
          "  --lod8        Enable the 8x renderer detail patch in memory.\n"
          "  --hires[=N]   Draw the 3D view at N times 320x200 (2-8, default 4).\n"
-         "  --gl          Render live 3D views with the film player (F10 toggles).\n"
+         "  --gl          Render live 3D views (M/Start menu, F10 original).\n"
          "  --vr          Also render live views on an OpenXR headset (implies --gl).\n"
+         "  --fullscreen  Start in fullscreen (Alt+Enter toggles).\n"
          "  --wide        Extend full-width 3D views into the window's sides.\n"
          "  --fps N       Limit guest frame flips per guest second (1-1000).\n"
          "  --fix-flight  Preserve fractional pitch and roll rate changes.\n"
@@ -2132,7 +2174,7 @@ int main(int argc, char **argv)
     const char *output = NULL;
     bool lod8 = false;
     int hires = 0;
-    bool gl = false, vr = false;
+    bool gl = false, vr = false, fullscreen = false;
     bool wide = false;
     unsigned fps = 0;
     bool fix_flight = false;
@@ -2152,6 +2194,8 @@ int main(int argc, char **argv)
             wide = true;
         } else if (options && !editor && !strcmp(argument, "--gl")) {
             gl = true;
+        } else if (options && !editor && !strcmp(argument, "--fullscreen")) {
+            fullscreen = true;
         } else if (options && !editor && !strcmp(argument, "--vr")) {
             gl = vr = true;
         } else if (options && !editor && !strcmp(argument, "--fix-flight")) {
@@ -2321,7 +2365,7 @@ int main(int argc, char **argv)
                         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11");
                     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
                         ok = run_game(image, &entry, root, config_root, state_root, output, hires, wide,
-                                      scene, editor, fps, fix_flight, gl ? directory : NULL, vr);
+                                      scene, editor, fps, fix_flight, gl ? directory : NULL, vr, fullscreen);
                         SDL_Quit();
                     } else {
                         fprintf(stderr, "stunt-sdl3: could not initialize SDL3: %s\n",

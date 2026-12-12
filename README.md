@@ -50,7 +50,7 @@ hyphen.
 
 | Nix app | Arguments |
 | --- | --- |
-| `stunt-sdl3` | `[--lod8] [--hires[=N]] [--wide] [--gl | --vr] [--fps N] [--fix-flight] [--set FILE.SET] [--no-fail] [-o\|--output FILE.bmp] STUNT.EXE`. `STUNT.EXE` may be the executable inside the game directory, or the GOG Inno Setup installer. |
+| `stunt-sdl3` | `[--lod8] [--hires[=N]] [--wide] [--gl | --vr] [--fullscreen] [--fps N] [--fix-flight] [--set FILE.SET] [--no-fail] [-o\|--output FILE.bmp] STUNT.EXE`. `STUNT.EXE` may be the executable inside the game directory, or the GOG Inno Setup installer. |
 | `startup-probe` | Alias for `stunt-sdl3`, with the same arguments. |
 | `patch3` | `GAME_DIRECTORY SIPatch.zip NEW_GAME_DIRECTORY`. Install Disney's official update into a new copy. The destination's parent must exist. |
 | `frame-viewer` | `FRAME [OUTPUT.bmp]`. Display an indexed VGA frame or export a 320×200 BMP. See the [frame format](docs/REVERSE_ENGINEERING.md#native-sdl3-video). |
@@ -78,14 +78,15 @@ Alt+Enter toggles fullscreen.
 
 The original DOS renderer is the default. Try the film player's renderer
 during a take with either command below. F10 switches between the enhanced
-view and the original frame.
+view and the original frame. Add `--fullscreen` to start fullscreen, or
+press Alt+Enter to toggle it during play.
 
 ```sh
 nix run .#stunt-sdl3 -- --gl --set ../StuntIsl/SETS/LAND.SET ../StuntIsl/STUNT.EXE
 nix run .#stunt-sdl3 -- --vr --set ../StuntIsl/SETS/STALL.SET ../StuntIsl/STUNT.EXE
 ```
 
-`--gl` draws the live island, aircraft, props and sky at 640×400 using
+`--gl` draws the live island, aircraft, props and sky at window resolution using
 the game's camera, zoom and viewport. The game still draws its own frame.
 The host compares the scene before overlays with the finished frame to
 keep the cockpit, instruments and text. Overlays can lose pixels where
@@ -94,10 +95,24 @@ silhouette is missing. Menus and unsupported views use the original frame.
 These options require a GL-capable SDL video driver and exclude `--hires`
 and `--wide`.
 
+Press **M** or gamepad **Start** in `--gl` or `--vr` for the film player's
+Display, Effects and Debug menus. The desktop starts in a resizable
+960×540 window. The Full option extends the world to the sides and
+keeps the original instruments centered. Choose 4:3 to frame the scene
+like the DOS game. Resolution scales both dimensions of the desktop
+render target to 25%, 50% or 100% of the available pixels. Try 50% if
+fullscreen is slow. The headset keeps its OpenXR resolution.
+
+Toggle haze, ambient occlusion, dithering and speckles under Effects.
+Debug offers wireframe, full brightness, camera models and shadows.
+Settings last for this session. The game continues while the menu is
+open. See [controls](docs/CONTROLS.md) for navigation.
+
 `--vr` includes `--gl` and sends live 3D views to OpenXR. The headset
 follows the aircraft's attitude. The instruments appear on a flat panel
 fixed to the seat. The desktop keeps its normal forward projection.
-Use the desktop for menus. Headset updates follow game flips and stop
+The renderer menu appears on that panel and offers Recenter VR.
+Use the desktop for DOS menus. Headset updates follow game flips and stop
 while F10 selects the original view. `STUNT_VR_SIM=1` exercises both eyes
 without a headset. See [VR setup](docs/vr.md).
 
@@ -134,7 +149,7 @@ nix run .#stunt-sdl3 -- --set ../StuntIsl/SETS/STALL.SET --no-fail ../StuntIsl/S
 ```
 
 `--output FILE.bmp` (or `-o`) puts the SDL3 game in capture mode and saves the last
-visible frame, at 320×200, 640×400 with `--gl`, at the `--hires` size, 426×200 with `--wide`, or both scaled together, from a bounded run of up to five seconds. Set
+visible frame, at 320×200, 960×540 with `--gl`, at the `--hires` size, 426×200 with `--wide`, or both scaled together, from a bounded run of up to five seconds. Set
 `SDL_VIDEODRIVER=dummy` when there is no display server. Set
 `STUNT_TRACE=1` to log startup registers and guest interrupts.
 Set `STUNT_REPORT=1` to print the game's state to stdout: each change
@@ -168,7 +183,7 @@ behind the script. Leave a few seconds between menu steps.
 | `mickey DX DY` | Moves the mouse by relative mickeys, which is what the menus read |
 | `move X Y` | Sets the absolute mouse position |
 | `down [right]`, `up [right]` | Presses or releases the left (or right) mouse button |
-| `shot FILE.bmp` | Saves the presented frame with its palette: the 320×200 VGA frame, the 640×400 `--gl` desktop image, or the `--hires` frame, with the `--wide` strips beside it |
+| `shot FILE.bmp` | Saves the presented frame with its palette: the 320×200 VGA frame, the current `--gl` render size, or the `--hires` frame, with the `--wide` strips beside it |
 | `dump FILE` | Saves the 1 MB guest address space |
 | `poke SEG:OFF VALUE` | Writes a hexadecimal word into guest memory |
 | `quit` | Ends the run |

@@ -13,8 +13,16 @@ Disney's reference is [Appendix F of the Stunt Island manual](https://armknechte
 | F10 | Switch between the enhanced view (`--gl`, `--vr`, `--hires` or `--wide`) and the original 320×200 frame. |
 | F11 | Toggle 4× fast-forward. Audio is muted while fast-forward is active. |
 | F12 | Toggle optional relative mouse capture. Switching to another window releases it. |
+| M | Open or close the renderer menu with `--gl` or `--vr`. Shift+M sends M to the game. |
 | Alt+Enter | Toggle fullscreen. |
 | Escape | Close the standalone framebuffer viewer. In the game, Escape goes to the guest. |
+
+The renderer menu also opens with gamepad Start. Use arrows, WASD,
+the D-pad or the left stick to navigate and change options. Enter,
+Space, A or a click selects. Escape, B or a right click goes back.
+Outside the menu the game keeps its right mouse button. Close the menu
+before using F10 to compare views. Opening the menu leaves the game
+running.
 
 The quicksave slot restores guest CPU, memory, video, and read-only DOS
 file positions. It lasts until the game closes. Quickload does not
@@ -118,7 +126,7 @@ the same physical positions.
 | X / west | Escape. |
 | Y / north | Enter. |
 | View / Back | F12. |
-| Menu / Start | Alt+Enter. |
+| Menu / Start | Toggle the renderer menu with `--gl` or `--vr`. Otherwise toggle fullscreen. |
 | Left shoulder | Alt+P. |
 | Right shoulder | Alt+J (only without the rudder and throttle patch). |
 | Left stick click | Tab. |

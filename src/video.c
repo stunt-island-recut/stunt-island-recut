@@ -10,14 +10,17 @@ bool stunt_video_init(StuntVideo *video, SDL_Renderer *renderer, int display_hei
     return stunt_video_resize(video, renderer, width, scale);
 }
 
-bool stunt_video_resize(StuntVideo *video, SDL_Renderer *renderer, int width, int scale)
+static bool resize_texture(StuntVideo *video, SDL_Renderer *renderer, int logical_width,
+                               int width, int height, SDL_RendererLogicalPresentation mode)
 {
-    if (video->texture && video->width == width * scale && video->height == STUNT_HEIGHT * scale)
+    if (video->texture && video->width == width && video->height == height &&
+        video->logical_width == logical_width)
         return true;
     if (video->texture)
         SDL_DestroyTexture(video->texture);
-    video->width = width * scale;
-    video->height = STUNT_HEIGHT * scale;
+    video->width = width;
+    video->height = height;
+    video->logical_width = logical_width;
     video->texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
                                        SDL_TEXTUREACCESS_STREAMING,
                                        video->width, video->height);
@@ -25,10 +28,23 @@ bool stunt_video_resize(StuntVideo *video, SDL_Renderer *renderer, int width, in
         return false;
 
     /* A high-resolution frame is usually shown smaller than its size. */
-    SDL_ScaleMode mode = scale > 1 ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST;
-    return SDL_SetTextureScaleMode(video->texture, mode) &&
-           SDL_SetRenderLogicalPresentation(renderer, width, video->display_height,
-                                            SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    SDL_ScaleMode filter = width > logical_width ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST;
+    return SDL_SetTextureScaleMode(video->texture, filter) &&
+           SDL_SetRenderLogicalPresentation(renderer, logical_width, video->display_height, mode);
+}
+
+bool stunt_video_resize(StuntVideo *video, SDL_Renderer *renderer, int width, int scale)
+{
+    return resize_texture(video, renderer, width, width * scale, STUNT_HEIGHT * scale,
+                          SDL_LOGICAL_PRESENTATION_LETTERBOX);
+}
+
+bool stunt_video_resize_pixels(StuntVideo *video, SDL_Renderer *renderer, int logical_width,
+                               int width, int height)
+{
+    return resize_texture(video, renderer, logical_width, width, height,
+                          logical_width > STUNT_WIDTH ? SDL_LOGICAL_PRESENTATION_STRETCH
+                                                      : SDL_LOGICAL_PRESENTATION_LETTERBOX);
 }
 
 bool stunt_video_fullscreen_key(SDL_Window *window, const SDL_KeyboardEvent *key)
