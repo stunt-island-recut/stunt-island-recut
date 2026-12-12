@@ -1138,8 +1138,21 @@ static const char *fragment_src =
     "void main() {\n"
     "  mediump vec3 color = v_color;\n"
     "  if (u_textured != 0) {\n"
-    "    mediump vec4 pixel = texture2D(u_bitmap, v_color.rg);\n"
-    "    if (u_textured == 2) { gl_FragColor = pixel; return; }\n"
+    "    SPK vec2 uv = v_color.rg;\n"
+    /* Sharp bilinear. Keep texel centers flat and limit the blend across
+     * each boundary to a screen pixel. At minification leave the UVs
+     * untouched so the sampler can use the original mip footprint. */
+    "#ifdef GL_OES_standard_derivatives\n"
+    "    if (u_textured == 3) {\n"
+    "      const vec2 size = vec2(320.0, 200.0);\n"
+    "      SPK vec2 p = uv * size;\n"
+    "      SPK vec2 span = clamp(fwidth(p), 0.0001, 1.0);\n"
+    "      SPK vec2 edge = floor(p + 0.5);\n"
+    "      uv = (edge + clamp((p - edge) / span, -0.5, 0.5)) / size;\n"
+    "    }\n"
+    "#endif\n"
+    "    mediump vec4 pixel = texture2D(u_bitmap, uv);\n"
+    "    if (u_textured >= 2) { gl_FragColor = pixel; return; }\n"
     "    if (pixel.a == 0.0) discard;\n"
     "    color = pixel.rgb;\n"
     "  }\n"
@@ -5051,14 +5064,39 @@ static void draw_xr_eye(Gl *gl, Vr *vr, int index, const VrEye *xr, const Scene 
     draw_scene(gl, scene, ev, se.fov, 0, 0, xr->width, xr->height);
 }
 
-/* The panel in front of a headset that carries the titles, the HUD,
- * and the menu: a virtual 1024x768 window, 3.2 metres wide, 2.5 metres
- * ahead at eye level. */
+/* Keep all panel geometry in metres, including the controller hit test. */
 enum { PANEL_W = 1024, PANEL_H = 768 };
-#define PANEL_WIDTH_M 3.2f
-#define PANEL_DISTANCE_M 2.5f
+enum { FILTER_SHARP, FILTER_SOFT, FILTER_PIXEL };
+typedef struct {
+    float width, distance;
+} Panel;
 
-static void panel_mvp(float *out, const VrEye *xr)
+typedef struct {
+    Menu menu;
+    int width, distance, filter;
+} VrSettings;
+
+static void vr_menu(Menu *parent, VrSettings *v, bool guest)
+{
+    *v = (VrSettings){.menu.title = "VR", .width = 1, .distance = 1};
+    *menu_row(&v->menu) = (MenuRow){.label = "Width", .choices = 3,
+        .choice = {"2.4m", "3.2m", "4.0m"}, .value = &v->width};
+    *menu_row(&v->menu) = (MenuRow){.label = "Distance", .choices = 3,
+        .choice = {"2.0m", "2.5m", "3.5m"}, .value = &v->distance};
+    if (guest)
+        *menu_row(&v->menu) = (MenuRow){.label = "Filter", .choices = 3,
+            .choice = {"Sharp", "Soft", "Pixel"}, .value = &v->filter};
+    menu_submenu(parent, "VR...", &v->menu);
+}
+
+static Panel panel_geometry(const VrSettings *v)
+{
+    static const float widths[] = {2.4f, 3.2f, 4.f};
+    static const float distances[] = {2.f, 2.5f, 3.5f};
+    return (Panel){widths[v->width], distances[v->distance]};
+}
+
+static void panel_mvp(float *out, const VrEye *xr, Panel screen)
 {
     StereoEye e;
     memcpy(e.rot, xr->rot, sizeof e.rot);
@@ -5070,7 +5108,7 @@ static void panel_mvp(float *out, const VrEye *xr)
     eye_view(seat, &e, ident);
     frustum(proj, e.fov, 0.05f, 100.f);
     multiply(pv, proj, seat);
-    float k = PANEL_WIDTH_M / (float)PANEL_W;
+    float k = screen.width / (float)PANEL_W;
     float panel[16];
     memset(panel, 0, sizeof panel);
     panel[0] = k;
@@ -5078,7 +5116,7 @@ static void panel_mvp(float *out, const VrEye *xr)
     panel[10] = 1.f;
     panel[12] = -0.5f * PANEL_W * k;
     panel[13] = -0.5f * PANEL_H * k;
-    panel[14] = -PANEL_DISTANCE_M;
+    panel[14] = -screen.distance;
     panel[15] = 1.f;
     multiply(out, pv, panel);
 }
@@ -5403,6 +5441,9 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
     RenderMenus settings;
     render_menus(&menu, &settings, &aspect43, &v3d.game_pixels, &fullscreen,
                  &wire, &full_bright, NULL);
+    VrSettings headset = {0};
+    if (vr)
+        vr_menu(&menu, &headset, false);
     menu_action(&menu, "Model viewer", ACT_MODELS);
     menu_action(&menu, "Open film...", ACT_OPEN);
     browser.open = 0;
@@ -5788,7 +5829,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                 /* The titles, and the HUD and the menu while they are
                  * wanted, on a panel ahead of the seat. */
                 float pm[16];
-                panel_mvp(pm, &xr[e]);
+                panel_mvp(pm, &xr[e], panel_geometry(&headset));
                 glViewport(0, 0, xr[e].width, xr[e].height);
                 glUniformMatrix4fv(mvp_loc, 1, GL_FALSE, pm);
                 if (!cam.on && external.mode == CAM_FILM)
@@ -7696,7 +7737,8 @@ struct FilmRenderer {
     GLuint textures[256];
     GLuint panel;
     uint8_t panel_pixels[STUNT_FRAME_BYTES * 4];
-    int pointer_hand;
+    int pointer_hand, panel_filter;
+    VrSettings headset;
     GLuint target, color, depth;
     int target_width, target_height, max_size;
     Menu menu;
@@ -7741,8 +7783,10 @@ FilmRenderer *film_renderer_open(const char *directory, bool vr,
     r->menu.title = "MENU";
     render_menus(&r->menu, &r->settings, &r->aspect43, &r->game_pixels, &r->fullscreen,
                  &r->wire, &r->full_bright, &r->resolution);
-    if (vr)
+    if (vr) {
+        vr_menu(&r->menu, &r->headset, true);
         menu_action(&r->menu, "Recenter VR", 1);
+    }
     SDL_GL_ResetAttributes();
     return r;
 }
@@ -7868,19 +7912,25 @@ void film_renderer_close(FilmRenderer *r)
  * the image changes and share it between the two eye projections. */
 static void update_panel(FilmRenderer *r, const uint8_t *pixels)
 {
-    if (r->panel && !memcmp(r->panel_pixels, pixels, sizeof r->panel_pixels))
-        return;
-    if (!r->panel) {
+    bool fresh = !r->panel;
+    if (fresh)
         glGenTextures(1, &r->panel);
-        glBindTexture(GL_TEXTURE_2D, r->panel);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glBindTexture(GL_TEXTURE_2D, r->panel);
+    if (fresh || r->panel_filter != r->headset.filter) {
+        r->panel_filter = r->headset.filter;
+        bool pixel = r->panel_filter == FILTER_PIXEL;
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+                        pixel ? GL_NEAREST : GL_LINEAR_MIPMAP_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, pixel ? GL_NEAREST : GL_LINEAR);
+    }
+    if (fresh) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, STUNT_WIDTH, STUNT_HEIGHT, 0,
                      GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     } else {
-        glBindTexture(GL_TEXTURE_2D, r->panel);
+        if (!memcmp(r->panel_pixels, pixels, sizeof r->panel_pixels))
+            return;
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, STUNT_WIDTH, STUNT_HEIGHT,
                         GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     }
@@ -7890,19 +7940,19 @@ static void update_panel(FilmRenderer *r, const uint8_t *pixels)
 
 /* Seat-fixed guest art. The transparent opening reveals the independently
  * projected world, so head movement never moves the instruments. */
-static void draw_guest_panel(FilmRenderer *r, const VrEye *eye)
+static void draw_guest_panel(FilmRenderer *r, const VrEye *eye, Panel screen)
 {
     static const float quad[4][5] = {
         {0, PANEL_H, 0, 0, 0}, {0, 0, 0, 0, 1},
         {PANEL_W, PANEL_H, 0, 1, 0}, {PANEL_W, 0, 0, 1, 1}
     };
     float pm[16];
-    panel_mvp(pm, eye);
+    panel_mvp(pm, eye, screen);
     glUniformMatrix4fv(r->gl.mvp, 1, GL_FALSE, pm);
     /* Panel texels are opaque VGA colors or transparent black. Filtering
      * gives premultiplied coverage at cockpit and glyph edges. Use the
      * sampled RGBA directly, bypassing the scene's cutout and grading. */
-    glUniform1i(r->gl.textured, 2);
+    glUniform1i(r->gl.textured, r->panel_filter == FILTER_SHARP ? 3 : 2);
     glEnable(GL_BLEND);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     glBindTexture(GL_TEXTURE_2D, r->panel);
@@ -7915,14 +7965,14 @@ static void draw_guest_panel(FilmRenderer *r, const VrEye *eye)
 
 /* Intersect the OpenXR aim ray with the very same plane used by panel_mvp.
  * The panel's origin is bottom left, the guest cursor's is top left. */
-static LivePointer panel_hit(const VrRay *ray)
+static LivePointer panel_hit(const VrRay *ray, Panel screen)
 {
     if (ray->direction[2] >= 0)
         return (LivePointer){0};
-    float t = (-PANEL_DISTANCE_M - ray->origin[2]) / ray->direction[2];
-    float u = 0.5f + (ray->origin[0] + t * ray->direction[0]) / PANEL_WIDTH_M;
+    float t = (-screen.distance - ray->origin[2]) / ray->direction[2];
+    float u = 0.5f + (ray->origin[0] + t * ray->direction[0]) / screen.width;
     float v = 0.5f - (ray->origin[1] + t * ray->direction[1]) * PANEL_W /
-                     (PANEL_WIDTH_M * PANEL_H);
+                     (screen.width * PANEL_H);
     if (!(t > 0 && u >= 0 && u < 1 && v >= 0 && v < 1))
         return (LivePointer){0};
     return (LivePointer){.hit = true, .pressed = ray->pressed, .u = u, .v = v};
@@ -7930,13 +7980,13 @@ static LivePointer panel_hit(const VrRay *ray)
 
 /* The guest panel matrix is still bound. Its x/y units are panel pixels,
  * while its z axis is in metres relative to the screen. */
-static void draw_laser(const VrRay *ray, LivePointer hit)
+static void draw_laser(const VrRay *ray, LivePointer hit, Panel screen)
 {
-    float scale = PANEL_W / PANEL_WIDTH_M;
+    float scale = PANEL_W / screen.width;
     float x = hit.u * PANEL_W, y = (1 - hit.v) * PANEL_H;
     float line[][3] = {
         {PANEL_W / 2 + scale * ray->origin[0], PANEL_H / 2 + scale * ray->origin[1],
-         PANEL_DISTANCE_M + ray->origin[2]},
+         screen.distance + ray->origin[2]},
         {x, y, 0},
     };
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, line);
@@ -7955,12 +8005,13 @@ static void draw_headset(FilmRenderer *r, const uint8_t *panel,
 {
     VrEye xr[2];
     if (panel && r->vr && vr_begin_frame(r->vr, xr) == VR_RENDER) {
+        Panel screen = panel_geometry(&r->headset);
         VrRay rays[2];
         if (pointer) {
             vr_pointers(r->vr, rays);
             int hand = r->pointer_hand;
-            LivePointer current = panel_hit(&rays[hand]);
-            LivePointer other = panel_hit(&rays[1 - hand]);
+            LivePointer current = panel_hit(&rays[hand], screen);
+            LivePointer other = panel_hit(&rays[1 - hand], screen);
             if (other.hit && (!current.hit || (other.pressed && !current.pressed))) {
                 r->pointer_hand = 1 - hand;
                 current = other;
@@ -7985,9 +8036,9 @@ static void draw_headset(FilmRenderer *r, const uint8_t *panel,
                 glEnableVertexAttribArray(0);
                 glEnableVertexAttribArray(1);
             }
-            draw_guest_panel(r, &xr[e]);
+            draw_guest_panel(r, &xr[e], screen);
             if (pointer && pointer->hit)
-                draw_laser(&rays[r->pointer_hand], *pointer);
+                draw_laser(&rays[r->pointer_hand], *pointer, screen);
         }
         vr_end_frame(r->vr);
     }

@@ -10,6 +10,19 @@ space. Use the runtime to set your preferred seated position. Recenter
 VR in the game or R in the film player places the origin at the headset’s
 current position and uses its horizontal heading for this session.
 
+### Virtual screen
+
+Open **VR** in the renderer menu to change the width (2.4, 3.2 or
+4.0 metres) and distance (2.0, 2.5 or 3.5 metres). The defaults are
+3.2 metres wide and 2.5 metres ahead. The controller laser follows the
+panel as you adjust it. These choices last for the session.
+
+In `stunt-sdl3`, **Filter** controls the DOS screen and instruments.
+**Sharp** (default) keeps the middle of each enlarged pixel solid and
+blends across its edges. **Soft** uses ordinary bilinear filtering.
+Both use mipmaps as the screen gets smaller. **Pixel** uses nearest
+sampling, which can shimmer with head motion.
+
 ## Desktop stereo
 
 ```sh
@@ -58,7 +71,7 @@ and the headset's field of view replaces the shot's zoom.
 | H | Let the film's camera pitch and roll the view. It is level by default, which is easier on the stomach. |
 | PageUp, PageDown | Grow and shrink the world. At 1 the island is life size; smaller makes it a model on a table with more depth. |
 
-Title cards show on a panel 2.5 metres ahead, and the HUD and the
+Title cards show on the adjustable panel, and the HUD and the
 menu join them while the film is paused or the menu is open.
 The window still takes the mouse and the keyboard.
 
