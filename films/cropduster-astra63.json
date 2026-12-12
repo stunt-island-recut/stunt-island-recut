@@ -1,0 +1,40 @@
+{
+  "title": "Needle's Eye",
+  "origin": [100000, 100000],
+  "time": "16:45",
+  "length": 21,
+  "step": 0.08,
+  "fade": [[0, 0], [1.6, 1], [19, 1], [21, 0]],
+  "titles": [[0, "Needle's Eye", "A cropduster's day off"], [3, null]],
+  "propeller": ["jenny"],
+  "objects": {
+    "west": {
+      "shape": "VEHICLES:Hot Air Balloon #1",
+      "path": [[0, -117, -30, 320], [12, -57, 0, 275], [21, -12, 22, 256]]
+    },
+    "east": {
+      "shape": "VEHICLES:Hot Air Balloon #3",
+      "path": [[0, 9, -18, 245], [12, 57, 12, 280], [21, 93, 34, 312]]
+    },
+    "jenny": {
+      "shape": "PLANES:Curtis Jenny",
+      "shadow": true,
+      "path": [
+        [0, -220, -1680, 530], [6, -85, -840, 395],
+        [10, -10, -280, 325], [12, 0, 0, 317],
+        [13, 6, 140, 320], [15, 71, 405, 358],
+        [18, 352, 710, 480], [21, 733, 795, 602]
+      ],
+      "heading": "path",
+      "pitch": "path",
+      "roll": [[0, 0], [6, -6], [10, -8], [11.6, 46], [12.4, 46], [14, 23], [17, 47], [21, 5]]
+    },
+    "vista": {"camera": true, "path": [[0, -215, 260, 415], [5, -127, 245, 380]], "look": [-35, 0, 325]},
+    "basket": {"camera": true, "relative": "west", "at": [12, -8, 3], "look": "jenny", "zoom": [[5, 6], [9, 3]]},
+    "tail": {"camera": true, "relative": "jenny", "at": [0, -62, 12], "look": "jenny"},
+    "gate": {"camera": true, "at": [10, 170, 303], "look": [0, 0, 324]},
+    "escape": {"camera": true, "at": [-18, 57, 298], "look": "jenny", "zoom": [[13, 1], [16, 4], [21, 7]]}
+  },
+  "cuts": [[0, "vista"], [5, "basket"], [9, "tail"], [11, "gate"], [13, "escape"]],
+  "sounds": [[0, "SNDFX1:Birds #1"], [10.8, "SNDFX2:Prop Fly-by #1"]]
+}
