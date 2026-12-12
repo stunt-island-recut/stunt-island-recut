@@ -20,6 +20,7 @@
 #include <SDL3/SDL_main.h>
 
 #include <GLES2/gl2.h>
+#include <GLES2/gl2ext.h>
 
 #include <dirent.h>
 #include <errno.h>
@@ -915,9 +916,11 @@ static const char *vertex_src =
     "varying mediump vec3 v_color;\n"
     "varying mediump float v_glow;\n"
     "varying mediump vec3 v_rel;\n"
+    "varying highp float v_depth;\n"
     "varying highp vec3 v_spk;\n"
     "void main() {\n"
     "  gl_Position = u_mvp * vec4(a_pos - u_eye, 1.0);\n"
+    "  v_depth = gl_Position.w;\n"
     "  gl_Position.z -= u_depth_bias * gl_Position.w;\n"
     "  v_color = a_color;\n"
     "  v_rel = u_haze_mode > 1.5 ? u_sky_ray * vec3(a_pos.xy, 1.0)\n"
@@ -978,11 +981,51 @@ static const char *fragment_src =
     "varying mediump vec3 v_color;\n"
     "varying mediump float v_glow;\n"
     "varying mediump vec3 v_rel;\n"
+    "varying SPK float v_depth;\n"
     "varying SPK vec3 v_spk;\n"
     "uniform mediump float u_speckle;\n"
     "uniform SPK vec3 u_spk_eye;\n"
     "uniform SPK float u_spk_px;\n"
     "uniform SPK float u_spk_dot;\n"
+    /* Store linear eye depth independently of painter offsets. The
+     * three base-255 digits cover 16k feet at millifeet precision.
+     * White is empty. Reconstruct positions at texel centers so even
+     * an oblique, flat polygon cannot occlude itself. */
+    "#if defined(SPK_NORMAL) && defined(GL_FRAGMENT_PRECISION_HIGH)\n"
+    "#define HAVE_AO\n"
+    "uniform int u_ao;\n"
+    "uniform highp sampler2D u_depth;\n"
+    "uniform highp vec4 u_rect;\n"
+    "uniform highp vec4 u_rays;\n"
+    "highp vec3 position(highp vec2 uv, highp float z) {\n"
+    "  return vec3(u_rays.xy + uv * u_rays.zw, -1.0) * z;\n"
+    "}\n"
+    "highp float occlusion() {\n"
+    "  highp vec2 uv = (gl_FragCoord.xy - u_rect.xy) / u_rect.zw;\n"
+    "  highp vec3 p = position(uv, v_depth);\n"
+    "  highp vec3 n = normalize(cross(dFdx(p), dFdy(p)));\n"
+    "  highp vec2 scale = u_rect.zw / (v_depth * u_rays.zw);\n"
+    /* Up to twelve feet, capped at 1/12 of the view height in close-ups.
+     * A fixed golden-angle spiral avoids frame-to-frame noise. */
+    "  highp float radius = min(12.0, u_rect.w / (12.0 * scale.y));\n"
+    "  if (scale.y * radius < 1.0 || v_depth > 16000.0) return 0.0;\n"
+    "  highp vec2 dir = vec2(1.0, 0.0);\n"
+    "  highp float sum = 0.0;\n"
+    "  for (int i = 0; i < 32; ++i) {\n"
+    "    highp float t = (float(i) + 0.5) / 32.0;\n"
+    "    highp vec2 q = uv + floor(dir * scale * radius * t + 0.5) / u_rect.zw;\n"
+    "    dir = mat2(-0.737369, 0.675490, -0.675490, -0.737369) * dir;\n"
+    "    if (any(lessThan(q, vec2(0.0))) || any(greaterThan(q, vec2(1.0)))) continue;\n"
+    "    highp vec3 digits = texture2D(u_depth, q).rgb;\n"
+    "    highp float z = dot(digits, vec3(1.0, 1.0/255.0, 1.0/65025.0)) * 16384.0;\n"
+    "    highp vec3 delta = position(q, z) - p;\n"
+    "    highp float d = length(delta);\n"
+    "    highp float cosine = (dot(n, delta) - 0.006) / max(d, 0.001);\n"
+    "    sum += max(cosine - 0.05, 0.0) * (1.0 - smoothstep(0.2 * radius, radius, d));\n"
+    "  }\n"
+    "  return min(0.32, sum * (1.5 / 32.0)) * smoothstep(1.0, 5.0, scale.y * radius);\n"
+    "}\n"
+    "#endif\n"
     "uniform bool u_dither;\n"
     "float bayer2(vec2 p) {\n"
     "  vec2 b = mod(p, 2.0);\n"
@@ -1051,6 +1094,16 @@ static const char *fragment_src =
     "    if (pixel.a == 0.0) discard;\n"
     "    color = pixel.rgb;\n"
     "  }\n"
+    "#ifdef HAVE_AO\n"
+    "  if (u_ao == 1) {\n"
+    "    if (u_textured) discard;\n"
+    "    highp float depth = min(v_depth / 16384.0, 0.99999);\n"
+    "    highp vec3 enc = fract(depth * vec3(1.0, 255.0, 65025.0));\n"
+    "    enc.xy -= enc.yz / 255.0;\n"
+    "    gl_FragColor = vec4(enc, 1.0);\n"
+    "    return;\n"
+    "  }\n"
+    "#endif\n"
     "  mediump float r = color.r;\n"
     "  mediump float g = color.g;\n"
     "  mediump float b = color.b;\n"
@@ -1064,6 +1117,10 @@ static const char *fragment_src =
     "    mediump float k = speckle();\n"
     "    rgb = k > 0.0 ? mix(rgb, vec3(bri), 0.3 * k) : rgb * (1.0 + 0.35 * k);\n"
     "  }\n"
+    "#ifdef HAVE_AO\n"
+    "  if (u_ao == 2 && !u_textured)\n"
+    "    rgb *= 1.0 - occlusion() * (1.0 - v_glow);\n"
+    "#endif\n"
     "  if (u_haze_mode > 0.5) {\n"
     "    mediump vec3 rel = v_rel;\n"
     "    mediump float len = length(rel);\n"
@@ -3697,6 +3754,7 @@ static int all_shadows;
 static int haze_on = 1;
 static float haze_feet = HAZE_DEFAULT;
 
+static int ao_on;
 static int dither_on;
 
 /* The ground speckles, on by default: the menu's switch and --speckles. */
@@ -4123,6 +4181,9 @@ typedef struct {
     GLuint program;
     GLint mvp, eye, bias, sat, bri, glow_bri, time_colors, textured;
     GLint haze_mode, haze_unit, haze_density, haze_eye, haze_color, sky_ray;
+    GLint ao, depth, rect, rays;
+    GLuint ao_frame, ao_texture, ao_buffer;
+    int ao_width, ao_height;
     GLint dither;
     GLint speckle, spk_eye, spk_px, spk_dot, spk_reach;
 } Gl;
@@ -4224,6 +4285,10 @@ static int gl_open(Gl *gl, const char *title, int capturing, int desktop)
     gl->spk_eye = glGetUniformLocation(program, "u_spk_eye");
     gl->spk_px = glGetUniformLocation(program, "u_spk_px");
     gl->spk_dot = glGetUniformLocation(program, "u_spk_dot");
+    gl->ao = glGetUniformLocation(program, "u_ao");
+    gl->depth = glGetUniformLocation(program, "u_depth");
+    gl->rect = glGetUniformLocation(program, "u_rect");
+    gl->rays = glGetUniformLocation(program, "u_rays");
     gl->dither = glGetUniformLocation(program, "u_dither");
     gl->spk_reach = glGetUniformLocation(program, "u_spk_reach");
     return 0;
@@ -4444,9 +4509,120 @@ typedef struct {
     GLuint *textures;
 } Scene;
 
+static void draw_geometry(const Gl *gl, const Scene *sc, const float *view, Fov fov, int h)
+{
+    const int model_steps = island_terrain_ranks();
+    float proj[16], mvp[16];
+    frustum(proj, fov, 1.f, 800000.f);
+    multiply(mvp, proj, view);
+    glUniformMatrix4fv(gl->mvp, 1, GL_FALSE, mvp);
+    if (sc->wire)
+        glDisable(GL_POLYGON_OFFSET_FILL);
+    if (sc->island) {
+        draw_island(gl, view, mvp, h, sc->eye_w[0], sc->eye_w[1], sc->eye_w[2], sc->wire,
+                    sc->textures, sc->shadow, sc->shadow_count);
+        speckle_mode = -1;
+        glUniform3f(gl->eye, 0.f, 0.f, 0.f);
+    }
+    for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++) {
+        if (!sc->obj_count[rank])
+            continue;
+        draw_layered(sc->obj_verts[rank], sc->obj_count[rank], model_steps + rank,
+                     rank == MESH_PAINTER_RANKS - 1, sc->wire,
+                     0.f, 0.f, 0.f);
+    }
+    if (sc->nline_tris) {
+        glUniform1f(gl->bias, (float)(model_steps + 1) * DEPTH_STEP);
+        draw_wide_lines(sc->line_tris, sc->nline_tris);
+        glUniform1f(gl->bias, 0.f);
+    }
+    if (!sc->wire)
+        painter_offset(model_steps);
+    const float origin[3] = {0.f, 0.f, 0.f};
+    draw_circles(sc->circles, sc->circle_count, view, mvp, origin, h, sc->wire);
+    glUniform1i(gl->textured, sc->wire ? 0 : 1);
+    draw_billboards(sc->billboards, sc->billboard_count, view, sc->textures, sc->wire);
+    glUniform1i(gl->textured, 0);
+}
+
+/* One scratch target shared by successive eyes. Keep the original
+ * framebuffer (possibly OpenXR), viewport and anaglyph mask intact. */
+static void prepare_occlusion(Gl *gl, const Scene *sc, const float *view, Fov fov,
+                              int x, int y, int w, int h)
+{
+    if (gl->ao < 0) {
+        fprintf(stderr, "stunt-film: ambient occlusion needs high precision and derivatives\n");
+        ao_on = 0;
+        return;
+    }
+    GLint target;
+    GLboolean mask[4];
+    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &target);
+    glGetBooleanv(GL_COLOR_WRITEMASK, mask);
+    if (!gl->ao_frame) {
+        glGenFramebuffers(1, &gl->ao_frame);
+        glGenTextures(1, &gl->ao_texture);
+        glGenRenderbuffers(1, &gl->ao_buffer);
+    }
+    glBindFramebuffer(GL_FRAMEBUFFER, gl->ao_frame);
+    if (gl->ao_width != w || gl->ao_height != h) {
+        glBindTexture(GL_TEXTURE_2D, gl->ao_texture);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                               gl->ao_texture, 0);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        glBindRenderbuffer(GL_RENDERBUFFER, gl->ao_buffer);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24_OES, w, h);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER,
+                                  gl->ao_buffer);
+        glBindRenderbuffer(GL_RENDERBUFFER, 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            fprintf(stderr, "stunt-film: ambient occlusion framebuffer unavailable\n");
+            glBindFramebuffer(GL_FRAMEBUFFER, target);
+            ao_on = 0;
+            return;
+        }
+        gl->ao_width = w;
+        gl->ao_height = h;
+    }
+    glUniform1i(gl->depth, 1);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, 0);
+    glActiveTexture(GL_TEXTURE0);
+    glViewport(0, 0, w, h);
+    glScissor(0, 0, w, h);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    GLboolean dither = glIsEnabled(GL_DITHER);
+    glDisable(GL_DITHER);
+    glClearColor(1, 1, 1, 1);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glUniform1i(gl->ao, 1);
+    Scene solids = *sc;
+    solids.shadow_count = 0;
+    int mode = speckle_mode;
+    draw_geometry(gl, &solids, view, fov, h);
+    speckle_mode = mode;
+    if (dither)
+        glEnable(GL_DITHER);
+    glBindFramebuffer(GL_FRAMEBUFFER, target);
+    glViewport(x, y, w, h);
+    glScissor(x, y, w, h);
+    glColorMask(mask[0], mask[1], mask[2], mask[3]);
+    glActiveTexture(GL_TEXTURE1);
+    glBindTexture(GL_TEXTURE_2D, gl->ao_texture);
+    glActiveTexture(GL_TEXTURE0);
+    glUniform4f(gl->rect, x, y, w, h);
+    glUniform4f(gl->rays, fov.left, fov.down, fov.right - fov.left, fov.up - fov.down);
+    glUniform1i(gl->ao, 2);
+}
+
 /* The ocean, the sky, the island, and the objects, seen through view
  * on the rectangle (x, y, w, h) of the bound framebuffer. */
-static void draw_scene(const Gl *gl, const Scene *sc, const float *view, Fov fov,
+static void draw_scene(Gl *gl, const Scene *sc, const float *view, Fov fov,
                        int x, int y, int w, int h)
 {
     glViewport(x, y, w, h);
@@ -4521,38 +4697,10 @@ static void draw_scene(const Gl *gl, const Scene *sc, const float *view, Fov fov
      * does the same for a near tie, which is where the runway and
      * a coplanar marking flicker. */
     glDepthFunc(GL_LEQUAL);
-    const int model_steps = island_terrain_ranks();
-    float proj[16], mvp[16];
-    frustum(proj, fov, 1.f, 800000.f);
-    multiply(mvp, proj, view);
-    glUniformMatrix4fv(gl->mvp, 1, GL_FALSE, mvp);
-    if (sc->wire)
-        glDisable(GL_POLYGON_OFFSET_FILL);
-    if (sc->island) {
-        draw_island(gl, view, mvp, h, sc->eye_w[0], sc->eye_w[1], sc->eye_w[2], sc->wire,
-                    sc->textures, sc->shadow, sc->shadow_count);
-        speckle_mode = -1;
-        glUniform3f(gl->eye, 0.f, 0.f, 0.f);
-    }
-    for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++) {
-        if (!sc->obj_count[rank])
-            continue;
-        draw_layered(sc->obj_verts[rank], sc->obj_count[rank], model_steps + rank,
-                     rank == MESH_PAINTER_RANKS - 1, sc->wire,
-                     0.f, 0.f, 0.f);
-    }
-    if (sc->nline_tris) {
-        glUniform1f(gl->bias, (float)(model_steps + 1) * DEPTH_STEP);
-        draw_wide_lines(sc->line_tris, sc->nline_tris);
-        glUniform1f(gl->bias, 0.f);
-    }
-    if (!sc->wire)
-        painter_offset(model_steps);
-    const float origin[3] = {0.f, 0.f, 0.f};
-    draw_circles(sc->circles, sc->circle_count, view, mvp, origin, h, sc->wire);
-    glUniform1i(gl->textured, sc->wire ? 0 : 1);
-    draw_billboards(sc->billboards, sc->billboard_count, view, sc->textures, sc->wire);
-    glUniform1i(gl->textured, 0);
+    if (ao_on && !sc->wire && w > 0 && h > 0)
+        prepare_occlusion(gl, sc, view, fov, x, y, w, h);
+    draw_geometry(gl, sc, view, fov, h);
+    glUniform1i(gl->ao, 0);
     glDisable(GL_POLYGON_OFFSET_FILL);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_SCISSOR_TEST);
@@ -4783,6 +4931,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
     menu_option(&display_menu, "Pixel shape", &v3d.game_pixels, "Square", "Game");
     menu_option(&display_menu, "Fullscreen", &fullscreen, "Off", "On");
     menu_option(&effects_menu, "Haze", &haze_on, "Off", "On");
+    menu_option(&effects_menu, "Ambient occlusion", &ao_on, "Off", "On");
     menu_option(&effects_menu, "Dithering", &dither_on, "Off", "On");
     menu_option(&effects_menu, "Speckles", &speckles_on, "Off", "On");
     menu_option(&debug_menu, "Wireframe", &wire, "Off", "On");
@@ -5421,6 +5570,9 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         SDL_CloseGamepad(pad);
     free(billboards);
     free(circles);
+    glDeleteTextures(1, &gl.ao_texture);
+    glDeleteRenderbuffers(1, &gl.ao_buffer);
+    glDeleteFramebuffers(1, &gl.ao_frame);
     glDeleteTextures(256, textures);
     *v3d_io = v3d;
     return result;
@@ -6737,6 +6889,7 @@ static void print_help(void)
          "                   about two thirds of a color, 20000 by default.\n"
          "                   It thins with height and takes the sky's color\n"
          "                   for the time of day. 0 turns it off.\n"
+         "  --ao             Ambient occlusion in film scenes (off by default).\n"
          "  --dither         Ordered dithering in film scenes (off by default).\n"
          "  --speckles FEET  Dots on the ground and the sea near the eye,\n"
          "                   which the game does not draw, to show movement:\n"
@@ -6999,6 +7152,8 @@ int main(int argc, char **argv)
             haze_on = value > 0.f;
             if (haze_on)
                 haze_feet = value;
+        } else if (options && strcmp(argument, "--ao") == 0) {
+            ao_on = 1;
         } else if (options && strcmp(argument, "--dither") == 0) {
             dither_on = 1;
         } else if (options && strcmp(argument, "--speckles") == 0) {
