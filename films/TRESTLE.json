@@ -1,0 +1,112 @@
+{
+  "title": "The Last Span",
+  "origin": [100000, 100000],
+  "time": "15:40",
+  "length": 90,
+  "step": 0.16,
+  "steps": [[63, 0.04], [70, 0.16]],
+  "fade": [[0, 0], [3, 0.1], [5, 1], [85, 1], [88, 0], [90, 0]],
+  "titles": [
+    [0, "The Last Span", "A railway comedy"], [4, null],
+    [16, "The express was early.", "So was the runaway."], [19, null],
+    [47, "One crossing left.", ""], [50, null],
+    [78, "The mail arrived", "by sea."], [82, null],
+    [87, "The End", ""]
+  ],
+  "objects": {
+    "express": {"shape": "VEHICLES:Old Steam Locomotive", "path": [[0, 0, -960, 49], [90, 0, 1740, 49]]},
+    "engineer": {"shape": "ACTORS:Person #1", "relative": "express", "at": [1, -7.7, 4]},
+    "cab": {"camera": true, "relative": "express", "at": [11, -13, 9], "look": "engineer", "aim": [0, 0, 4]},
+    "mail": {"shape": "VEHICLES:Train Car #1", "relative": "express", "at": [0, -34, 0], "heading": 90},
+    "coach": {"shape": "VEHICLES:Train Car #2", "relative": "express", "at": [0, -63, 0], "heading": 90},
+    "runaway": {
+      "shape": "VEHICLES:Old Steam Locomotive", "ground": false,
+      "path": [[0, 0, -2112, 54.8], [65, 0, -32, 54.8], [66, 0, 0, 54.8],
+               [66.5, 0, 16, 51], [67, 1, 31, 39], [67.5, 3, 44, 19],
+               [68, 6, 55, -7], [69, 9, 60, -35]],
+      "pitch": [[66, 0], [66.6, -8], [67.5, -37], [69, -65]],
+      "roll": [[66, 0], [67.5, 12], [69, 50]], "show": [[0, 68]]
+    },
+    "parcel": {
+      "shape": "VEHICLES:Train Car #2", "ground": false, "heading": 90,
+      "path": [[0, 0, -2146, 55], [66, 0, -34, 55], [66.6, 0, -15, 52],
+               [67.2, 0, 3, 38], [68, 0, 14, 4], [68.5, 1, 19, -5],
+               [69.5, 3, 20, 1], [71, 6, 21, -2], [75, 12, 24, -1], [90, 25, 30, -2]],
+      "roll": [[66, 0], [67, -10], [68, -28], [69, 9], [71, -4], [74, 0]],
+      "pitch": [[68, 0], [70, 12], [74, 5], [79, 10], [85, 6], [90, 9]]
+    },
+    "tug": {
+      "shape": "VEHICLES:Tugboat", "ground": false,
+      "path": [[0, -490, 0, 0], [40, -90, 0, 0], [58, 90, 0, 0],
+               [65, 150, 25, 0], [70, 155, 70, 0], [75, 110, 82, 0],
+               [83, 54, 43, 0], [90, 18, -12, 0]],
+      "heading": "path"
+    },
+    "span": {
+      "shape": "STRUCTUR:Suspens. Bridge", "ground": false,
+      "path": [[0, 0, 0, 14.5], [37, 0, 0, 14.5], [38, 0, 0, 14],
+               [66, 0, 0, 14], [66.5, 0, 0, 10], [67, 0, 0, -2],
+               [67.5, 0, 0, -22], [68, 0, 0, -50], [69, 0, 0, -80]],
+      "pitch": [[66, 0], [67, -6], [68.5, -17]], "show": [[0, 68]]
+    },
+    "pier-15": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, -2586.0, -20]},
+    "pier-14": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, -2413.6, -20]},
+    "pier-13": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, -2241.2, -20]},
+    "pier-12": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, -2068.8, -20]},
+    "pier-11": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, -1896.4, -20]},
+    "pier-10": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, -1724.0, -20]},
+    "pier-9": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, -1551.6, -20]},
+    "pier-8": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, -1379.2, -20]},
+    "pier-7": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, -1206.8, -20]},
+    "pier-6": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, -1034.4, -20]},
+    "pier-5": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, -862.0, -20]},
+    "pier-4": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, -689.6, -20]},
+    "pier-3": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, -517.2, -20]},
+    "pier-2": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, -344.8, -20]},
+    "pier-1": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, -172.4, -20]},
+    "pier+1": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, 172.4, -20]},
+    "pier+2": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, 344.8, -20]},
+    "pier+3": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, 517.2, -20]},
+    "pier+4": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, 689.6, -20]},
+    "pier+5": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, 862.0, -20]},
+    "pier+6": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, 1034.4, -20]},
+    "pier+7": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, 1206.8, -20]},
+    "pier+8": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, 1379.2, -20]},
+    "pier+9": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, 1551.6, -20]},
+    "pier+10": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, 1724.0, -20]},
+    "pier+11": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, 1896.4, -20]},
+    "pier+12": {"shape": "STRUCTUR:Suspens. Bridge", "at": [0, 2068.8, -20]},
+    "opening": {"camera": true, "path": [[0, 460, -580, 280], [10, 124, -530, 96]], "look": "express"},
+    "wheels": {"camera": true, "relative": "express", "path": [[10, 24, -12, 3], [16, 31, 21, 7]], "look": "express", "aim": [0, 0, 4]},
+    "second": {"camera": true, "relative": "runaway", "path": [[16, 90, 100, 54], [23, 26, 42, 6]], "look": "runaway"},
+    "bow": {"camera": true, "relative": "tug", "at": [0, 31, 8], "look": [0, 0, 40]},
+    "crossing": {"camera": true, "at": [95, 10, 76], "look": "express", "aim": [0, 0, 4]},
+    "joint": {"camera": true, "at": [58, -33, 74], "look": [0, 0, 49], "zoom": 1.4},
+    "rear": {"camera": true, "relative": "express", "at": [8, -66, 14], "look": [0, 0, 42], "zoom": [[41, 1], [47, 2.4]]},
+    "arch": {"camera": true, "path": [[47, -156, -70, 11], [54, -90, 0, 14]], "look": "tug", "aim": [0, 0, 6]},
+    "rush": {"camera": true, "relative": "runaway", "at": [8, 8, 8], "look": [0, 0, 49]},
+    "tele": {"camera": true, "at": [48, -72, 73], "look": "runaway", "zoom": [[59, 3], [64, 1.4]]},
+    "fall": {"camera": true, "at": [165, 12, 25], "look": [0, 0, 29]},
+    "float": {"camera": true, "at": [56, -18, 7], "look": "parcel", "zoom": 1.35},
+    "rescue": {"camera": true, "path": [[75, 106, -70, 55], [83, 85, -55, 24]], "look": [38, 35, 4]},
+    "final": {"camera": true, "path": [[83, 120, 26, 83], [90, 395, 100, 313]], "look": [0, 0, 12]}
+  },
+  "cuts": [[0, "opening"], [10, "wheels"], [13.5, "cab"], [16, "second"], [23, "bow"], [28, "crossing"],
+           [35, "joint"], [39, "rear"], [45, "arch"], [54, "rush"], [59, "tele"],
+           [64, "fall"], [68, "float"], [75, "rescue"], [83, "final"]],
+  "sounds": [
+    [4, "SNDFX2:Train #1"], [10, "SNDFX2:Train #2"], [19, "SNDFX1:Train"],
+    [23, "SNDFX2:Water Sounds"], [28, "SNDFX2:Train #3"], [36, "SNDFX1:Crash #1"],
+    [42, "SNDFX2:Train #4"], [47, "SNDFX2:Water"], [54, "SNDFX2:Train #5"],
+    [59, "SNDFX2:Train #6"], [64, "SNDFX2:Train #7"], [66, "SNDFX1:Crash #2"],
+    [67.6, "SNDFX1:Crash #3", {"channel": 2}], [68, "SNDFX2:Cartoon Splash"],
+    [71, "SNDFX2:Water Sounds"], [79, "SNDFX2:Whistle"], [83, "SNDFX1:Birds #2"]
+  ],
+  "explosions": [
+    {"t": 36, "at": [0, 0, 52], "shape": "0x0105", "duration": 1},
+    {"t": 66, "at": [0, -22, 31], "shape": "0x0106", "duration": 1.2}
+  ],
+  "trails": [
+    {"from": "span", "t0": 36, "t1": 67, "every": 1.6, "life": 3, "pitch": 0, "offset": [-16, 0, 28], "shape": "0x010d"}
+  ]
+}
