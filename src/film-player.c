@@ -983,6 +983,11 @@ static const char *fragment_src =
     "uniform SPK vec3 u_spk_eye;\n"
     "uniform SPK float u_spk_px;\n"
     "uniform SPK float u_spk_dot;\n"
+    "uniform bool u_dither;\n"
+    "float bayer2(vec2 p) {\n"
+    "  vec2 b = mod(p, 2.0);\n"
+    "  return 2.0 * abs(b.x - b.y) + b.y;\n"
+    "}\n"
     "uniform SPK float u_spk_reach;\n"
     "SPK float spk_hash(SPK vec2 c) {\n"
     "  SPK vec3 p = fract(vec3(c.xyx) * 0.1031);\n"
@@ -1074,6 +1079,12 @@ static const char *fragment_src =
     "    mediump float hgrey = (3.0 * haze.r + 4.0 * haze.g + haze.b) / 8.0;\n"
     "    haze = (vec3(hgrey) + (haze - vec3(hgrey)) * u_sat) * u_bri;\n"
     "    rgb = mix(rgb, haze, 1.0 - exp(-depth));\n"
+    "  }\n"
+    /* Interleave two Bayer ranks and center each threshold in its bin. */
+    "  if (u_dither) {\n"
+    "    vec2 p = floor(gl_FragCoord.xy);\n"
+    "    float rank = 4.0 * bayer2(p) + bayer2(floor(p * 0.5));\n"
+    "    rgb = floor(rgb * 31.0 + (rank + 0.5) / 16.0) / 31.0;\n"
     "  }\n"
     "  gl_FragColor = vec4(clamp(rgb, 0.0, 1.0), 1.0);\n"
     "}\n";
@@ -3686,6 +3697,8 @@ static int all_shadows;
 static int haze_on = 1;
 static float haze_feet = HAZE_DEFAULT;
 
+static int dither_on;
+
 /* The ground speckles, on by default: the menu's switch and --speckles. */
 static int speckles_on = 1;
 static float speckle_feet = SPECKLE_DEFAULT;
@@ -4110,6 +4123,7 @@ typedef struct {
     GLuint program;
     GLint mvp, eye, bias, sat, bri, glow_bri, time_colors, textured;
     GLint haze_mode, haze_unit, haze_density, haze_eye, haze_color, sky_ray;
+    GLint dither;
     GLint speckle, spk_eye, spk_px, spk_dot, spk_reach;
 } Gl;
 
@@ -4210,6 +4224,7 @@ static int gl_open(Gl *gl, const char *title, int capturing, int desktop)
     gl->spk_eye = glGetUniformLocation(program, "u_spk_eye");
     gl->spk_px = glGetUniformLocation(program, "u_spk_px");
     gl->spk_dot = glGetUniformLocation(program, "u_spk_dot");
+    gl->dither = glGetUniformLocation(program, "u_dither");
     gl->spk_reach = glGetUniformLocation(program, "u_spk_reach");
     return 0;
 }
@@ -4494,6 +4509,7 @@ static void draw_scene(const Gl *gl, const Scene *sc, const float *view, Fov fov
         }
         glUniformMatrix3fv(gl->sky_ray, 1, GL_FALSE, ray);
     }
+    glUniform1i(gl->dither, dither_on && !sc->wire);
     draw_sky(view, fov);
     sea_haze_mode = -1;
     if (haze)
@@ -4541,6 +4557,7 @@ static void draw_scene(const Gl *gl, const Scene *sc, const float *view, Fov fov
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_SCISSOR_TEST);
     glUniform3f(gl->eye, 0.f, 0.f, 0.f);
+    glUniform1i(gl->dither, 0);
     glUniform1f(gl->haze_mode, 0.f);
     glUniform1f(gl->speckle, 0.f);
     speckle_mode = -1;
@@ -4766,6 +4783,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
     menu_option(&display_menu, "Pixel shape", &v3d.game_pixels, "Square", "Game");
     menu_option(&display_menu, "Fullscreen", &fullscreen, "Off", "On");
     menu_option(&effects_menu, "Haze", &haze_on, "Off", "On");
+    menu_option(&effects_menu, "Dithering", &dither_on, "Off", "On");
     menu_option(&effects_menu, "Speckles", &speckles_on, "Off", "On");
     menu_option(&debug_menu, "Wireframe", &wire, "Off", "On");
     menu_option(&debug_menu, "Brightness", &full_bright, "Film", "Full");
@@ -6719,6 +6737,7 @@ static void print_help(void)
          "                   about two thirds of a color, 20000 by default.\n"
          "                   It thins with height and takes the sky's color\n"
          "                   for the time of day. 0 turns it off.\n"
+         "  --dither         Ordered dithering in film scenes (off by default).\n"
          "  --speckles FEET  Dots on the ground and the sea near the eye,\n"
          "                   which the game does not draw, to show movement:\n"
          "                   how far they reach, 6000 by default. 0 turns\n"
@@ -6980,6 +6999,8 @@ int main(int argc, char **argv)
             haze_on = value > 0.f;
             if (haze_on)
                 haze_feet = value;
+        } else if (options && strcmp(argument, "--dither") == 0) {
+            dither_on = 1;
         } else if (options && strcmp(argument, "--speckles") == 0) {
             char *end = NULL;
             float value = i + 1 < argc ? strtof(argv[i + 1], &end) : -1.f;
