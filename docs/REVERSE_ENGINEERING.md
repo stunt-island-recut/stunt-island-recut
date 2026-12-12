@@ -1087,6 +1087,28 @@ The host acknowledges the commands and mixes FluidSynth output through
 SDL3. The default GeneralUser GS bank approximates the original music.
 MT-32 custom timbres and AdLib synthesis are outside this path.
 
+The original driver feeds the engine sound in roughly 18 ms blocks.
+It starts each new transfer from the previous block's interrupt.
+With `--gl` or `--vr`, a single draw and pixel readback can take several
+blocks. The host gives the hidden GL context to a worker and submits a
+copy of the scene and cockpit at the flip's final RET. While the worker
+draws, the main thread services due hardware interrupts on the guest,
+resuming at the same RET after each handler. The main thread presents
+the completed frame once, after any `--fps` wait.
+
+To check engine audio without microphone or speaker latency, capture SDL's
+output during the approach. Run once with `--gl` and once without, keeping
+the two recordings separate. SDL prints the sample format, channel count
+and rate for the raw file. Check the continuous engine sound after the
+flight starts for repeated silent intervals. Startup has intentional gaps.
+
+```sh
+printf '11 quit\n' > /tmp/land-audio.script
+SDL_AUDIO_DRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE=/tmp/land-gl.raw \
+  STUNT_SOUNDFONT= STUNT_REPORT=2 STUNT_SCRIPT=/tmp/land-audio.script \
+  nix run .#stunt-sdl3 -- --gl --set ../StuntIsl/SETS/LAND.SET ../StuntIsl/STUNT.EXE
+```
+
 Set `STUNT_TRACE=1` to log software interrupts. For a bounded headless
 smoke test, pass `--output` with a BMP path to capture the last visible frame.
 

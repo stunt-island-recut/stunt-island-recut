@@ -7696,7 +7696,6 @@ FilmRenderer *film_renderer_open(const char *directory, bool vr,
         }
         fprintf(stderr, "stunt-sdl3: VR: %s\n", vr_description(r->vr));
     }
-    SDL_GL_MakeCurrent(r->gl.window, NULL);
     SDL_GL_ResetAttributes();
     return r;
 }
@@ -7735,10 +7734,6 @@ static void draw_guest_panel(FilmRenderer *r, const VrEye *eye)
 bool film_renderer_draw(FilmRenderer *r, const LiveView *v,
                         const uint8_t *panel, uint8_t *rgba)
 {
-    SDL_Window *window = SDL_GL_GetCurrentWindow();
-    SDL_GLContext context = SDL_GL_GetCurrentContext();
-    if (!SDL_GL_MakeCurrent(r->gl.window, r->gl.context))
-        return false;
     SceneObject objects[LIVE_OBJECTS] = {0};
     for (unsigned i = 0; i < v->count; ++i) {
         const uint8_t *record = v->objects[i];
@@ -7793,6 +7788,5 @@ bool film_renderer_draw(FilmRenderer *r, const LiveView *v,
     int h = (v->bottom + 1 - v->top) * LIVE_SCALE;
     draw_scene(&r->gl, &scene, view, fov, 0, 0, w, h);
     glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
-    bool ok = glGetError() == GL_NO_ERROR;
-    return SDL_GL_MakeCurrent(window, context) && ok;
+    return glGetError() == GL_NO_ERROR;
 }

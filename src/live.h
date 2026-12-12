@@ -11,7 +11,11 @@ Live *live_create(uc_engine *cpu, const uint8_t *image, size_t size, uint32_t ba
                   const Render *render, const char *directory, bool vr);
 void live_destroy(Live *live);
 void live_reset(Live *live);
-bool live_flip(Live *live, bool enhanced, const uint8_t *palette);
+/* Submit once per flip. Returns true if presentation needs a redraw. */
+bool live_submit(Live *live, bool enhanced, const uint8_t *palette);
+bool live_drawing(const Live *live);
+/* Wait up to one millisecond, publishing a completed frame if available. */
+void live_wait(Live *live);
 const uint32_t *live_compose(Live *live, const uint8_t *indices, const uint32_t *colors);
 
 #endif

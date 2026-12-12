@@ -945,7 +945,7 @@ static void present_frame(uc_engine *cpu, uint64_t address, uint32_t size, void 
         return;
     if (!servicing)
         report_set_time(trace->report, now);
-    if (schedule_irq(trace, cpu, now, address) || servicing)
+    if (schedule_irq(trace, cpu, now, address) || servicing || live_drawing(trace->live))
         return;
 
     if (!update_bios_ticks(trace, cpu, now))
@@ -1035,13 +1035,14 @@ static void present_frame(uc_engine *cpu, uint64_t address, uint32_t size, void 
         show_frame(trace, cpu);
 }
 
-/* Wait before returning to the guest's frame loop. An interrupt resumes at
-   this same RET, so the finished frame is presented only after the wait. */
+/* Park the guest at the flip RET until both the frame limit and the GL
+   worker allow presentation. Timer and Sound Blaster interrupts resume
+   here, so the game keeps filling DMA blocks even during a slow draw. */
 static bool pace_flip(Trace *trace, uc_engine *cpu, uint64_t address)
 {
     uint64_t real_now = SDL_GetTicksNS();
     uint64_t now = guest_time(trace, real_now);
-    while (now < trace->next_flip) {
+    while (now < trace->next_flip || live_drawing(trace->live)) {
         if (trace->snapshot_deadline && real_now >= trace->snapshot_deadline) {
             uc_emu_stop(cpu);
             return false;
@@ -1049,8 +1050,12 @@ static bool pace_flip(Trace *trace, uc_engine *cpu, uint64_t address)
         trace->last_block = address;
         if (!update_bios_ticks(trace, cpu, now) || schedule_irq(trace, cpu, now, address))
             return false;
-        uint64_t delay = (trace->next_flip - now + trace->speed - 1) / trace->speed;
-        SDL_DelayNS(SDL_min(delay, 2 * SDL_NS_PER_MS));
+        if (now < trace->next_flip) {
+            uint64_t delay = (trace->next_flip - now + trace->speed - 1) / trace->speed;
+            SDL_DelayNS(SDL_min(delay, 2 * SDL_NS_PER_MS));
+        } else {
+            live_wait(trace->live);
+        }
         real_now = SDL_GetTicksNS();
         now = guest_time(trace, real_now);
     }
@@ -1063,12 +1068,12 @@ static void flip_done(uc_engine *cpu, uint64_t address, uint32_t size, void *use
 {
     (void)size;
     Trace *trace = user;
-    if (trace->frame_period && trace->mode13 &&
-        !wide_in_pass(trace->wide) && !wide_in_live(trace->wide) &&
-        !pace_flip(trace, cpu, address))
-        return;
-    if (trace->live && live_flip(trace->live, trace->enhanced, trace->palette))
+    if (trace->live && live_submit(trace->live, trace->enhanced, trace->palette))
         trace->redraw = true;
+    bool limited = trace->frame_period && trace->mode13 &&
+                   !wide_in_pass(trace->wide) && !wide_in_live(trace->wide);
+    if ((limited || live_drawing(trace->live)) && !pace_flip(trace, cpu, address))
+        return;
     if (trace->hires)
         hires_flip_done(trace->hires, cpu);
     if (trace->wide && wide_flip_done(trace->wide))

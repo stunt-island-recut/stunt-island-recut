@@ -5,6 +5,8 @@
 #include "signature.h"
 #include "video.h"
 
+#include <EGL/egl.h>
+#include <GL/glx.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -22,6 +24,16 @@ struct Live {
     SceneMap map;
     Render render;
     FilmRenderer *renderer;
+    SDL_Thread *thread;
+    SDL_Semaphore *submit, *done;
+    bool stop, success, drawing;
+    EGLDisplay egl_display;
+    EGLContext egl_context;
+    EGLSurface egl_surface;
+    EGLenum api;
+    Display *display;
+    GLXDrawable drawable;
+    GLXContext context;
     LiveView pending, front;
     bool started, oriented, ready, visible;
     uint16_t buffer;
@@ -30,6 +42,62 @@ struct Live {
     uint8_t rgba[PIXELS * 4];
     uint32_t frame[PIXELS];
 };
+
+/* SDL owns both windows on the main thread. Bind the hidden window's
+   detached context to the render thread with the native Linux API.
+   Only the emulation thread touches Unicorn and the SDL renderer. */
+static int SDLCALL draw_frames(void *user)
+{
+    Live *l = user;
+    if (l->egl_context)
+        l->success = eglBindAPI(l->api) &&
+            eglMakeCurrent(l->egl_display, l->egl_surface, l->egl_surface, l->egl_context);
+    else
+        l->success = glXMakeCurrent(l->display, l->drawable, l->context);
+    SDL_SignalSemaphore(l->done);
+    if (!l->success)
+        return 1;
+
+    for (;;) {
+        SDL_WaitSemaphore(l->submit);
+        if (l->stop)
+            break;
+        l->success = film_renderer_draw(l->renderer, &l->front, l->panel, l->rgba);
+        SDL_SignalSemaphore(l->done);
+    }
+    if (l->egl_context)
+        eglMakeCurrent(l->egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    else
+        glXMakeCurrent(l->display, None, NULL);
+    return 0;
+}
+
+static bool start_worker(Live *l)
+{
+    l->egl_context = eglGetCurrentContext();
+    if (l->egl_context) {
+        l->api = eglQueryAPI();
+        l->egl_display = eglGetCurrentDisplay();
+        l->egl_surface = eglGetCurrentSurface(EGL_DRAW);
+    } else {
+        l->context = glXGetCurrentContext();
+        l->display = glXGetCurrentDisplay();
+        l->drawable = glXGetCurrentDrawable();
+        if (!l->context || !l->display)
+            return false;
+    }
+    if (!SDL_GL_MakeCurrent(NULL, NULL))
+        return false;
+    l->submit = SDL_CreateSemaphore(0);
+    l->done = SDL_CreateSemaphore(0);
+    if (!l->submit || !l->done)
+        return false;
+    l->thread = SDL_CreateThread(draw_frames, "stunt-gl", l);
+    if (!l->thread)
+        return false;
+    SDL_WaitSemaphore(l->done);
+    return l->success;
+}
 
 static uint16_t reg(uc_engine *cpu, int id)
 {
@@ -111,6 +179,10 @@ static void end_view(uc_engine *cpu, uint64_t address, uint32_t size, void *user
 
 void live_reset(Live *l)
 {
+    if (live_drawing(l)) {
+        SDL_WaitSemaphore(l->done);
+        l->drawing = false;
+    }
     if (l)
         l->started = l->oriented = l->ready = l->visible = false;
 }
@@ -138,21 +210,41 @@ static void update_panel(Live *l, const uint8_t *palette)
     }
 }
 
-bool live_flip(Live *l, bool enhanced, const uint8_t *palette)
+bool live_drawing(const Live *l)
 {
-    bool previous = l->visible;
-    l->visible = false;
-    if (l->ready && enhanced) {
-        l->front = l->pending;
-        memcpy(l->reference, l->scene, sizeof l->scene);
-        if (l->panel)
-            update_panel(l, palette);
-        l->visible = film_renderer_draw(l->renderer, &l->front, l->panel, l->rgba);
-        if (!l->visible)
-            fprintf(stderr, "stunt-sdl3: GL frame failed, showing VGA\n");
+    return l && l->drawing;
+}
+
+/* The flip hook runs again after each guest interrupt. Consume the
+   pending scene once and keep its inputs stable until the worker signals. */
+bool live_submit(Live *l, bool enhanced, const uint8_t *palette)
+{
+    if (l->drawing)
+        return true;
+    if (!l->ready || !enhanced) {
+        bool previous = l->visible;
+        l->ready = l->visible = false;
+        return previous;
     }
     l->ready = false;
-    return l->visible || previous;
+    l->visible = false;
+    l->front = l->pending;
+    memcpy(l->reference, l->scene, sizeof l->scene);
+    if (l->panel)
+        update_panel(l, palette);
+    l->drawing = true;
+    SDL_SignalSemaphore(l->submit);
+    return true;
+}
+
+void live_wait(Live *l)
+{
+    if (!SDL_WaitSemaphoreTimeout(l->done, 1))
+        return;
+    l->drawing = false;
+    l->visible = l->success;
+    if (!l->visible)
+        fprintf(stderr, "stunt-sdl3: GL frame failed, showing VGA\n");
 }
 
 /* Compare against the draw buffer before cockpit art and text. Pixels
@@ -198,7 +290,7 @@ Live *live_create(uc_engine *cpu, const uint8_t *image, size_t size, uint32_t ba
     }
     l->renderer = film_renderer_open(directory, vr, image, size, ss);
     uint64_t angles = base + at + 8;
-    if (!l->renderer ||
+    if (!l->renderer || !start_worker(l) ||
         uc_hook_add(cpu, &l->hooks[0], UC_HOOK_CODE, begin_view, l, map.view, map.view) ||
         uc_hook_add(cpu, &l->hooks[1], UC_HOOK_CODE, on_attitude, l, angles, angles) ||
         uc_hook_add(cpu, &l->hooks[2], UC_HOOK_CODE, end_view, l, map.scene_done, map.scene_done)) {
@@ -215,6 +307,14 @@ void live_destroy(Live *l)
     for (int i = 0; i < 3; ++i)
         if (l->hooks[i])
             uc_hook_del(l->cpu, l->hooks[i]);
+    if (l->thread) {
+        live_reset(l);
+        l->stop = true;
+        SDL_SignalSemaphore(l->submit);
+        SDL_WaitThread(l->thread, NULL);
+    }
+    SDL_DestroySemaphore(l->submit);
+    SDL_DestroySemaphore(l->done);
     film_renderer_close(l->renderer);
     free(l->panel);
     free(l);

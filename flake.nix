@@ -134,7 +134,7 @@ HELP
             });
           stunt-sdl3 = (mkNative "stunt-sdl3"
             "startup-probe.c dos.c sound.c midi.c controls.c flight.c render.c hires.c report.c scene.c wide.c launch.c live.c ${renderSources}"
-            renderLibraries renderModules).overrideAttrs (old: {
+            (renderLibraries ++ [ pkgs.libx11 ]) "${renderModules} egl glx").overrideAttrs (old: {
               nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.makeWrapper ];
               postFixup = (old.postFixup or "") + vrRunpath "stunt-sdl3";
               postInstall = ''

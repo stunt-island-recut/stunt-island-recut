@@ -20,6 +20,8 @@ typedef struct {
 } LiveView;
 
 typedef struct FilmRenderer FilmRenderer;
+/* Open leaves the context current for transfer to the drawing thread.
+   Release it there before closing on the main thread. */
 FilmRenderer *film_renderer_open(const char *directory, bool vr,
                                  const uint8_t *image, size_t size, uint16_t ss);
 bool film_renderer_draw(FilmRenderer *renderer, const LiveView *view,
