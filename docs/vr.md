@@ -12,7 +12,18 @@ current position and uses its horizontal heading for this session.
 
 ## Headset settings
 
-Open **VR** in the renderer menu to change the width (2.4, 3.2 or
+In both programs, **VR → World** starts at **100%** (life size).
+The two cameras use the eye positions reported by OpenXR, including
+your headset’s interpupillary distance (IPD). Use left and right or
+the **−** and **+** buttons to adjust the scale. Select the percentage
+to reset it to 100%.
+
+A smaller world increases the virtual camera spacing and head movement
+by the same factor. At 50%, for example, a 64 mm IPD gives 128 mm
+between cameras in the scene. The panel and controller pointer keep
+their physical dimensions.
+
+Open **VR** in the renderer menu to change the panel width (2.4, 3.2 or
 4.0 metres) and distance (2.0, 2.5 or 3.5 metres). The defaults are
 3.2 metres wide and 2.5 metres ahead. The controller laser follows the
 panel as you adjust it. These choices last for the session.

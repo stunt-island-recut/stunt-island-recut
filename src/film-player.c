@@ -1723,6 +1723,9 @@ typedef struct {
     int choices;
     const char *choice[MENU_MAX_CHOICES];
     int *value;
+    /* A stepper keeps the middle button selected. It resets on activation. */
+    void (*step)(void *context, int direction);
+    void *context;
     int action;
     Menu *sub;
 } MenuRow;
@@ -1842,7 +1845,11 @@ static void menu_set(Menu *menu, int row, int choice)
         choice = 0;
     if (choice >= menu->row[row].choices)
         choice = menu->row[row].choices - 1;
-    *menu->row[row].value = choice;
+    MenuRow *option = &menu->row[row];
+    if (option->step)
+        option->step(option->context, choice - 1);
+    else
+        *option->value = choice;
 }
 
 /* A raised button has a light top and left edge and a dark bottom and
@@ -1997,7 +2004,7 @@ static void menu_activate(Menu *menu)
         menu_close_all(menu);
         return;
     }
-    *row->value = (*row->value + 1) % row->choices;
+    menu_set(menu, menu->focus, row->step ? 1 : (*row->value + 1) % row->choices);
 }
 
 /* A stick tilt moves once and again only after it returns near center. */
@@ -5074,12 +5081,31 @@ typedef struct {
 typedef struct {
     Menu menu;
     int width, distance, filter, msaa;
+    int scale_button;
+    float scale;
+    char scale_text[16];
     int samples[MENU_MAX_CHOICES];
 } VrSettings;
 
+static void world_scale(void *context, int direction)
+{
+    VrSettings *v = context;
+    if (direction == 0)
+        v->scale = 1.f;
+    else if (direction > 0)
+        v->scale = fminf(v->scale * 1.25f, 64.f);
+    else
+        v->scale = fmaxf(v->scale * 0.8f, 1.f / 1024.f);
+    snprintf(v->scale_text, sizeof v->scale_text, v->scale >= 1.f ? "%.0f%%" : "%.3g%%", 100.0 * v->scale);
+}
+
 static void vr_menu(Menu *parent, VrSettings *v, const Vr *vr, bool guest)
 {
-    *v = (VrSettings){.menu.title = "VR", .width = 1, .distance = 1};
+    *v = (VrSettings){.menu.title = "VR", .width = 1, .distance = 1, .scale_button = 1};
+    world_scale(v, 0);
+    *menu_row(&v->menu) = (MenuRow){.label = "World", .choices = 3,
+        .choice = {"-", v->scale_text, "+"}, .value = &v->scale_button,
+        .step = world_scale, .context = v};
     *menu_row(&v->menu) = (MenuRow){.label = "Width", .choices = 3,
         .choice = {"2.4m", "3.2m", "4.0m"}, .value = &v->width};
     *menu_row(&v->menu) = (MenuRow){.label = "Distance", .choices = 3,
@@ -5447,7 +5473,6 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
     int aspect43 = 0;
     int full_bright = 0;
     int fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
-    float vr_scale = 1.f;
     int vr_level = 1;
     Menu menu = {.title = "MENU"};
     RenderMenus settings;
@@ -5586,7 +5611,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                 if (event.key.key == SDLK_PAGEUP || event.key.key == SDLK_PAGEDOWN) {
                     float k = event.key.key == SDLK_PAGEUP ? 1.25f : 0.8f;
                     if (vr) {
-                        vr_scale = fminf(fmaxf(vr_scale * k, 1.f / 1024.f), 64.f);
+                        world_scale(&headset, event.key.key == SDLK_PAGEUP ? 1 : -1);
                     } else {
                         v3d.eye_distance = fminf(fmaxf(v3d.eye_distance * k, 0.01f), 10000.f);
                     }
@@ -5832,14 +5857,14 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
             size_t used = strlen(label);
             snprintf(label + used, sizeof label - used, "  BRIGHT");
         }
-        stereo_label(label, sizeof label, &v3d, vr_live, vr_scale, vr_level);
+        stereo_label(label, sizeof label, &v3d, vr_live, headset.scale, vr_level);
         static float hud[4096 * 6];
 
         if (vr_live) {
             if (!vr_set_samples(vr, headset.samples[headset.msaa]))
                 headset.msaa = 0;
             for (int e = 0; e < 2; e++) {
-                draw_xr_eye(&gl, vr, e, &xr[e], &scene, view, vr_scale);
+                draw_xr_eye(&gl, vr, e, &xr[e], &scene, view, headset.scale);
                 /* The titles, and the HUD and the menu while they are
                  * wanted, on a panel ahead of the seat. */
                 float pm[16];
@@ -8052,7 +8077,7 @@ static void draw_headset(FilmRenderer *r, const uint8_t *panel,
         update_panel(r, panel);
         for (int e = 0; e < 2; ++e) {
             if (scene) {
-                draw_xr_eye(&r->gl, r->vr, e, &xr[e], scene, view, 1.f);
+                draw_xr_eye(&r->gl, r->vr, e, &xr[e], scene, view, r->headset.scale);
             } else {
                 vr_bind_eye(r->vr, e);
                 glDisable(GL_SCISSOR_TEST);
