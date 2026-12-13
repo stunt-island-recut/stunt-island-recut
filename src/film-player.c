@@ -4306,7 +4306,7 @@ static const uint8_t *facing_tests(const Mesh *mesh, float yaw, float pitch, flo
  * the decals it outlines. pixel is the height of one pixel at unit
  * distance. The eye is the origin, as in append_object_vertices. */
 static void append_strokes(float **buffers, int *counts, int *capacities,
-                           const Mesh *mesh, const uint8_t *facing, float pixel,
+                           const Mesh *mesh, const uint8_t *facing, int decal, float pixel,
                            float yaw, float pitch, float roll,
                            float ox, float oy, float oz)
 {
@@ -4365,7 +4365,7 @@ static void append_strokes(float **buffers, int *counts, int *capacities,
                      n[2] * (u[0] * v[1] - u[1] * v[0]);
         static const int order[2][6] = {{0, 1, 2, 0, 2, 3}, {0, 2, 1, 0, 3, 2}};
         const int *corner = order[wind < 0.f];
-        int rank = stroke->rank;
+        int rank = decal ? 0 : stroke->rank;
         if (counts[rank] + 6 > capacities[rank]) {
             int next = capacities[rank] ? capacities[rank] * 2 : 4096;
             float *grown = realloc(buffers[rank], (size_t)next * 6 * sizeof(float));
@@ -4580,39 +4580,74 @@ static void gl_close(Gl *gl)
     SDL_Quit();
 }
 
-/* Keep the model width, but size distant lines to at least one pixel
- * for the current projection, just as for moving objects. */
-static void draw_island_lines(const Gl *gl, const float eye[3], float pixel, int model_steps)
+/* Ground decals share one buffer so later placements cover earlier
+ * ones, including their strokes. Other surfaces keep their depth ranks. */
+static void append_surfaces(float **verts, int *counts, int *caps, const Mesh *mesh,
+                            int decal, float pixel, float yaw, float pitch, float roll,
+                            float ox, float oy, float oz)
 {
-    static float *lines, *tris;
-    static int line_cap, tri_cap;
-    int count = 0;
+    const uint8_t *facing = facing_tests(mesh, yaw, pitch, roll, ox, oy, oz);
+    int begin = 0;
+    for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++) {
+        int n = mesh->rank_verts[rank];
+        int slot = decal ? 0 : rank;
+        if (n)
+            append_object_vertices(&verts[slot], &counts[slot], &caps[slot],
+                                   mesh->xyzrgb + begin * 6, n,
+                                   mesh->light ? mesh->light + begin : NULL,
+                                   facing, yaw, pitch, roll, ox, oy, oz);
+        begin += n;
+    }
+    append_strokes(verts, counts, caps, mesh, facing, decal, pixel,
+                   yaw, pitch, roll, ox, oy, oz);
+}
+
+static struct {
+    float *verts[MESH_PAINTER_RANKS], *decals, *lines;
+    int count[MESH_PAINTER_RANKS], decal_count, line_count;
+    int cap[MESH_PAINTER_RANKS], decal_cap, line_cap;
+} scenery;
+
+/* Selection is cached over short movements. Facing and stroke widths
+ * depend on the current camera, so prepare them once per frame. */
+static void prepare_scenery(const float eye[3], float pixel)
+{
+    static float *lines;
+    static int line_cap;
+    island_select(eye[0], eye[1], eye[2]);
+    memset(scenery.count, 0, sizeof scenery.count);
+    scenery.decal_count = scenery.line_count = 0;
     for (int i = 0; ; i++) {
         float x, y, z;
-        const Mesh *mesh = island_line_model(i, &x, &y, &z);
+        int decal;
+        const Mesh *mesh = island_selected_model(i, &x, &y, &z, &decal);
         if (!mesh)
             break;
+        x -= eye[0];
+        y -= eye[1];
+        z -= eye[2];
+        if (mesh->verts || mesh->stroke_count)
+            append_surfaces(decal ? &scenery.decals : scenery.verts,
+                            decal ? &scenery.decal_count : scenery.count,
+                            decal ? &scenery.decal_cap : scenery.cap,
+                            mesh, decal, pixel, 0, 0, 0, x, y, z);
+        if (!mesh->line_verts)
+            continue;
         int n = 0;
         append_object_vertices(&lines, &n, &line_cap, mesh->line_xyzrgb, mesh->line_verts,
-                               NULL, NULL, 0.f, 0.f, 0.f, x - eye[0], y - eye[1], z - eye[2]);
-        append_wide_lines(&tris, &count, &tri_cap, lines, n, pixel, line_half_width(mesh));
-    }
-    if (count) {
-        glUniform3f(gl->eye, 0.f, 0.f, 0.f);
-        glUniform1f(gl->bias, (float)(model_steps + 1) * DEPTH_STEP);
-        draw_wide_lines(tris, count);
-        glUniform1f(gl->bias, 0.f);
-        glUniform3f(gl->eye, eye[0], eye[1], eye[2]);
+                               NULL, NULL, 0, 0, 0, x, y, z);
+        append_wide_lines(&scenery.lines, &scenery.line_count, &scenery.line_cap,
+                          lines, n, pixel, line_half_width(mesh));
     }
 }
 
 /* Terrain first, then scenery, so a model wins a tie with the ground.
  * 7986 draws a patch only on the front of its plane, and that depends
  * on the camera. The eye is absolute feet; this leaves u_eye there.
- * The caller picks the scenery around the eye with island_select
+ * The caller picks the scenery around the eye with prepare_scenery
  * first, once for all the eyes of a frame. */
 static void draw_island(const Gl *gl, const float *view, const float *mvp, int viewport_h,
-                        float pixel, float eye_x, float eye_y, float eye_z, int wire,
+                        float eye_x, float eye_y, float eye_z, int wire,
                         GLuint textures[256], const float *shadow, int shadow_count)
 {
     const int model_steps = island_terrain_ranks();
@@ -4634,12 +4669,12 @@ static void draw_island(const Gl *gl, const float *view, const float *mvp, int v
      * flat at the ground height under the object, which can be below
      * a sloped patch, so it skips the depth test, and the other
      * scenery and the models still cover it. */
-    int decal_n = 0;
-    const float *decals = island_scenery(1, 0, &decal_n);
-    if (decals && decal_n > 0) {
+    if (scenery.decal_count) {
+        glUniform3f(gl->eye, 0.f, 0.f, 0.f);
         glDepthMask(wire ? GL_TRUE : GL_FALSE);
-        draw_layered(decals, decal_n, model_steps, 0, wire, eye_x, eye_y, eye_z);
+        draw_layered(scenery.decals, scenery.decal_count, model_steps, 0, wire, 0, 0, 0);
         glDepthMask(GL_TRUE);
+        glUniform3f(gl->eye, eye_x, eye_y, eye_z);
     }
 
     if (!wire && shadow_count > 0) {
@@ -4652,15 +4687,18 @@ static void draw_island(const Gl *gl, const float *view, const float *mvp, int v
     }
     if (speckle_mode >= 0)
         glUniform1f(speckle_mode, 3.f);
-    for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++) {
-        int scenery_n = 0;
-        const float *scenery = island_scenery(0, rank, &scenery_n);
-        if (scenery && scenery_n > 0)
-            draw_layered(scenery, scenery_n, model_steps + rank,
-                         rank == MESH_PAINTER_RANKS - 1, wire, eye_x, eye_y, eye_z);
-    }
+    glUniform3f(gl->eye, 0.f, 0.f, 0.f);
+    for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++)
+        draw_layered(scenery.verts[rank], scenery.count[rank], model_steps + rank,
+                     rank == MESH_PAINTER_RANKS - 1, wire, 0, 0, 0);
     if (speckle_mode >= 0)
         glUniform1f(speckle_mode, 0.f);
+    if (scenery.line_count) {
+        glUniform1f(gl->bias, (float)(model_steps + 1) * DEPTH_STEP);
+        draw_wide_lines(scenery.lines, scenery.line_count);
+        glUniform1f(gl->bias, 0.f);
+    }
+    glUniform3f(gl->eye, eye_x, eye_y, eye_z);
     int sprite_count;
     const MeshBillboard *sprites = island_billboards(&sprite_count);
     if (!wire)
@@ -4672,7 +4710,6 @@ static void draw_island(const Gl *gl, const float *view, const float *mvp, int v
     const MeshCircle *island_circ = island_circles(&island_circles_n);
     const float eye[3] = {eye_x, eye_y, eye_z};
     draw_circles(island_circ, island_circles_n, view, mvp, eye, viewport_h, wire);
-    draw_island_lines(gl, eye, pixel, model_steps);
 }
 
 /* The free camera holds the mouse. The menu lends it back. */
@@ -4827,8 +4864,7 @@ static void draw_geometry(const Gl *gl, const Scene *sc, const float *view, Fov 
     if (sc->wire)
         glDisable(GL_POLYGON_OFFSET_FILL);
     if (sc->island) {
-        draw_island(gl, view, mvp, h, (fov.up - fov.down) / h,
-                    sc->eye_w[0], sc->eye_w[1], sc->eye_w[2], sc->wire,
+        draw_island(gl, view, mvp, h, sc->eye_w[0], sc->eye_w[1], sc->eye_w[2], sc->wire,
                     sc->textures, sc->shadow, sc->shadow_count);
         speckle_mode = -1;
         glUniform3f(gl->eye, 0.f, 0.f, 0.f);
@@ -5459,19 +5495,8 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
             }
             if (eye)
                 continue;
-            const uint8_t *facing = facing_tests(mesh, yaw, pitch, roll, ox, oy, oz);
-            int begin = 0;
-            for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++) {
-                int n = mesh->rank_verts[rank];
-                if (n)
-                    append_object_vertices(&obj_verts[rank], &obj_count[rank],
-                                           &obj_cap[rank], mesh->xyzrgb + begin * 6, n,
-                                           mesh->light ? mesh->light + begin : NULL,
-                                           facing, yaw, pitch, roll, ox, oy, oz);
-                begin += n;
-            }
-            append_strokes(obj_verts, obj_count, obj_cap, mesh, facing, pixel,
-                           yaw, pitch, roll, ox, oy, oz);
+            append_surfaces(obj_verts, obj_count, obj_cap, mesh, 0, pixel,
+                            yaw, pitch, roll, ox, oy, oz);
             static float *mesh_lines;
             static int mesh_line_cap;
             int mesh_line_count = 0;
@@ -5582,7 +5607,7 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
         .textures = textures,
     };
     if (scene.island)
-        island_select(scene.eye_w[0], scene.eye_w[1], scene.eye_w[2]);
+        prepare_scenery(scene.eye_w, pixel);
 
     return scene;
 }
@@ -6357,19 +6382,8 @@ static void draw_model_alone(const Gl *gl, ModelBuffers *mb, const Mesh *mesh,
 {
     const int model_steps = island_terrain_ranks();
     int obj_count[MESH_PAINTER_RANKS] = {0};
-    const uint8_t *facing = facing_tests(mesh, 0, 0, 0, rel[0], rel[1], rel[2]);
-    int begin = 0;
-    for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++) {
-        int n = mesh->rank_verts[rank];
-        if (n)
-            append_object_vertices(&mb->obj_verts[rank], &obj_count[rank], &mb->obj_cap[rank],
-                                   mesh->xyzrgb + begin * 6, n,
-                                   mesh->light ? mesh->light + begin : NULL, facing,
-                                   0, 0, 0, rel[0], rel[1], rel[2]);
-        begin += n;
-    }
     const float pixel = 2.f * tanf(fovy * 0.5f) / (float)(viewport_h > 0 ? viewport_h : 1);
-    append_strokes(mb->obj_verts, obj_count, mb->obj_cap, mesh, facing, pixel,
+    append_surfaces(mb->obj_verts, obj_count, mb->obj_cap, mesh, 0, pixel,
                    0, 0, 0, rel[0], rel[1], rel[2]);
     for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++)
         draw_layered(mb->obj_verts[rank], obj_count[rank], model_steps + rank,
@@ -7493,9 +7507,8 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
             draw_airframe(&gl, &mb, mesh, seat, view, mvp, fovy, h, wire, textures,
                           cut, cull, cabin);
         } else if (list.place >= 0) {
-            island_select(eye[0], eye[1], eye[2]);
-            draw_island(&gl, view, mvp, h, 2.f * tanf(fovy * 0.5f) / h,
-                        eye[0], eye[1], eye[2], wire, textures, NULL, 0);
+            prepare_scenery(eye, 2.f * tanf(fovy * 0.5f) / h);
+            draw_island(&gl, view, mvp, h, eye[0], eye[1], eye[2], wire, textures, NULL, 0);
             glUniform3f(gl.eye, 0.f, 0.f, 0.f);
         } else {
             /* A grid on the model's y = 0 plane, ten lines each way. */

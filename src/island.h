@@ -20,17 +20,9 @@ int island_load_image(const uint8_t *image, size_t size, uint16_t ss);
  * call near the eye of the last selection keeps that selection. */
 void island_select(float eye_x, float eye_y, float eye_z);
 
-/* Scenery models for one painter rank. Rank 0 is the model surface.
- * A later rank lies on an earlier polygon. The count is the number
- * of vertices. The pointer is valid until the next island_select.
- * With decals set, only the flat models lying on the terrain, such
- * as fields, which the game paints before an object's shadow;
- * otherwise only the rest. The decals are all in rank 0, in paint
- * order: tree order, and each model's own ranks in turn. */
-const float *island_scenery(int decals, int rank, int *count);
-/* Selected models with line segments and their world origins, starting
- * at index zero. Returns NULL past the last placement. */
-const Mesh *island_line_model(int index, float *x, float *y, float *z);
+/* Selected models in tree order, starting at index zero. Returns NULL
+ * past the last placement. Ground decals are painted before shadows. */
+const Mesh *island_selected_model(int index, float *x, float *y, float *z, int *decal);
 const MeshBillboard *island_billboards(int *count);
 const MeshCircle *island_circles(int *count);
 

@@ -45,16 +45,10 @@ typedef struct {
 
 static Instance *instances;
 static int instance_count;
-static int *line_instances;
-static int line_instance_count;
+static int *selected;
+static int selected_count;
 static int instance_cap;
 
-/* Layer 0 holds the ground decals, layer 1 the other scenery. The
- * decals all go to rank 0 in paint order: tree order, and each
- * model's ranks in turn. */
-static float *scenery_rank[2][MESH_PAINTER_RANKS];
-static int scenery_rank_count[2][MESH_PAINTER_RANKS];
-static int scenery_rank_cap[2][MESH_PAINTER_RANKS];
 static float *terrain;
 static int terrain_count;
 static int terrain_cap;
@@ -405,9 +399,9 @@ int island_load_image(const uint8_t *image, size_t size, uint16_t ss)
     if (!seen) {
         return 1;
     }
-    free(line_instances);
-    line_instances = NULL;
-    line_instance_count = 0;
+    free(selected);
+    selected = NULL;
+    selected_count = 0;
     free(scenery_billboards);
     scenery_billboards = NULL;
     scenery_billboard_count = scenery_billboard_cap = 0;
@@ -416,13 +410,6 @@ int island_load_image(const uint8_t *image, size_t size, uint16_t ss)
     scenery_circle_count = scenery_circle_cap = 0;
     instance_count = 0;
     select_valid = 0;
-    for (int layer = 0; layer < 2; layer++)
-        for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++) {
-            free(scenery_rank[layer][rank]);
-            scenery_rank[layer][rank] = NULL;
-            scenery_rank_count[layer][rank] = 0;
-            scenery_rank_cap[layer][rank] = 0;
-        }
     free(terrain);
     free(visible);
     free(patches);
@@ -499,24 +486,6 @@ static void expand_model(Instance *item)
         return;
     if (item->decal < 0)
         item->decal = (int8_t)is_decal(item, mesh);
-    int layer = item->decal ? 0 : 1;
-    int begin = 0;
-    for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++) {
-        int n = mesh->rank_verts[rank];
-        if (!n)
-            continue;
-        int slot = layer ? rank : 0;
-        float **buf = &scenery_rank[layer][slot];
-        int *count = &scenery_rank_count[layer][slot];
-        if (!ensure_buf(buf, count, &scenery_rank_cap[layer][slot], n))
-            return;
-        for (int i = 0; i < n; i++) {
-            const float *s = &mesh->xyzrgb[(begin + i) * 6];
-            put(*buf, count, s[0] + item->x, s[1] + item->y, s[2] + item->z,
-                s[3], s[4], s[5]);
-        }
-        begin += n;
-    }
     if (scenery_billboard_count + mesh->billboard_count > scenery_billboard_cap) {
         int next = scenery_billboard_cap * 2 + mesh->billboard_count;
         MeshBillboard *grown = realloc(scenery_billboards,
@@ -563,12 +532,9 @@ void island_select(float eye_x, float eye_y, float eye_z)
     select_eye[0] = eye_x;
     select_eye[1] = eye_y;
     select_eye[2] = eye_z;
-    for (int layer = 0; layer < 2; layer++)
-        for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++)
-            scenery_rank_count[layer][rank] = 0;
     scenery_billboard_count = 0;
     scenery_circle_count = 0;
-    line_instance_count = 0;
+    selected_count = 0;
     if (instance_count <= 0)
         return;
     Candidate *near = malloc((size_t)instance_count * sizeof *near);
@@ -596,8 +562,10 @@ void island_select(float eye_x, float eye_y, float eye_z)
     int keep = 0;
     for (int i = 0; i < n; i++) {
         const Mesh *mesh = instances[near[i].index].mesh;
-        /* A view-plane circle becomes about this many triangle vertices. */
-        int verts = mesh ? mesh->verts + mesh->circle_count * 48 + mesh->line_verts * 3 : 0;
+        /* Budget for the strips generated from lines and strokes too. */
+        int verts = mesh->verts + mesh->line_verts * 3 + mesh->stroke_count * 6;
+        for (int j = 0; j < mesh->circle_count; j++)
+            verts += mesh->circles[j].radius ? 48 : 1;
         if (verts > budget)
             continue;
         budget -= verts;
@@ -606,39 +574,23 @@ void island_select(float eye_x, float eye_y, float eye_z)
     free(near);
     /* Nearness picks the models; the tree orders them. */
     qsort(order, (size_t)keep, sizeof *order, tree_order);
-    /* Retain the placements with lines for eye-facing ribbons. */
-    for (int i = 0; i < keep; i++) {
-        Instance *item = &instances[order[i]];
-        expand_model(item);
-        if (item->mesh && item->mesh->line_verts)
-            order[line_instance_count++] = order[i];
-    }
-    free(line_instances);
-    line_instances = order;
+    for (int i = 0; i < keep; i++)
+        expand_model(&instances[order[i]]);
+    selected_count = keep;
+    free(selected);
+    selected = order;
 }
 
-const Mesh *island_line_model(int index, float *x, float *y, float *z)
+const Mesh *island_selected_model(int index, float *x, float *y, float *z, int *decal)
 {
-    if (index < 0 || index >= line_instance_count)
+    if (index < 0 || index >= selected_count)
         return NULL;
-    const Instance *item = &instances[line_instances[index]];
+    const Instance *item = &instances[selected[index]];
     *x = item->x;
     *y = item->y;
     *z = item->z;
+    *decal = item->decal;
     return item->mesh;
-}
-
-const float *island_scenery(int decals, int rank, int *count)
-{
-    if (rank < 0 || rank >= MESH_PAINTER_RANKS) {
-        if (count)
-            *count = 0;
-        return NULL;
-    }
-    int layer = decals ? 0 : 1;
-    if (count)
-        *count = scenery_rank_count[layer][rank];
-    return scenery_rank[layer][rank];
 }
 
 const MeshBillboard *island_billboards(int *count)
