@@ -51,10 +51,16 @@ void vr_bind_eye(Vr *vr, int eye);
 void vr_finish_eye(Vr *vr, int eye);
 void vr_end_frame(Vr *vr);
 
-/* Draws the left eye into the current window framebuffer, filling the
- * rectangle and cropping the eye's picture to its shape. A simulated
- * headset shows both eyes side by side. */
-void vr_mirror(Vr *vr, int x, int y, int w, int h);
+enum { VR_LEFT, VR_RIGHT, VR_BOTH };
+typedef struct {
+    int sx, sy, sw, sh; /* Source pixels in the eye. */
+    int x, y, w, h;     /* Destination pixels in the mirror. */
+} VrTile;
+
+int vr_simulated(const Vr *vr);
+/* Copy resolved eyes to the bound draw framebuffer. Leave the default
+ * read framebuffer bound. Optional tiles describe the visible regions. */
+void vr_mirror(Vr *vr, int w, int h, int eyes, int crop, int top_down, VrTile tiles[2]);
 
 /* Enable before the session starts. Sample during VR_RENDER, in the
  * same space and at the same predicted display time as the eyes.

@@ -13,7 +13,7 @@ enum { LIVE_OBJECTS = 40 };
 typedef struct {
     int left, top, right, bottom, cx, cy;
     float focal;
-    bool pilot_view;
+    bool pilot_view, mirrored;
     /* Desktop output in physical pixels, with side in guest pixels. */
     int width, height, side, row_start, row_end;
     uint16_t yaw, pitch, roll;
@@ -39,9 +39,10 @@ typedef struct {
     bool hit, pressed;
     float u, v;
 } LivePointer;
+LivePointer film_mirror_hit(const FilmRenderer *renderer, float x, float y);
 bool film_renderer_screen(FilmRenderer *renderer, const uint8_t *panel, LivePointer *pointer);
-bool film_renderer_draw(FilmRenderer *renderer, const LiveView *view,
-                        const uint8_t *panel, uint8_t *rgba, LivePointer *pointer);
+bool film_renderer_draw(FilmRenderer *renderer, LiveView *view, const uint8_t *panel,
+                        uint8_t *rgba, uint32_t *frame, LivePointer *pointer);
 /* The main thread edits settings between draws. */
 void film_renderer_complete(FilmRenderer *renderer);
 void film_layout(FilmRenderer *renderer, SDL_Window *window, LiveView *view);

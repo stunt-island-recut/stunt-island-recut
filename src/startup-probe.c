@@ -615,6 +615,22 @@ static void mouse_event(Trace *trace, SDL_Event *event)
     }
 }
 
+static void menu_pointer(Trace *trace, LivePointer pointer, bool click)
+{
+    /* The renderer menu takes SDL window coordinates in a 4:3 frame. */
+    int w, h;
+    if (!SDL_GetWindowSize(trace->window, &w, &h))
+        return;
+    float unit = SDL_min(w / 4.f, h / 3.f);
+    float x = w / 2.f + (pointer.u - 0.5f) * 4 * unit;
+    float y = h / 2.f + (pointer.v - 0.5f) * 3 * unit;
+    SDL_Event event = {.motion = {.type = SDL_EVENT_MOUSE_MOTION, .x = x, .y = y}};
+    if (click)
+        event.button = (SDL_MouseButtonEvent){.type = SDL_EVENT_MOUSE_BUTTON_DOWN,
+                                              .button = SDL_BUTTON_LEFT, .x = x, .y = y};
+    handle_menu(trace, &event);
+}
+
 /* Keep the controller button separate so losing tracking or leaving
    the panel releases it without cancelling a physical mouse press. */
 static void controller_mouse(Trace *trace, LivePointer pointer)
@@ -634,18 +650,7 @@ static void controller_mouse(Trace *trace, LivePointer pointer)
         return;
 
     if (game_menu_open(trace->menu)) {
-        /* The renderer menu takes SDL window coordinates in a 4:3 frame. */
-        int w, h;
-        if (!SDL_GetWindowSize(trace->window, &w, &h))
-            return;
-        float unit = SDL_min(w / 4.f, h / 3.f);
-        float x = w / 2.f + (pointer.u - 0.5f) * 4 * unit;
-        float y = h / 2.f + (pointer.v - 0.5f) * 3 * unit;
-        SDL_Event event = {.motion = {.type = SDL_EVENT_MOUSE_MOTION, .x = x, .y = y}};
-        if (click)
-            event.button = (SDL_MouseButtonEvent){.type = SDL_EVENT_MOUSE_BUTTON_DOWN,
-                                                  .button = SDL_BUTTON_LEFT, .x = x, .y = y};
-        handle_menu(trace, &event);
+        menu_pointer(trace, pointer, click);
         return;
     }
     trace->mouse_x = (int)(pointer.u * STUNT_WIDTH);
@@ -1138,6 +1143,13 @@ static void present_frame(uc_engine *cpu, uint64_t address, uint32_t size, void 
             if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
                 (event.gaxis.axis <= SDL_GAMEPAD_AXIS_LEFTY && abs(event.gaxis.value) > 12000))
                 trace->pad_focus = true;
+        }
+        LivePointer pointer;
+        if (game_menu_open(trace->menu) &&
+            live_mirror_pointer(trace->live, trace->renderer, &event, &pointer)) {
+            if (pointer.hit)
+                menu_pointer(trace, pointer, event.type == SDL_EVENT_MOUSE_BUTTON_DOWN);
+            continue;
         }
         if (handle_menu(trace, &event))
             continue;

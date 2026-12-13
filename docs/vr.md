@@ -111,7 +111,7 @@ directories. SteamVR writes the reason for a failure to Steam's
 
 `STUNT_VR_SIM=1` replaces the runtime with a simulated headset: two
 square 800×800 eyes, 100 degrees across, 64 mm apart, looking straight
-ahead. The window shows both eyes side by side, and `--frame` works:
+ahead. The window shows both eyes side by side by default, and `--frame` works:
 
 ```sh
 STUNT_VR_SIM=1 nix run .#film-player -- --vr --frame 900 /tmp/vr.bmp \
@@ -128,3 +128,19 @@ sleep 60 | XRT_COMPOSITOR_NULL=1 $monado/bin/monado-service &
 XR_RUNTIME_JSON=$monado/share/openxr/1/openxr_monado.json \
   nix run .#film-player -- --vr ../StuntIsl/VAULT/PLANES.FLM ../StuntIsl
 ```
+
+
+## Desktop mirror
+
+In both the game and film player, open **VR → Mirror**. **Eye** selects
+Left, Right or Both (side by side). **Framing** fits each eye inside its
+part of the window with black bars or crops it around the center to fill
+that space. Both modes preserve the aspect ratio. A headset starts with
+Left and Crop. The simulator starts with Both and Fit. The game and film
+player remember these choices separately in `vr.conf` and `film-vr.conf`.
+
+The mirror copies the resolved eye images, including the cockpit, without
+drawing the scene again. In flight, you can click the menu in either
+displayed eye. Flat DOS screens and embedded previews keep their desktop
+layout. When no headset frame is rendered, the game uses its desktop
+renderer.

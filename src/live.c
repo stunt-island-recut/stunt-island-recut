@@ -73,8 +73,8 @@ static int SDLCALL draw_frames(void *user)
         } else {
             const uint8_t *panel = embedded_view(&l->front) ? NULL : l->panel;
             l->success = film_renderer_draw(l->renderer, &l->front, panel, l->rgba,
-                                            &l->pointer);
-            if (l->success)
+                                            l->frame, &l->pointer);
+            if (l->success && !l->front.mirrored)
                 compose_pixels(l);
         }
         SDL_SignalSemaphore(l->done);
@@ -302,6 +302,28 @@ static void pack_panel(Live *l, const uint32_t *pixels)
     }
 }
 
+/* Map physical mouse events through SDL's desktop presentation.
+ * VR controller samples already carry panel coordinates. */
+bool live_mirror_pointer(const Live *l, SDL_Renderer *renderer, const SDL_Event *event,
+                         LivePointer *pointer)
+{
+    if (!l || !l->visible || !l->front.mirrored)
+        return false;
+    bool motion = event->type == SDL_EVENT_MOUSE_MOTION;
+    if (!motion && (event->type != SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                    event->button.button != SDL_BUTTON_LEFT))
+        return false;
+    float wx = motion ? event->motion.x : event->button.x;
+    float wy = motion ? event->motion.y : event->button.y;
+    float x, y;
+    if (!SDL_RenderCoordinatesFromWindow(renderer, wx, wy, &x, &y))
+        return false;
+    const LiveView *v = &l->front;
+    *pointer = film_mirror_hit(l->renderer, x * v->width / (STUNT_WIDTH + 2 * v->side),
+                               y * v->height / STUNT_DISPLAY_HEIGHT);
+    return true;
+}
+
 /* Only read the sample after the GL worker has published it. */
 bool live_pointer(Live *l, LivePointer *pointer)
 {
@@ -421,6 +443,8 @@ static void compose_pixels(Live *l)
 LiveFrame live_compose(Live *l, const uint8_t *indices, const uint32_t *colors)
 {
     const LiveView *v = &l->front;
+    if (l->visible && v->mirrored)
+        return (LiveFrame){v->width, v->height, v->side, l->frame};
     make_overlay(l, l->next, indices, colors, l->visible);
     if (!l->visible)
         return (LiveFrame){STUNT_WIDTH, STUNT_HEIGHT, 0, l->next};

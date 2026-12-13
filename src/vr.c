@@ -941,36 +941,59 @@ void vr_end_frame(Vr *vr)
     end_frame(vr, 1);
 }
 
-void vr_mirror(Vr *vr, int x, int y, int w, int h)
+int vr_simulated(const Vr *vr)
 {
-    if (w < 1 || h < 1)
-        return;
-    glBindFramebuffer(VR_GL_DRAW_FRAMEBUFFER, 0);
-    if (vr->sim) {
-        /* Both eyes side by side, whole. */
-        for (int i = 0; i < 2; i++) {
-            const Eye *e = &vr->eye[i];
-            int cell_w = w / 2;
-            float k = fminf((float)cell_w / (float)e->w, (float)h / (float)e->h);
-            int dw = (int)((float)e->w * k), dh = (int)((float)e->h * k);
-            int dx = x + i * cell_w + (cell_w - dw) / 2, dy = y + (h - dh) / 2;
-            glBindFramebuffer(VR_GL_READ_FRAMEBUFFER, e->fbo);
-            vr->blit(0, 0, e->w, e->h, dx, dy, dx + dw, dy + dh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-        }
+    return vr->sim;
+}
+
+/* Source and destination rectangles use top-left coordinates so the
+ * same calculation also maps window clicks back to an eye. */
+static VrTile mirror_tile(const Eye *e, int x, int w, int h, int crop)
+{
+    VrTile t = {.x = x, .w = w, .h = h, .sw = e->w, .sh = e->h};
+    if (crop) {
+        double scale = fmax((double)w / e->w, (double)h / e->h);
+        t.sw = SDL_clamp((int)lround(w / scale), 1, e->w);
+        t.sh = SDL_clamp((int)lround(h / scale), 1, e->h);
+        t.sx = (e->w - t.sw) / 2;
+        t.sy = (e->h - t.sh) / 2;
     } else {
-        /* The middle of the left eye's picture, filling the rectangle. */
-        const Eye *e = &vr->eye[0];
-        float k = fmaxf((float)w / (float)e->w, (float)h / (float)e->h);
-        int sw = (int)((float)w / k), sh = (int)((float)h / k);
-        if (sw > e->w)
-            sw = e->w;
-        if (sh > e->h)
-            sh = e->h;
-        int sx = (e->w - sw) / 2, sy = (e->h - sh) / 2;
-        glBindFramebuffer(VR_GL_READ_FRAMEBUFFER, e->fbo);
-        vr->blit(sx, sy, sx + sw, sy + sh, x, y, x + w, y + h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+        double scale = fmin((double)w / e->w, (double)h / e->h);
+        t.w = SDL_clamp((int)lround(e->w * scale), 1, w);
+        t.h = SDL_clamp((int)lround(e->h * scale), 1, h);
+        t.x += (w - t.w) / 2;
+        t.y = (h - t.h) / 2;
     }
-    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    return t;
+}
+
+void vr_mirror(Vr *vr, int w, int h, int eyes, int crop, int top_down, VrTile tiles[2])
+{
+    glDisable(GL_SCISSOR_TEST);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    glClearColor(0, 0, 0, 1);
+    glClear(GL_COLOR_BUFFER_BIT);
+    for (int i = 0; i < 2; ++i) {
+        if (tiles)
+            tiles[i] = (VrTile){0};
+        if (eyes != VR_BOTH && eyes != i)
+            continue;
+        int left = eyes == VR_BOTH && i ? w / 2 : 0;
+        int right = eyes == VR_BOTH && !i ? w / 2 : w;
+        if (right <= left || h < 1)
+            continue;
+        const Eye *e = &vr->eye[i];
+        VrTile t = mirror_tile(e, left, right - left, h, crop);
+        if (tiles)
+            tiles[i] = t;
+        /* Flip in the GPU copy for SDL's top-down pixel buffer. */
+        int bottom = top_down ? t.y + t.h : h - t.y - t.h;
+        int top = top_down ? t.y : h - t.y;
+        glBindFramebuffer(VR_GL_READ_FRAMEBUFFER, e->fbo);
+        vr->blit(t.sx, e->h - t.sy - t.sh, t.sx + t.sw, e->h - t.sy,
+                 t.x, bottom, t.x + t.w, top, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    }
+    glBindFramebuffer(VR_GL_READ_FRAMEBUFFER, 0);
 }
 
 void vr_recenter(Vr *vr)

@@ -157,7 +157,7 @@ before opening the menu if needed.
 | Keyboard | Type names, numbers, editing shortcuts and other game keys. |
 | Debug | Exit Flight sends Escape. Quicksave and Quickload use the session slot. Quit game opens a confirmation before closing the host. |
 | Fullscreen | Toggle fullscreen. In `--gl` and `--vr` this option is under Display. |
-| VR | Switch the 3D cockpit on or off. Cockpit options controls the cutout, backface culling and cabin. These settings persist between runs. |
+| VR | Select the desktop eye and framing under **Mirror**. Switch the 3D cockpit on or off. Cockpit options controls the cutout, backface culling and cabin. These settings persist between runs. |
 
 In **Keyboard**, move with the D-pad or left stick and press **A** to
 type. Hold **LT** for Shift or **RT** for Alt while pressing **A**.

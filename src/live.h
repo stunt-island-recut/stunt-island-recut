@@ -16,6 +16,8 @@ void live_reset(Live *live);
 bool live_menu_ready(Live *live);
 /* Submit once per flip. Returns true if presentation needs a redraw. */
 bool live_submit(Live *live, SDL_Window *window, bool enhanced, const uint8_t *palette);
+bool live_mirror_pointer(const Live *live, SDL_Renderer *renderer, const SDL_Event *event,
+                         LivePointer *pointer);
 bool live_pointer(Live *live, LivePointer *pointer);
 void live_screen(Live *live, const uint8_t *indices, const uint32_t *colors);
 bool live_needs_vga(const Live *live);

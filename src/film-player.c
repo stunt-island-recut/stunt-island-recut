@@ -25,6 +25,9 @@
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
 
+/* Desktop GL pixel type missing from the GLES2 headers. */
+#define GL_UNSIGNED_INT_8_8_8_8_REV 0x8367
+
 #include <dirent.h>
 #include <errno.h>
 #include <limits.h>
@@ -5097,7 +5100,8 @@ typedef struct {
     char scale_text[16];
     int samples[MENU_MAX_CHOICES];
     int cockpit, cut, cull, cabin, level;
-    Menu experimental;
+    Menu experimental, mirror;
+    int eyes, crop;
     const char *filename;
     char saved[256];
 } VrSettings;
@@ -5112,9 +5116,10 @@ static void scale_label(VrSettings *v)
 static void vr_format(const VrSettings *v, char text[256])
 {
     snprintf(text, 256, "world=%.9g\nwidth=%d\ndistance=%d\nfilter=%d\nsamples=%d\n"
-             "cockpit=%d\ncutout=%d\nculling=%d\ncabin=%d\nlevel=%d\n",
+             "cockpit=%d\ncutout=%d\nculling=%d\ncabin=%d\nlevel=%d\n"
+             "eyes=%d\ncrop=%d\n",
              v->scale, v->width, v->distance, v->filter, v->samples[v->msaa],
-             v->cockpit, v->cut, v->cull, v->cabin, v->level);
+             v->cockpit, v->cut, v->cull, v->cabin, v->level, v->eyes, v->crop);
 }
 
 static void vr_load_settings(VrSettings *v, bool guest)
@@ -5145,6 +5150,7 @@ static void vr_load_settings(VrSettings *v, bool guest)
                         if (v->samples[i] == n)
                             v->msaa = i;
                 if (n <= 2) {
+                    if (!strcmp(line, "eyes")) v->eyes = n;
                     if (!strcmp(line, "width")) v->width = n;
                     if (!strcmp(line, "distance")) v->distance = n;
                     if (!strcmp(line, "filter")) v->filter = n;
@@ -5154,6 +5160,7 @@ static void vr_load_settings(VrSettings *v, bool guest)
                     if (!strcmp(line, "cutout")) v->cut = n;
                     if (!strcmp(line, "culling")) v->cull = n;
                     if (!strcmp(line, "cabin")) v->cabin = n;
+                    if (!strcmp(line, "crop")) v->crop = n;
                     if (!strcmp(line, "level")) v->level = n;
                 }
             }
@@ -5243,6 +5250,13 @@ static void vr_menu(Menu *parent, VrSettings *v, const Vr *vr, bool guest)
         menu_option(&v->experimental, "Cabin", &v->cabin, "Off", "On");
         menu_submenu(&v->menu, "Cockpit options...", &v->experimental);
     }
+    v->eyes = vr_simulated(vr) ? VR_BOTH : VR_LEFT;
+    v->crop = !vr_simulated(vr);
+    v->mirror.title = "DESKTOP MIRROR";
+    *menu_row(&v->mirror) = (MenuRow){.label = "Eye", .choices = 3,
+        .choice = {"Left", "Right", "Both"}, .value = &v->eyes};
+    menu_option(&v->mirror, "Framing", &v->crop, "Fit", "Crop");
+    menu_submenu(&v->menu, "Mirror...", &v->mirror);
     vr_load_settings(v, guest);
     menu_submenu(parent, "VR...", &v->menu);
 }
@@ -5999,10 +6013,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                 vr_finish_eye(vr, e);
             }
             vr_end_frame(vr);
-            glViewport(0, 0, w, h);
-            glClearColor(0.f, 0.f, 0.f, 1.f);
-            glClear(GL_COLOR_BUFFER_BIT);
-            vr_mirror(vr, 0, 0, w, h);
+            vr_mirror(vr, w, h, headset.eyes, headset.crop, false, NULL);
         } else {
             if (aspect43 || stereo == STEREO_SIDE_BY_SIDE || stereo == STEREO_CROSS) {
                 glViewport(0, 0, w, h);
@@ -8278,8 +8289,12 @@ struct FilmRenderer {
     ModelBuffers airframe;
     bool msaa_failed;
     VrSettings headset;
+    VrTile tiles[2];
+    VrEye eyes[2];
+    Panel mirror_panel;
     GLuint target, color, depth;
     int target_width, target_height, max_size;
+    bool target_depth;
     GameMenu *game;
     RenderMenus settings;
     int aspect43, game_pixels, wire, full_bright, resolution;
@@ -8470,7 +8485,7 @@ void film_layout(FilmRenderer *r, SDL_Window *window, LiveView *v)
 
 /* The hidden GL window only supplies a context. Its drawable does not
    follow the SDL presentation window, especially on fullscreen changes. */
-static bool bind_desktop(FilmRenderer *r, int w, int h)
+static bool bind_desktop(FilmRenderer *r, int w, int h, bool depth)
 {
     if (!r->target) {
         glGenFramebuffers(1, &r->target);
@@ -8478,17 +8493,21 @@ static bool bind_desktop(FilmRenderer *r, int w, int h)
         glGenRenderbuffers(1, &r->depth);
     }
     glBindFramebuffer(GL_FRAMEBUFFER, r->target);
-    if (r->target_width == w && r->target_height == h)
+    if (r->target_width == w && r->target_height == h && r->target_depth == depth)
         return true;
     glBindRenderbuffer(GL_RENDERBUFFER, r->color);
     glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8_OES, w, h);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, r->color);
-    glBindRenderbuffer(GL_RENDERBUFFER, r->depth);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24_OES, w, h);
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, r->depth);
+    if (depth) {
+        glBindRenderbuffer(GL_RENDERBUFFER, r->depth);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24_OES, w, h);
+    }
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER,
+                              depth ? r->depth : 0);
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
         return false;
+    r->target_depth = depth;
     r->target_width = w;
     r->target_height = h;
     return true;
@@ -8580,6 +8599,30 @@ static LivePointer panel_hit(const VrRay *ray, Panel screen)
     if (!(t > 0 && u >= 0 && u < 1 && v >= 0 && v < 1))
         return (LivePointer){0};
     return (LivePointer){.hit = true, .pressed = ray->pressed, .u = u, .v = v};
+}
+
+/* Use the pose and crop of the displayed frame. A desktop click in
+ * either eye becomes a seat-space ray, just like a controller aim. */
+LivePointer film_mirror_hit(const FilmRenderer *r, float x, float y)
+{
+    for (int i = 0; i < 2; ++i) {
+        const VrTile *t = &r->tiles[i];
+        if (x < t->x || x >= t->x + t->w || y < t->y || y >= t->y + t->h)
+            continue;
+        const VrEye *eye = &r->eyes[i];
+        float u = (t->sx + (x - t->x) * t->sw / t->w) / eye->width;
+        float v = (t->sy + (y - t->y) * t->sh / t->h) / eye->height;
+        float dx = eye->tan_left + u * (eye->tan_right - eye->tan_left);
+        float dy = eye->tan_up + v * (eye->tan_down - eye->tan_up);
+        VrRay ray = {0};
+        for (int k = 0; k < 3; ++k) {
+            const float *row = eye->rot + 3*k;
+            ray.origin[k] = eye->pos[k];
+            ray.direction[k] = row[0]*dx + row[1]*dy - row[2];
+        }
+        return panel_hit(&ray, r->mirror_panel);
+    }
+    return (LivePointer){0};
 }
 
 /* The guest panel matrix is still bound. Its x/y units are panel pixels,
@@ -8689,10 +8732,10 @@ static void draw_flight_deck(FilmRenderer *r, const VrEye *xr, const FlightDeck 
     glDisable(GL_DEPTH_TEST);
 }
 
-static void draw_headset(FilmRenderer *r, const uint8_t *panel, const FlightDeck *deck,
+static bool draw_headset(FilmRenderer *r, const uint8_t *panel, const FlightDeck *deck,
                          const Scene *scene, const float *view, LivePointer *pointer)
 {
-    VrEye xr[2];
+    VrEye *xr = r->eyes;
     if (panel && r->vr && vr_begin_frame(r->vr, xr) == VR_RENDER) {
         if (!vr_set_samples(r->vr, r->headset.samples[r->headset.msaa]))
             r->msaa_failed = true;
@@ -8736,7 +8779,10 @@ static void draw_headset(FilmRenderer *r, const uint8_t *panel, const FlightDeck
             vr_finish_eye(r->vr, e);
         }
         vr_end_frame(r->vr);
+        r->mirror_panel = screen;
+        return true;
     }
+    return false;
 }
 
 bool film_renderer_screen(FilmRenderer *r, const uint8_t *panel, LivePointer *pointer)
@@ -8747,8 +8793,8 @@ bool film_renderer_screen(FilmRenderer *r, const uint8_t *panel, LivePointer *po
     return glGetError() == GL_NO_ERROR;
 }
 
-bool film_renderer_draw(FilmRenderer *r, const LiveView *v,
-                        const uint8_t *panel, uint8_t *rgba, LivePointer *pointer)
+bool film_renderer_draw(FilmRenderer *r, LiveView *v, const uint8_t *panel,
+                        uint8_t *rgba, uint32_t *frame, LivePointer *pointer)
 {
     SceneObject objects[LIVE_OBJECTS] = {0};
     for (unsigned i = 0; i < v->count; ++i) {
@@ -8791,13 +8837,25 @@ bool film_renderer_draw(FilmRenderer *r, const LiveView *v,
         pilot_view[13] = -deck.seat->height;
         pilot_view[14] = deck.seat->forward;
     }
-    draw_headset(r, panel, deck.mesh ? &deck : NULL, &scene, deck.mesh ? pilot_view : view,
-                 r->game->root.open ? pointer : NULL);
-    /* The desktop cockpit has an asymmetric frustum. Keep its projection
-       independent of the headset so the guest panel still lines up. */
+    v->mirrored = draw_headset(r, panel, deck.mesh ? &deck : NULL, &scene,
+                               deck.mesh ? pilot_view : view, r->game->root.open ? pointer : NULL);
+    if (v->mirrored) {
+        /* The resolved eyes include the entire cockpit and HUD. Blit
+         * once into the hidden context's readback target in SDL order. */
+        if (!bind_desktop(r, w, v->height, false))
+            return false;
+        vr_mirror(r->vr, w, v->height, r->headset.eyes, r->headset.crop, true, r->tiles);
+        glBindFramebuffer(GL_FRAMEBUFFER, r->target);
+        /* VR uses desktop GL, including BGRA packed ARGB8888 readback. */
+        glReadPixels(0, 0, w, v->height, GL_BGRA_EXT, GL_UNSIGNED_INT_8_8_8_8_REV, frame);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        return glGetError() == GL_NO_ERROR;
+    }
+    /* Ordinary GL, embedded previews and frames without an active
+     * headset still need the guest's asymmetric projection. */
     Fov fov = {(-v->side - v->cx) / v->focal, (STUNT_WIDTH + v->side - v->cx) / v->focal,
                (v->cy - v->bottom - 1) / fy, (v->cy - v->top) / fy};
-    if (!bind_desktop(r, w, h))
+    if (!bind_desktop(r, w, h, true))
         return false;
     draw_scene(&r->gl, &scene, view, fov, 0, 0, w, h);
     glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
