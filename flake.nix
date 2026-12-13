@@ -110,7 +110,7 @@ HELP
           stunt-map = mkNative "stunt-map" "island-map.c island.c mesh.c mz.c signature.c" [ ] "";
           frame-viewer = mkNative "stunt-frame-viewer" "frame-viewer.c video.c"
             [ pkgs.sdl3 ] "sdl3";
-          renderSources = "film-player.c film-audio.c mesh.c island.c mz.c signature.c vr.c video.c";
+          renderSources = "cockpit.c film-player.c film-audio.c mesh.c island.c mz.c signature.c vr.c video.c";
           renderLibraries = [ pkgs.sdl3 pkgs.libglvnd pkgs.unicorn pkgs.fluidsynth pkgs.openxr-loader ];
           renderModules = "sdl3 glesv2 unicorn fluidsynth openxr";
           # SteamVR loads these libraries by name. vr.c preloads them
@@ -133,7 +133,7 @@ HELP
               '';
             });
           stunt-sdl3 = (mkNative "stunt-sdl3"
-            "startup-probe.c dos.c sound.c midi.c controls.c flight.c render.c hires.c report.c scene.c wide.c cockpit.c launch.c live.c hud.c ${renderSources}"
+            "startup-probe.c dos.c sound.c midi.c controls.c flight.c render.c hires.c report.c scene.c wide.c launch.c live.c hud.c ${renderSources}"
             (renderLibraries ++ [ pkgs.libx11 ]) "${renderModules} egl glx").overrideAttrs (old: {
               nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.makeWrapper ];
               postFixup = (old.postFixup or "") + vrRunpath "stunt-sdl3";

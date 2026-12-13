@@ -985,6 +985,7 @@ static const char *fragment_src =
     "varying mediump float v_glow;\n"
     "varying mediump vec3 v_rel;\n"
     "varying SPK float v_depth;\n"
+    "uniform mediump vec3 u_cut;\n"
     "varying SPK vec3 v_spk;\n"
     "uniform mediump float u_speckle;\n"
     "uniform SPK vec3 u_spk_eye;\n"
@@ -1136,6 +1137,7 @@ static const char *fragment_src =
     "uniform sampler2D u_bitmap;\n"
     "uniform int u_textured;\n"
     "void main() {\n"
+    "  if (u_cut.x > 0.0 && all(lessThan(abs(v_spk), u_cut))) discard;\n"
     "  mediump vec3 color = v_color;\n"
     "  if (u_textured != 0) {\n"
     "    SPK vec2 uv = v_color.rg;\n"
@@ -4419,7 +4421,7 @@ typedef struct {
     SDL_Window *window;
     SDL_GLContext context;
     GLuint program;
-    GLint mvp, eye, bias, sat, bri, glow_bri, time_colors, textured;
+    GLint mvp, cut, eye, bias, sat, bri, glow_bri, time_colors, textured;
     GLint haze_mode, haze_unit, haze_density, haze_eye, haze_color, sky_ray;
     GLint ao, depth, samples, rect, rays;
     GLuint ao_frame, ao_texture[2], ao_buffer;
@@ -4517,6 +4519,7 @@ static int gl_open(Gl *gl, const char *title, int capturing, int desktop, bool e
     gl->context = context;
     gl->program = program;
     gl->mvp = glGetUniformLocation(program, "u_mvp");
+    gl->cut = glGetUniformLocation(program, "u_cut");
     gl->eye = glGetUniformLocation(program, "u_eye");
     gl->bias = glGetUniformLocation(program, "u_depth_bias");
     gl->sat = glGetUniformLocation(program, "u_sat");
@@ -5210,7 +5213,7 @@ static int browse_take(Browser *b, Film *next)
 
 static int view_models(const Gl *glp, unsigned start_shape, int start_place,
                        const char *shot_path, const float *start_orbit, int nested, int browse,
-                       int start_overview, const char *film_path, Film *next);
+                       int start_overview, bool seated, const char *film_path, Film *next);
 
 typedef struct {
     Sample pose;
@@ -5699,7 +5702,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
             want_models = 0;
             film_audio_update(audio, film_time, false);
             unsigned shape = chase >= 0 ? shape_at(&film->slots[chase], film_time) : 0;
-            int r = view_models(&gl, shape, -1, NULL, NULL, 1, 0, 0, film->path, next);
+            int r = view_models(&gl, shape, -1, NULL, NULL, 1, 0, 0, false, film->path, next);
             if (r != APP_BACK) {
                 result = r;
                 break;
@@ -6244,6 +6247,92 @@ static void draw_model_alone(const Gl *gl, ModelBuffers *mb, const Mesh *mesh,
     }
 }
 
+/* Model coordinates in feet. The cut is fixed to the airframe even
+ * when the viewer leans out of the seat. */
+typedef struct {
+    unsigned shape;
+    float height, forward, half_width;
+    float cut[3];
+    bool roof;
+} PilotSeat;
+
+static const PilotSeat *pilot_seat(unsigned shape)
+{
+    static const PilotSeat seats[] = {
+        {0x7f05, 2.65f, -2.5f, 1.45f, {1.8f, 1.7f, 2.6f}, false}, /* Pitts */
+        {0x7f09, 4.f, 18.5f, 1.45f, {1.6f, 1.5f, 5.2f}, false}, /* Falcon */
+        {0x7f11, .65f, 2.f, 1.75f, {1.78f, 1.4f, 3.3f}, true}, /* Cessna */
+    };
+    for (size_t i = 0; i < SDL_arraysize(seats); ++i)
+        if (shape == seats[i].shape)
+            return &seats[i];
+    return NULL;
+}
+
+/* A beam along the line between two cross sections at fixed x. */
+static void cabin_beam(float x, float width, float y, float z,
+                       float end_y, float end_z, float thickness, float shade)
+{
+    float p[8][6];
+    for (int i = 0; i < 8; ++i) {
+        float c = shade * ((i & 2) ? 1.f : 0.62f);
+        p[i][0] = x + ((i & 1) ? width : 0);
+        p[i][1] = (i & 4) ? end_y : y;
+        p[i][2] = ((i & 4) ? end_z : z) + ((i & 2) ? thickness : 0);
+        p[i][3] = c;
+        p[i][4] = c * 1.08f;
+        p[i][5] = c * 1.16f;
+    }
+    static const GLubyte faces[] = {
+        0,1,5, 0,5,4, 2,3,7, 2,7,6, 0,2,6, 0,6,4,
+        1,3,7, 1,7,5, 0,1,3, 0,3,2, 4,5,7, 4,7,6
+    };
+    bind_colored(&p[0][0]);
+    glDrawElements(GL_TRIANGLES, SDL_arraysize(faces), GL_UNSIGNED_BYTE, faces);
+}
+
+static void draw_cabin(const PilotSeat *seat)
+{
+    float w = seat->half_width;
+    cabin_beam(-w, 2*w, -3.9f, -2, -3.8f, -2, 5, .13f);
+    cabin_beam(-w, 2*w, -3.8f, -2, -.8f, -2, .12f, .22f);
+    cabin_beam(-w, 2*w, -3.8f, 2.4f, -.65f, 2.4f, .45f, .19f);
+    cabin_beam(-w, 2*w, -.74f, 2.25f, -.61f, 2.25f, .65f, .31f);
+    for (int side = 0; side < 2; ++side) {
+        float x = side ? w - .12f : -w;
+        cabin_beam(x, .12f, -3.8f, -2, -.83f, -2, 4.85f, .24f);
+        cabin_beam(x, .12f, -.88f, -2, -.74f, -2, 4.85f, .39f);
+        if (seat->roof) {
+            cabin_beam(x, .12f, -.8f, 2.65f, .84f, 1.45f, .13f, .34f);
+            cabin_beam(x, .12f, -.8f, -2, .84f, -2, .32f, .32f);
+        }
+    }
+    if (seat->roof) {
+        cabin_beam(-w, 2*w, .70f, -2, .84f, -2, 3.6f, .33f);
+        /* Connect the windshield sill to the engine cowling. */
+        cabin_beam(-1.28f, 2.56f, -.61f, 2.85f, -.74f, 5.4f, .08f, .52f);
+    }
+}
+
+static void draw_airframe(const Gl *gl, ModelBuffers *mb, const Mesh *mesh,
+                          const PilotSeat *seat, const float *view, const float *mvp,
+                          float fovy, int h, int wire, GLuint *textures,
+                          bool cut, bool cull, bool cabin)
+{
+    float rel[] = {0, -seat->height, -seat->forward};
+    if (cut)
+        glUniform3fv(gl->cut, 1, seat->cut);
+    if (cull)
+        glEnable(GL_CULL_FACE);
+    draw_model_alone(gl, mb, mesh, view, mvp, fovy, h, rel, wire, textures);
+    glDisable(GL_CULL_FACE);
+    glUniform3f(gl->cut, 0, 0, 0);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glUniform1f(gl->bias, 0);
+    if (cabin)
+        draw_cabin(seat);
+}
+
 /* Scancodes, so the layout and Shift do not matter. */
 static char hex_digit(SDL_Scancode code)
 {
@@ -6309,10 +6398,10 @@ static int pad_repeat(SDL_Gamepad *pad, SDL_GamepadButton minus, SDL_GamepadButt
     return dir;
 }
 
-static void orbit_reset(Orbit *orbit, const Bounds *b)
+static void orbit_reset(Orbit *orbit, const Bounds *b, bool seated)
 {
-    orbit->yaw = 0.6f;
-    orbit->pitch = 0.35f;
+    orbit->yaw = seated ? 0 : 0.6f;
+    orbit->pitch = seated ? 0 : 0.35f;
     orbit->distance = b->radius * 2.4f;
     if (orbit->distance < 12.f)
         orbit->distance = 12.f;
@@ -6540,7 +6629,7 @@ static void draw_overview(const Gl *gl, ModelBuffers *mb, const ModelList *list,
  * next. */
 static int view_models(const Gl *glp, unsigned start_shape, int start_place,
                        const char *shot_path, const float *start_orbit, int nested, int browse,
-                       int start_overview, const char *film_path, Film *next)
+                       int start_overview, bool seated, const char *film_path, Film *next)
 {
     ModelList list;
     if (!model_list(&list)) {
@@ -6582,7 +6671,7 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
     Orbit orbit;
     Bounds bounds;
     mesh_bounds(mesh_shape(list.ids[list.current]), &bounds);
-    orbit_reset(&orbit, &bounds);
+    orbit_reset(&orbit, &bounds, seated);
     if (start_orbit) {
         orbit.yaw = start_orbit[0] * radians_per_turn / 360.f;
         orbit.pitch = start_orbit[1] * radians_per_turn / 360.f;
@@ -6591,7 +6680,7 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
     }
     FreeCam cam = {0};
     cam.zoom = FLIGHT_DEFAULT_ZOOM;
-    int wire = 0, box = 1, changed = 0;
+    int wire = 0, box = !seated, changed = 0;
     int island = 0, free_on = 0;
     /* The overview, its first visible row, and whether it scrolls to
      * the current shape. */
@@ -6620,6 +6709,7 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
     int entering = 0;
     char entry[8] = {0};
     char status[64] = {0};
+    bool cut = true, cull = false, cabin = true;
     ModelBuffers mb = {0};
     float *lines = NULL;
     int line_cap = 0;
@@ -6826,7 +6916,7 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
                     free_set(gl.window, &cam, !cam.on);
                     break;
                 case SDL_GAMEPAD_BUTTON_SOUTH:
-                    orbit_reset(&orbit, &bounds);
+                    orbit_reset(&orbit, &bounds, seated);
                     cam.ready = 0;
                     break;
                 case SDL_GAMEPAD_BUTTON_NORTH:
@@ -6908,6 +6998,17 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
                 }
                 if (key == SDLK_F && !event.key.repeat)
                     free_set(gl.window, &cam, !cam.on);
+                if (key == SDLK_I && !event.key.repeat && pilot_seat(list.ids[list.current])) {
+                    seated = !seated;
+                    box = !seated;
+                    cam.ready = 0;
+                    orbit_reset(&orbit, &bounds, seated);
+                }
+                if (seated && !event.key.repeat) {
+                    if (key == SDLK_C) cut = !cut;
+                    if (key == SDLK_B) cull = !cull;
+                    if (key == SDLK_J) cabin = !cabin;
+                }
                 if (key == SDLK_L && !event.key.repeat)
                     wire = !wire;
                 if (key == SDLK_K && !event.key.repeat)
@@ -6915,7 +7016,7 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
                 if (key == SDLK_H && !event.key.repeat)
                     box = !box;
                 if (key == SDLK_R && !event.key.repeat) {
-                    orbit_reset(&orbit, &bounds);
+                    orbit_reset(&orbit, &bounds, seated);
                     cam.ready = 0;
                 }
                 if (!cam.on) {
@@ -6924,9 +7025,9 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
                     if (key == SDLK_RIGHT)
                         orbit.yaw -= 0.1f;
                     if (key == SDLK_UP)
-                        orbit.pitch += 0.1f;
+                        orbit.pitch += seated ? -.1f : .1f;
                     if (key == SDLK_DOWN)
-                        orbit.pitch -= 0.1f;
+                        orbit.pitch -= seated ? -.1f : .1f;
                 }
                 if (key == SDLK_EQUALS || key == SDLK_PLUS || key == SDLK_KP_PLUS)
                     orbit.distance *= 0.85f;
@@ -7021,8 +7122,10 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
         if (changed) {
             if (changed == 1)
                 model_places(&list);
+            if (!pilot_seat(shape))
+                seated = false;
             mesh_bounds(mesh, &bounds);
-            orbit_reset(&orbit, &bounds);
+            orbit_reset(&orbit, &bounds, seated);
             cam.ready = 0;
             changed = 0;
             status[0] = 0;
@@ -7069,6 +7172,7 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
             target[1] + orbit.distance * sinf(orbit.pitch),
             target[2] + orbit.distance * cosf(orbit.yaw) * cosf(orbit.pitch),
         };
+        const PilotSeat *seat = seated && list.place < 0 ? pilot_seat(shape) : NULL;
         look(view, 0, 0, 0, target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]);
         /* The game's world is left-handed, and the film views see it
          * through a mirrored basis (object_basis). look() makes a
@@ -7077,6 +7181,13 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
         view[0] = -view[0];
         view[4] = -view[4];
         view[8] = -view[8];
+        if (seat) {
+            eye[0] = 0;
+            eye[1] = seat->height;
+            eye[2] = seat->forward;
+            object_basis(view, -orbit.yaw, -orbit.pitch, 0);
+            fovy = 1.4f;
+        }
         if (cam.on) {
             if (!cam.ready)
                 free_seed(&cam, view, eye[0], eye[1], eye[2], FLIGHT_DEFAULT_ZOOM);
@@ -7114,12 +7225,20 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
         glDepthFunc(GL_LEQUAL);
         float proj[16], mvp[16];
         float near = orbit.distance > 2000.f && !cam.on ? 4.f : 0.5f;
-        perspective(proj, fovy, aspect, near, 800000.f);
+        if (seat) {
+            float offset[] = {-eye[0], seat->height - eye[1], seat->forward - eye[2]};
+            for (int k = 0; k < 3; ++k)
+                view[12+k] = view[k]*offset[0] + view[4+k]*offset[1] + view[8+k]*offset[2];
+        }
+        perspective(proj, fovy, aspect, seat ? .08f : near, seat ? 500.f : 800000.f);
         multiply(mvp, proj, view);
         glUniformMatrix4fv(gl.mvp, 1, GL_FALSE, mvp);
         int nlines = 0;
         float rel[3] = {-eye[0], -eye[1], -eye[2]};
-        if (list.place >= 0) {
+        if (seat) {
+            draw_airframe(&gl, &mb, mesh, seat, view, mvp, fovy, h, wire, textures,
+                          cut, cull, cabin);
+        } else if (list.place >= 0) {
             island_select(eye[0], eye[1], eye[2]);
             draw_island(&gl, view, mvp, h, eye[0], eye[1], eye[2], wire, textures, NULL, 0);
             glUniform3f(gl.eye, 0.f, 0.f, 0.f);
@@ -7149,7 +7268,8 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
                 lo[k] = bounds.lo[k] + origin[k];
                 hi[k] = bounds.hi[k] + origin[k];
             }
-            nlines = push_box(&lines, nlines, &line_cap, lo, hi, eye);
+            float center[] = {0, seat ? seat->height : 0, seat ? seat->forward : 0};
+            nlines = push_box(&lines, nlines, &line_cap, lo, hi, seat ? center : eye);
         }
         if (nlines) {
             bind_colored(lines);
@@ -7175,6 +7295,9 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
         else
             snprintf(text[3], sizeof text[3], "ALONE  SIZE %.0f  PLACES %d",
                      2.f * bounds.radius, list.place_count);
+        if (seat)
+            snprintf(text[3], sizeof text[3], "EYE %.2f %.2f %.2f  CUT %d CULL %d CABIN %d",
+                     eye[0], eye[1], eye[2], cut, cull, cabin);
         snprintf(text[4], sizeof text[4], "%s%s%s%s%s%s", cam.on ? "FREE  " : "",
                  wire ? "WIRE  " : "", tint_steps ? "STEPS  " : "",
                  entering ? "GOTO " : "", entering ? entry : "", status);
@@ -7253,6 +7376,7 @@ static void print_help(void)
          "                   all shapes spinning, with ID as the current one.\n"
          "                   --model is optional with it.\n"
          "  --place N        Show the model at its Nth island placement.\n"
+         "  --cockpit        Pilot view for model 7f05, 7f09 or 7f11.\n"
          "  --orbit Y,P,D    Orbit yaw and pitch in degrees, and distance.\n"
          "  --pixels SHAPE   square (default) draws the scene undistorted.\n"
          "                   game stretches it up by 1.2 like the game,\n"
@@ -7365,6 +7489,8 @@ static void print_help_input(void)
          "  Wheel, +, -             Left stick, LT, RT  Zoom\n"
          "  F                       Back                Toggle the free camera\n"
          "  L                                           Toggle the wireframe\n"
+         "  I                                           Toggle pilot seat (7f05, 7f09, 7f11)\n"
+         "  C, B, J                                     Toggle seat cutout, backface culling, cabin\n"
          "  K                                           Tint the painter steps\n"
          "  H                                           Toggle the bounding box\n"
          "  R                       A                   Reset the view\n"
@@ -7431,6 +7557,7 @@ int film_main(int argc, char **argv)
     long model_place = -1;
     const char *shot = NULL;
     float orbit[3];
+    bool seated = false;
     int has_orbit = 0;
     int capture_n = 0;
     int capture_frame[MAX_CAPTURES];
@@ -7554,6 +7681,8 @@ int film_main(int argc, char **argv)
             speckles_on = value > 0.f;
             if (speckles_on)
                 speckle_feet = value;
+        } else if (options && !strcmp(argument, "--cockpit")) {
+            seated = true;
         } else if (options && strcmp(argument, "--orbit") == 0) {
             if (i + 1 >= argc ||
                 sscanf(argv[i + 1], "%f,%f,%f", &orbit[0], &orbit[1], &orbit[2]) != 3) {
@@ -7628,6 +7757,10 @@ int film_main(int argc, char **argv)
     }
     if (dump && capture_n) {
         fprintf(stderr, "stunt-film: --dump and --frame cannot be combined. See --help.\n");
+        return 2;
+    }
+    if (seated && (!models || overview || model_place >= 0 || !pilot_seat(model_shape))) {
+        fprintf(stderr, "stunt-film: --cockpit needs --model 7f05, 7f09 or 7f11 alone.\n");
         return 2;
     }
     if (overview && (model_place >= 0 || has_orbit)) {
@@ -7756,7 +7889,7 @@ int film_main(int argc, char **argv)
             status = play(&gl, vr, &film, capture_frame, capture_path, capture_n, &v3d, &next);
         else
             status = view_models(&gl, model_shape, (int)model_place, shot,
-                                 has_orbit ? orbit : NULL, 0, browse, overview, NULL, &next);
+                                 has_orbit ? orbit : NULL, 0, browse, overview, seated, NULL, &next);
         if (status != APP_FILM)
             break;
         if (have_film)
@@ -7778,6 +7911,8 @@ struct FilmRenderer {
     GLuint panel;
     uint8_t panel_pixels[STUNT_FRAME_BYTES * 4];
     int pointer_hand, panel_filter;
+    ModelBuffers airframe;
+    bool cockpit3d;
     bool msaa_failed;
     VrSettings headset;
     GLuint target, color, depth;
@@ -7811,6 +7946,8 @@ FilmRenderer *film_renderer_open(const char *directory, bool vr,
     }
     if (vr) {
         const char *sim = getenv("STUNT_VR_SIM");
+        const char *cockpit = getenv("STUNT_VR_COCKPIT");
+        r->cockpit3d = cockpit && !strcmp(cockpit, "1");
         r->vr = vr_open("stunt-sdl3", sim && !strcmp(sim, "1"));
         if (!r->vr) {
             film_renderer_close(r);
@@ -7954,6 +8091,7 @@ void film_renderer_close(FilmRenderer *r)
     SDL_GL_MakeCurrent(r->gl.window, r->gl.context);
     if (r->vr)
         vr_close(r->vr);
+    model_buffers_free(&r->airframe);
     SDL_GL_DestroyContext(r->gl.context);
     SDL_DestroyWindow(r->gl.window);
     free(r);
@@ -7989,6 +8127,22 @@ static void update_panel(FilmRenderer *r, const uint8_t *pixels)
     memcpy(r->panel_pixels, pixels, sizeof r->panel_pixels);
 }
 
+static void draw_panel_strip(FilmRenderer *r, const float quad[][5], int count)
+{
+    /* Panel texels are opaque VGA colors or transparent black. Filtering
+     * gives premultiplied coverage at cockpit and glyph edges. Use the
+     * sampled RGBA directly, bypassing the scene's cutout and grading. */
+    glUniform1i(r->gl.textured, r->panel_filter == FILTER_SHARP ? 3 : 2);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glBindTexture(GL_TEXTURE_2D, r->panel);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof quad[0], quad[0]);
+    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof quad[0], quad[0] + 3);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, count);
+    glDisable(GL_BLEND);
+    glUniform1i(r->gl.textured, 0);
+}
+
 /* Seat-fixed guest art. The transparent opening reveals the independently
  * projected world, so head movement never moves the instruments. */
 static void draw_guest_panel(FilmRenderer *r, const VrEye *eye, Panel screen)
@@ -8000,18 +8154,7 @@ static void draw_guest_panel(FilmRenderer *r, const VrEye *eye, Panel screen)
     float pm[16];
     panel_mvp(pm, eye, screen);
     glUniformMatrix4fv(r->gl.mvp, 1, GL_FALSE, pm);
-    /* Panel texels are opaque VGA colors or transparent black. Filtering
-     * gives premultiplied coverage at cockpit and glyph edges. Use the
-     * sampled RGBA directly, bypassing the scene's cutout and grading. */
-    glUniform1i(r->gl.textured, r->panel_filter == FILTER_SHARP ? 3 : 2);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    glBindTexture(GL_TEXTURE_2D, r->panel);
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof quad[0], quad[0]);
-    glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof quad[0], quad[0] + 3);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    glDisable(GL_BLEND);
-    glUniform1i(r->gl.textured, 0);
+    draw_panel_strip(r, quad, SDL_arraysize(quad));
 }
 
 /* Intersect the OpenXR aim ray with the very same plane used by panel_mvp.
@@ -8051,7 +8194,67 @@ static void draw_laser(const VrRay *ray, LivePointer hit, Panel screen)
     draw_tris(dot, n);
 }
 
-static void draw_headset(FilmRenderer *r, const uint8_t *panel,
+typedef struct {
+    const PilotSeat *seat;
+    const Mesh *mesh;
+    Cockpit panel;
+} FlightDeck;
+
+/* Draw the aircraft in seat coordinates with the same tracked pose as
+ * the world. A fresh depth range keeps the nearby fittings precise. */
+static void draw_flight_deck(FilmRenderer *r, const VrEye *xr, const FlightDeck *deck)
+{
+    StereoEye e;
+    memcpy(e.rot, xr->rot, sizeof e.rot);
+    for (int k = 0; k < 3; ++k)
+        e.pos[k] = xr->pos[k] * FEET_PER_METRE / r->headset.scale;
+    e.fov = (Fov){xr->tan_left, xr->tan_right, xr->tan_down, xr->tan_up};
+    float basis[16], view[16], proj[16], mvp[16];
+    object_basis(basis, 0, 0, 0);
+    eye_view(view, &e, basis);
+    frustum(proj, e.fov, .08f, 500.f);
+    multiply(mvp, proj, view);
+    glUniformMatrix4fv(r->gl.mvp, 1, GL_FALSE, mvp);
+    glDepthMask(GL_TRUE);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    glEnable(GL_DEPTH_TEST);
+    float fovy = atanf(e.fov.up) - atanf(e.fov.down);
+    draw_airframe(&r->gl, &r->airframe, deck->mesh, deck->seat, view, mvp, fovy,
+                  xr->height, r->wire, r->textures, true, false, true);
+
+    /* Follow the curved top of the instrument art in VGA pixels.
+     * A rectangular crop at the viewport edge cuts through the dials.
+     * The light aircraft's windshield posts meet the arch near x=64. */
+    static const int light[][2] = {
+        {0,142}, {40,142}, {52,134}, {75,124}, {108,99}, {122,95},
+        {198,95}, {212,99}, {245,124}, {268,134}, {280,142}, {320,142}
+    };
+    static const int jet[][2] = {
+        {0,134}, {40,134}, {65,120}, {110,107}, {160,104},
+        {210,107}, {255,120}, {280,134}, {320,134}
+    };
+    bool is_jet = deck->panel == COCKPIT_JET;
+    const int (*edge)[2] = is_jet ? jet : light;
+    int count = is_jet ? SDL_arraysize(jet) : SDL_arraysize(light);
+    float strip[2 * (SDL_arraysize(light) + SDL_arraysize(jet))][5];
+    float w = deck->seat->half_width - .13f;
+    float scale = 2*w * GAME_PIXEL_ASPECT / STUNT_WIDTH;
+    for (int i = 0; i < count; ++i) {
+        for (int k = 0; k < 2; ++k) {
+            float *p = strip[2*i+k];
+            float row = k ? STUNT_HEIGHT : edge[i][1];
+            p[3] = (float)edge[i][0] / STUNT_WIDTH;
+            p[4] = row / STUNT_HEIGHT;
+            p[0] = (2*p[3] - 1) * w;
+            p[1] = -.75f - (row - (is_jet ? 104 : 95)) * scale;
+            p[2] = 2.38f;
+        }
+    }
+    draw_panel_strip(r, strip, 2 * count);
+    glDisable(GL_DEPTH_TEST);
+}
+
+static void draw_headset(FilmRenderer *r, const uint8_t *panel, const FlightDeck *deck,
                          const Scene *scene, const float *view, LivePointer *pointer)
 {
     VrEye xr[2];
@@ -8089,7 +8292,10 @@ static void draw_headset(FilmRenderer *r, const uint8_t *panel,
                 glEnableVertexAttribArray(0);
                 glEnableVertexAttribArray(1);
             }
-            draw_guest_panel(r, &xr[e], screen);
+            if (deck)
+                draw_flight_deck(r, &xr[e], deck);
+            else
+                draw_guest_panel(r, &xr[e], screen);
             if (pointer && pointer->hit)
                 draw_laser(&rays[r->pointer_hand], *pointer, screen);
             vr_finish_eye(r->vr, e);
@@ -8101,7 +8307,7 @@ static void draw_headset(FilmRenderer *r, const uint8_t *panel,
 bool film_renderer_screen(FilmRenderer *r, const uint8_t *panel, LivePointer *pointer)
 {
     *pointer = (LivePointer){0};
-    draw_headset(r, panel, NULL, NULL, pointer);
+    draw_headset(r, panel, NULL, NULL, NULL, pointer);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     return glGetError() == GL_NO_ERROR;
 }
@@ -8139,7 +8345,24 @@ bool film_renderer_draw(FilmRenderer *r, const LiveView *v,
     int w = v->width, h = v->row_end - v->row_start;
     Scene scene = build_scene(objects, v->count, v->eye, runtime, eye.x, eye.y, eye.z,
                               (v->bottom + 1 - v->top) / (fy * h), &grade, r->wire, 1, r->textures);
-    draw_headset(r, panel, &scene, view, r->menu.open ? pointer : NULL);
+    FlightDeck deck = {0};
+    float pilot_view[16];
+    deck.panel = cockpit_view(v->left, v->top, v->right, v->bottom);
+    if (r->cockpit3d && !r->menu.open && !v->eye && panel &&
+        (deck.panel == COCKPIT_LIGHT || deck.panel == COCKPIT_JET)) {
+        deck.seat = pilot_seat(objects[0].shape);
+        if (deck.seat) {
+            runtime.object_parameter = objects[0].parameter;
+            deck.mesh = mesh_shape_at(deck.seat->shape, runtime);
+
+            object_basis(pilot_view, eye.yaw * radians_per_turn, eye.pitch * radians_per_turn,
+                         eye.roll * radians_per_turn);
+            pilot_view[13] = -deck.seat->height;
+            pilot_view[14] = deck.seat->forward;
+        }
+    }
+    draw_headset(r, panel, deck.mesh ? &deck : NULL, &scene, deck.mesh ? pilot_view : view,
+                 r->menu.open ? pointer : NULL);
     /* The desktop cockpit has an asymmetric frustum. Keep its projection
        independent of the headset so the guest panel still lines up. */
     Fov fov = {(-v->side - v->cx) / v->focal, (STUNT_WIDTH + v->side - v->cx) / v->focal,

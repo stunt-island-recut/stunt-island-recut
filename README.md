@@ -111,6 +111,29 @@ open. See [controls](docs/CONTROLS.md) for navigation.
 `--vr` includes `--gl` and sends live 3D views to OpenXR. The headset
 follows the aircraft's attitude. The instruments appear on a flat panel
 fixed to the seat. The desktop keeps its normal forward projection.
+
+Set `STUNT_VR_COCKPIT=1` for an experimental 3D cockpit in the Pitts
+Special (`AQUEDUCT.SET`), Cessna 172 (`LNDBRDGE.SET`) or F16C Falcon
+(`FASTBRDG.SET`). For example, fly the Pitts with
+
+```sh
+STUNT_VR_COCKPIT=1 nix run .#stunt-sdl3 -- --vr --set ../StuntIsl/SETS/AQUEDUCT.SET ../StuntIsl/STUNT.EXE
+```
+
+With instruments visible, the headset uses the original exterior, a
+simple cabin and the live VGA gauges mapped onto the dashboard. Use
+head tracking to look around. The cockpit follows the aircraft even
+when the desktop camera turns. Screen size and distance settings apply
+to the flat panel. Other planes and the renderer menu keep that panel.
+The seat positions and cutouts are approximate. Expect gaps around
+wing roots and some missing surfaces when leaning or looking back.
+
+Inspect the same geometry without a headset with
+`nix run .#film-player -- --model 7f05 --cockpit ../StuntIsl`.
+Use `7f11` for the Cessna or `7f09` for the Falcon. The viewer has a
+blank dashboard because only the running game supplies instruments.
+See [model viewer controls](docs/CONTROLS.md).
+
 The view starts in the runtime’s LOCAL space. Recenter VR in the renderer
 menu uses your current head position and heading.
 DOS menus, location screens and embedded previews appear on a 4:3 virtual
