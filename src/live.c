@@ -34,6 +34,7 @@ struct Live {
     Display *display;
     GLXDrawable drawable;
     GLXContext context;
+    GameMenu *menu;
     LiveView pending, front;
     LivePointer pointer;
     bool started, oriented, ready, visible;
@@ -230,15 +231,9 @@ HudLayer *live_hud(Live *l)
     return &l->hud.layer;
 }
 
-bool live_menu_open(const Live *l)
+bool live_menu_ready(Live *l)
 {
-    return l && film_menu_open(l->renderer);
-}
-
-bool live_menu_event(Live *l, SDL_Window *window, const SDL_Event *event)
-{
-    return l && window && !l->drawing && finish_screen(l, -1) &&
-           film_menu_event(l->renderer, window, event);
+    return !l || (!l->drawing && finish_screen(l, -1));
 }
 
 static bool allocate_frame(Live *l)
@@ -293,7 +288,7 @@ static void make_overlay(Live *l, uint32_t *out, const uint8_t *indices,
         else
             out[i] = ink ? colors[ink - 1] : 0;
     }
-    film_menu_paint(l->renderer, out);
+    game_menu_paint(l->menu, out);
 }
 
 static void pack_panel(Live *l, const uint32_t *pixels)
@@ -313,7 +308,7 @@ bool live_pointer(Live *l, LivePointer *pointer)
     if (!l || !l->panel || l->drawing || !finish_screen(l, 0))
         return false;
     *pointer = l->pointer;
-    if (l->visible && !embedded_view(&l->front) && !live_menu_open(l))
+    if (l->visible && !embedded_view(&l->front) && !game_menu_open(l->menu))
         *pointer = (LivePointer){0};
     return true;
 }
@@ -440,7 +435,7 @@ LiveFrame live_compose(Live *l, const uint8_t *indices, const uint32_t *colors)
 }
 
 Live *live_create(uc_engine *cpu, const uint8_t *image, size_t size, uint32_t base, uint16_t ss,
-                  const Render *render, const char *directory, bool vr)
+                  const Render *render, const char *directory, bool vr, GameMenu *menu)
 {
     size_t at;
     SceneMap map;
@@ -458,7 +453,8 @@ Live *live_create(uc_engine *cpu, const uint8_t *image, size_t size, uint32_t ba
         free(l);
         return NULL;
     }
-    l->renderer = film_renderer_open(directory, vr, image, size, ss);
+    l->menu = menu;
+    l->renderer = film_renderer_open(directory, vr, menu, image, size, ss);
     uint64_t angles = base + at + 8;
     if (!l->renderer || !hud_init(&l->hud, cpu, image, size, base, render->flip_entry, &map) ||
         !start_worker(l) ||

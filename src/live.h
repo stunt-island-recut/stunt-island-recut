@@ -9,12 +9,11 @@
 
 typedef struct Live Live;
 Live *live_create(uc_engine *cpu, const uint8_t *image, size_t size, uint32_t base, uint16_t ss,
-                  const Render *render, const char *directory, bool vr);
+                  const Render *render, const char *directory, bool vr, GameMenu *menu);
 void live_destroy(Live *live);
 HudLayer *live_hud(Live *live);
 void live_reset(Live *live);
-bool live_menu_open(const Live *live);
-bool live_menu_event(Live *live, SDL_Window *window, const SDL_Event *event);
+bool live_menu_ready(Live *live);
 /* Submit once per flip. Returns true if presentation needs a redraw. */
 bool live_submit(Live *live, SDL_Window *window, bool enhanced, const uint8_t *palette);
 bool live_pointer(Live *live, LivePointer *pointer);

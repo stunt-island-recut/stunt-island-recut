@@ -13,7 +13,7 @@ Disney's reference is [Appendix F of the Stunt Island manual](https://armknechte
 | F10 | Switch between the enhanced view (`--gl`, `--vr`, `--hires` or `--wide`) and the original 320×200 frame. |
 | F11 | Toggle 4× fast-forward. Audio is muted while fast-forward is active. |
 | F12 | Toggle optional relative mouse capture. Switching to another window releases it. |
-| M | Open or close the renderer menu with `--gl` or `--vr`. Shift+M sends M to the game. |
+| M | Open or close the host menu in any game renderer. Shift+M sends M to the game. |
 | Alt+Enter | Toggle fullscreen. |
 | Escape | Close the standalone framebuffer viewer. In the game, Escape goes to the guest. |
 
@@ -21,9 +21,10 @@ In VR, aim either controller at the virtual screen. The laser marks the
 mouse position. Pull the trigger (Select on simple controllers) to click
 and hold it to drag. Moving off the screen releases the button. The
 laser also works in the renderer menu. It stays off during flight while
-that menu is closed.
+that menu is closed. After using the gamepad, click with the VR
+controller to give its pointer control again.
 
-The renderer menu also opens with gamepad Start. Use arrows, WASD,
+The host menu also opens with gamepad Start. Use arrows, WASD,
 the D-pad or the left stick to navigate and change options. Enter,
 Space, A or a click selects. Escape, B or a right click goes back.
 Outside the menu the game keeps its right mouse button. Close the menu
@@ -132,15 +133,39 @@ the same physical positions.
 | X / west | Escape. |
 | Y / north | Enter. |
 | View / Back | F12. |
-| Menu / Start | Toggle the renderer menu with `--gl` or `--vr`. Otherwise toggle fullscreen. |
+| Menu / Start | Open or close the host menu. |
 | Left shoulder | Alt+P. |
 | Right shoulder | Alt+J (only without the rudder and throttle patch). |
 | Left stick click | Tab. |
 | Right stick click | P. |
-| D-pad up | G. |
-| D-pad down | B. |
+| D-pad up | Toggle brakes (B). |
+| D-pad down | Toggle landing gear (G). |
 | D-pad left | F. |
 | D-pad right | W. |
+
+### Playing from the gamepad
+
+Press **Start** to open the menu. Navigate with the D-pad or left stick,
+select with **A**, go back with **B**, or press **Start** again to close
+everything. The game keeps running. Click the right stick to pause
+before opening the menu if needed.
+
+| Menu | Actions |
+| --- | --- |
+| Views | Look forward, left, right or back. Select or adjust the spotter, switch to target view, or open Stunt cameras for cameras 1–8. The scene determines which cameras are available. |
+| Flight | Toggle instruments or autopilot, record or end a take, change time of day, cut power, set full power, eject or exit flight. |
+| Keyboard | Type names, numbers, editing shortcuts and other game keys. |
+| Debug | Exit Flight sends Escape. Quicksave and Quickload use the session slot. Quit game opens a confirmation before closing the host. |
+| Fullscreen | Toggle fullscreen. In `--gl` and `--vr` this option is under Display. |
+| VR | Switch the 3D cockpit on or off. Cockpit options controls the cutout, backface culling and cabin. These settings persist between runs. |
+
+In **Keyboard**, move with the D-pad or left stick and press **A** to
+type. Hold **LT** for Shift or **RT** for Alt while pressing **A**.
+**X** erases a character and **Y** sends Enter and closes the
+keyboard. **B** returns to the menu. Either shoulder moves the keyboard
+between the top and bottom of the screen so you can see the prompt.
+Tab or a click on the keyboard title does the same. Press **Start**
+to return to the game without sending Enter.
 
 ## stunt-film
 

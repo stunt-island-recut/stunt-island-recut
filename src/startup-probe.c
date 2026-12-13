@@ -63,6 +63,8 @@ typedef struct {
     FlightPhysics physics;
     Render render;
     Live *live;
+    GameMenu *menu;
+    SDL_Texture *menu_texture;
     Hires *hires;
     uint8_t *hires_frame;
     Report *report;
@@ -83,7 +85,7 @@ typedef struct {
     uint8_t joystick_buttons, menu_buttons;
     uint16_t mouse_buttons, mouse_clicks;
     float mouse_dx, mouse_dy, mouse_x, mouse_y;
-    bool absolute_mouse, mouse_position_pending, vr_left, vr_trigger;
+    bool absolute_mouse, mouse_position_pending, vr_left, vr_trigger, pad_focus;
     uint16_t cursor_x;
     uint16_t mouse_min_x, mouse_max_x, mouse_min_y, mouse_max_y;
     uint16_t mouse_presses[3], mouse_releases[3];
@@ -136,7 +138,7 @@ static void set_title(Trace *trace)
                           ? "F12 to release mouse | " : "F12 to capture mouse | ";
     SDL_snprintf(title, sizeof(title), "%s [%s%sAlt+Enter fullscreen | F11 %s%s]",
                  trace->editor ? "Stunt Island Editor" : "Stunt Island",
-                 trace->live ? "M/Start menu | " : "", trace->editor ? "" : capture,
+                 trace->menu ? "M/Start menu | " : "", trace->editor ? "" : capture,
                  trace->speed == 1 ? "fast-forward" : "4x fast-forward on",
                  !enhancements ? "" : trace->enhanced ? " | F10 original view" : " | F10 enhanced view");
     SDL_SetWindowTitle(trace->window, title);
@@ -207,24 +209,6 @@ static bool toggle_view(Trace *trace)
     trace->redraw = true;
     update_side(trace);
     set_title(trace);
-    return true;
-}
-
-/* The menu owns keys, pointer and controller navigation until it closes.
-   Entering or leaving it must not pass a held mouse button to DOS. */
-static bool handle_menu(Trace *trace, const SDL_Event *event)
-{
-    if (!trace->live || !trace->window || trace->snapshot)
-        return false;
-    bool open = live_menu_open(trace->live);
-    if (!live_menu_event(trace->live, trace->window, event))
-        return false;
-    if (open != live_menu_open(trace->live)) {
-        clear_mouse_input(trace);
-        trace->menu_buttons = 0x30;
-        set_title(trace);
-    }
-    trace->redraw = true;
     return true;
 }
 
@@ -362,7 +346,7 @@ static void charge_joystick(Trace *trace)
     uint64_t now = SDL_GetTicksNS();
     trace->joystick_reads = 0;
     trace->joystick_at = now;
-    SDL_Gamepad *pad = live_menu_open(trace->live) ? NULL : trace->gamepad;
+    SDL_Gamepad *pad = game_menu_open(trace->menu) ? NULL : trace->gamepad;
     const SDL_GamepadAxis axes[] = {
         SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY, SDL_GAMEPAD_AXIS_RIGHTX
     };
@@ -527,6 +511,40 @@ static void queue_key(Trace *trace, uint16_t key)
     }
 }
 
+/* The menu owns keys, pointer and controller navigation until it closes.
+   Entering or leaving it must not pass a held mouse button to DOS. */
+static bool handle_menu(Trace *trace, const SDL_Event *event)
+{
+    if (!trace->menu || !trace->window || trace->snapshot || !live_menu_ready(trace->live))
+        return false;
+    bool open = game_menu_open(trace->menu);
+    SDL_KeyboardEvent key = {0};
+    if (!game_menu_event(trace->menu, trace->window, event, &key))
+        return false;
+    if (open != game_menu_open(trace->menu)) {
+        clear_mouse_input(trace);
+        trace->menu_buttons = 0x30;
+        set_title(trace);
+    }
+    if (key.key) {
+        if (game_menu_open(trace->menu) && trace->gamepad &&
+            event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
+            event->gbutton.button == SDL_GAMEPAD_BUTTON_SOUTH) {
+            /* The keyboard owns the triggers while the menu is up. */
+            if (SDL_GetGamepadAxis(trace->gamepad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 16000)
+                key.mod |= SDL_KMOD_SHIFT;
+            if (SDL_GetGamepadAxis(trace->gamepad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 16000)
+                key.mod |= SDL_KMOD_ALT;
+        }
+        uint16_t code = bios_key(key.key, key.mod);
+        if (trace->gamepad && trace->controls.active)
+            throttle_key(trace, code);
+        queue_key(trace, code);
+    }
+    trace->redraw = true;
+    return true;
+}
+
 static void gamepad_shortcut(Trace *trace, SDL_GamepadButton button)
 {
     switch (button) {
@@ -540,19 +558,13 @@ static void gamepad_shortcut(Trace *trace, SDL_GamepadButton button)
         break;
     case SDL_GAMEPAD_BUTTON_LEFT_STICK: queue_key(trace, bios_key(SDLK_TAB, 0)); break;
     case SDL_GAMEPAD_BUTTON_RIGHT_STICK: queue_key(trace, bios_key(SDLK_P, 0)); break;
-    case SDL_GAMEPAD_BUTTON_DPAD_UP: queue_key(trace, bios_key(SDLK_G, 0)); break;
-    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: queue_key(trace, bios_key(SDLK_B, 0)); break;
+    case SDL_GAMEPAD_BUTTON_DPAD_UP: queue_key(trace, bios_key(SDLK_B, 0)); break;
+    case SDL_GAMEPAD_BUTTON_DPAD_DOWN: queue_key(trace, bios_key(SDLK_G, 0)); break;
     case SDL_GAMEPAD_BUTTON_DPAD_LEFT: queue_key(trace, bios_key(SDLK_F, 0)); break;
     case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: queue_key(trace, bios_key(SDLK_W, 0)); break;
     case SDL_GAMEPAD_BUTTON_BACK:
         if (!trace->snapshot)
             set_mouse_capture(trace, !SDL_GetWindowRelativeMouseMode(trace->window));
-        break;
-    case SDL_GAMEPAD_BUTTON_START:
-        if (!trace->snapshot) {
-            SDL_KeyboardEvent key = { .key = SDLK_RETURN, .mod = SDL_KMOD_ALT };
-            stunt_video_fullscreen_key(trace->window, &key);
-        }
         break;
     default:
         break;
@@ -614,10 +626,14 @@ static void controller_mouse(Trace *trace, LivePointer pointer)
         trace->vr_left = false;
         ++trace->mouse_releases[0];
     }
-    if (!pointer.hit)
+    /* A resting VR controller can point at the screen throughout a
+     * session. Let the pad keep focus until the next deliberate click. */
+    if (click)
+        trace->pad_focus = false;
+    if (!pointer.hit || trace->pad_focus)
         return;
 
-    if (live_menu_open(trace->live)) {
+    if (game_menu_open(trace->menu)) {
         /* The renderer menu takes SDL window coordinates in a 4:3 frame. */
         int w, h;
         if (!SDL_GetWindowSize(trace->window, &w, &h))
@@ -859,7 +875,7 @@ static bool script_shot(Trace *trace, uc_engine *cpu, const char *path)
               uc_mem_read(cpu, 0xa0000, vga, sizeof(vga)) == UC_ERR_OK;
     int width = STUNT_WIDTH, scale = frame_scale(trace);
     const uint8_t *frame = ok ? compose_frame(trace, cpu, vga, &width) : vga;
-    if (ok && trace->live && (trace->enhanced || live_menu_open(trace->live))) {
+    if (ok && trace->live && (trace->enhanced || game_menu_open(trace->menu))) {
         if (!stunt_video_set_palette(&trace->video, trace->palette))
             return false;
         LiveFrame live = live_compose(trace->live, vga, trace->video.colors);
@@ -881,7 +897,22 @@ static bool script_shot(Trace *trace, uc_engine *cpu, const char *path)
         palette->colors[index] = (SDL_Color){ (Uint8)(rgb[0] * 255 / 63), (Uint8)(rgb[1] * 255 / 63),
                                               (Uint8)(rgb[2] * 255 / 63), 255 };
     }
-    ok = ok && SDL_SaveBMP(surface, path);
+    if (ok && game_menu_open(trace->menu)) {
+        uint32_t pixels[STUNT_FRAME_BYTES] = {0};
+        game_menu_paint(trace->menu, pixels);
+        SDL_Surface *overlay = SDL_CreateSurfaceFrom(STUNT_WIDTH, STUNT_HEIGHT,
+            SDL_PIXELFORMAT_ARGB8888, pixels, STUNT_WIDTH * sizeof *pixels);
+        SDL_Surface *rgb = SDL_ConvertSurface(surface, SDL_PIXELFORMAT_ARGB8888);
+        SDL_Rect dst = {(width - STUNT_WIDTH) / 2 * scale, 0,
+                        STUNT_WIDTH * scale, STUNT_HEIGHT * scale};
+        ok = overlay && rgb && SDL_SetSurfaceBlendMode(overlay, SDL_BLENDMODE_BLEND) &&
+             SDL_BlitSurfaceScaled(overlay, NULL, rgb, &dst, SDL_SCALEMODE_NEAREST) &&
+             SDL_SaveBMP(rgb, path);
+        SDL_DestroySurface(rgb);
+        SDL_DestroySurface(overlay);
+    } else {
+        ok = ok && SDL_SaveBMP(surface, path);
+    }
     SDL_DestroySurface(surface);
     return ok;
 }
@@ -1098,6 +1129,16 @@ static void present_frame(uc_engine *cpu, uint64_t address, uint32_t size, void 
         if (event.type == SDL_EVENT_KEY_DOWN && !trace->snapshot &&
             stunt_video_fullscreen_key(trace->window, &event.key))
             continue;
+        if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+            event.type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+            SDL_JoystickID which = event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN
+                ? event.gbutton.which : event.gaxis.which;
+            if (!trace->gamepad || which != SDL_GetGamepadID(trace->gamepad))
+                continue;
+            if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN ||
+                (event.gaxis.axis <= SDL_GAMEPAD_AXIS_LEFTY && abs(event.gaxis.value) > 12000))
+                trace->pad_focus = true;
+        }
         if (handle_menu(trace, &event))
             continue;
         if (event.type == SDL_EVENT_KEY_DOWN &&
@@ -1137,6 +1178,7 @@ static void present_frame(uc_engine *cpu, uint64_t address, uint32_t size, void 
         bool added = event.type == SDL_EVENT_GAMEPAD_ADDED && !trace->editor && !trace->gamepad;
         if (removed || added) {
             if (removed) {
+                trace->pad_focus = false;
                 SDL_CloseGamepad(trace->gamepad);
                 trace->gamepad = NULL;
             }
@@ -1148,8 +1190,7 @@ static void present_frame(uc_engine *cpu, uint64_t address, uint32_t size, void 
                     return;
                 }
             }
-        } else if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && trace->gamepad &&
-                   event.gbutton.which == SDL_GetGamepadID(trace->gamepad)) {
+        } else if (event.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
             gamepad_shortcut(trace, (SDL_GamepadButton)event.gbutton.button);
         }
         if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && !trace->snapshot) {
@@ -1221,6 +1262,25 @@ static void flip_done(uc_engine *cpu, uint64_t address, uint32_t size, void *use
         show_frame(trace, cpu);
 }
 
+/* The software, wide and high-resolution paths all share the same
+ * centered 320x200 menu. Keep the guest framebuffer untouched. */
+static bool draw_game_menu(Trace *trace)
+{
+    if (!trace->menu_texture) {
+        trace->menu_texture = SDL_CreateTexture(trace->renderer, SDL_PIXELFORMAT_ARGB8888,
+            SDL_TEXTUREACCESS_STREAMING, STUNT_WIDTH, STUNT_HEIGHT);
+        if (!trace->menu_texture ||
+            !SDL_SetTextureBlendMode(trace->menu_texture, SDL_BLENDMODE_BLEND) ||
+            !SDL_SetTextureScaleMode(trace->menu_texture, SDL_SCALEMODE_NEAREST))
+            return false;
+    }
+    uint32_t pixels[STUNT_FRAME_BYTES] = {0};
+    game_menu_paint(trace->menu, pixels);
+    SDL_FRect dst = {trace->display_side, 0, STUNT_WIDTH, STUNT_DISPLAY_HEIGHT};
+    return SDL_UpdateTexture(trace->menu_texture, NULL, pixels, STUNT_WIDTH * sizeof *pixels) &&
+           SDL_RenderTexture(trace->renderer, trace->menu_texture, NULL, &dst);
+}
+
 static void show_frame(Trace *trace, uc_engine *cpu)
 {
     trace->next_present = SDL_GetTicksNS() + SDL_NS_PER_SECOND / 70;
@@ -1244,7 +1304,7 @@ static void show_frame(Trace *trace, uc_engine *cpu)
         (!vga || !memcmp(indices, trace->indices, sizeof indices)))
         return;
 
-    if (ok && trace->live && (trace->enhanced || live_menu_open(trace->live))) {
+    if (ok && trace->live && (trace->enhanced || game_menu_open(trace->menu))) {
         LiveFrame live = live_compose(trace->live, indices, trace->video.colors);
         trace->display_side = live.side;
         ok = stunt_video_resize_pixels(&trace->video, trace->renderer,
@@ -1256,6 +1316,8 @@ static void show_frame(Trace *trace, uc_engine *cpu)
         trace->display_side = (width - STUNT_WIDTH) / 2;
         ok = stunt_video_resize(&trace->video, trace->renderer, width, frame_scale(trace)) &&
              stunt_video_draw(&trace->video, trace->renderer, frame);
+        if (ok && game_menu_open(trace->menu))
+            ok = draw_game_menu(trace);
     }
     if (!ok) {
         trace->video_failed = true;
@@ -1743,7 +1805,9 @@ static uc_err quick_load(const QuickSlot *save, uc_engine *cpu, Trace *trace)
     }
 
     SDL_Gamepad *gamepad = trace->gamepad;
+    bool pad_focus = trace->pad_focus;
     StuntVideo video = trace->video;
+    SDL_Texture *menu_texture = trace->menu_texture;
     Live *live = trace->live;
     Hires *hires = trace->hires;
     uint8_t *hires_frame = trace->hires_frame;
@@ -1761,7 +1825,9 @@ static uc_err quick_load(const QuickSlot *save, uc_engine *cpu, Trace *trace)
     *trace = save->guest;
     trace->dos = restored;
     trace->gamepad = gamepad;
+    trace->pad_focus = pad_focus;
     trace->video = video;
+    trace->menu_texture = menu_texture;
     trace->live = live;
     live_reset(live);
     if (live)
@@ -1820,7 +1886,7 @@ static int copy_scene_without_failures(uint8_t *data, size_t size)
 static bool run_game(uint8_t *image, const MzEntry *entry, int root,
                      int config_root, int state_root, const char *snapshot, int hires,
                      bool wide, const char *scene, bool editor, unsigned fps,
-                     bool fix_flight, const char *gl_directory, bool vr, bool fullscreen)
+                     bool fix_flight, const char *directory, bool gl, bool vr, bool fullscreen)
 {
     const char *script = getenv("STUNT_SCRIPT");
     uc_engine *cpu = NULL;
@@ -1927,9 +1993,14 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
                             trace.render.flip_return, trace.render.flip_return);
     if (error == UC_ERR_OK && !editor && !trace.snapshot)
         error = install_absolute_mouse(&trace, cpu, image, entry->image_size, image_address);
-    if (error == UC_ERR_OK && gl_directory) {
+    if (error == UC_ERR_OK && !editor && (gl || !trace.snapshot)) {
+        trace.menu = game_menu_create(directory, gl);
+        if (!trace.menu)
+            error = UC_ERR_NOMEM;
+    }
+    if (error == UC_ERR_OK && gl) {
         trace.live = live_create(cpu, image, entry->image_size, image_address, entry->ss,
-                                 &trace.render, gl_directory, vr);
+                                 &trace.render, directory, vr, trace.menu);
         if (!trace.live) {
             fprintf(stderr, "stunt-sdl3: cannot initialize the live GL renderer\n");
             error = UC_ERR_ARG;
@@ -2040,6 +2111,9 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
     report_destroy(trace.report);
     launch_destroy(trace.launch);
     live_destroy(trace.live);
+    free(trace.menu);
+    if (trace.menu_texture)
+        SDL_DestroyTexture(trace.menu_texture);
     hires_destroy(trace.hires);
     free(trace.hires_frame);
     wide_destroy(trace.wide);
@@ -2271,7 +2345,7 @@ static void print_help(bool editor)
          "                frame.\n"
          "  --lod8        Enable the 8x renderer detail patch in memory.\n"
          "  --hires[=N]   Draw the 3D view at N times 320x200 (2-8, default 4).\n"
-         "  --gl          Render live 3D views (M/Start menu, F10 original).\n"
+         "  --gl          Render live 3D views (F10 original).\n"
          "  --vr          Show gameplay and DOS screens in OpenXR (implies --gl).\n"
          "  --fullscreen  Start in fullscreen (Alt+Enter toggles).\n"
          "  --wide        Extend full-width 3D views into the window's sides.\n"
@@ -2281,6 +2355,7 @@ static void print_help(bool editor)
          "  --no-fail     Disable scripted failure events in the --set scene.\n"
          "  --            Treat all remaining arguments as paths.\n"
          "\n"
+         "Press M or gamepad Start for views, flight controls and the keyboard.\n"
          "Set STUNT_TRACE=1 to log guest interrupts and CPU startup state.\n"
          "Set STUNT_SOUNDFONT to a SoundFont path or an empty value to mute MIDI.\n"
          "Use SDL_VIDEODRIVER=dummy with --output on headless systems.\n"
@@ -2485,7 +2560,7 @@ int main(int argc, char **argv)
                         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11");
                     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
                         ok = run_game(image, &entry, root, config_root, state_root, output, hires, wide,
-                                      scene, editor, fps, fix_flight, gl ? directory : NULL, vr, fullscreen);
+                                      scene, editor, fps, fix_flight, directory, gl, vr, fullscreen);
                         SDL_Quit();
                     } else {
                         fprintf(stderr, "stunt-sdl3: could not initialize SDL3: %s\n",

@@ -8104,6 +8104,170 @@ int film_main(int argc, char **argv)
     return status;
 }
 
+/* Host commands are negative. Positive actions are SDL keys for DOS. */
+enum {
+    GAME_RECENTER = -1, GAME_KEYBOARD = -2, GAME_SAVE = -3, GAME_LOAD = -4,
+    GAME_QUIT = -5, GAME_CAMERA1 = -16
+};
+
+struct GameMenu {
+    Menu root, views, cameras, flight, debug, confirm;
+    int fullscreen;
+    bool captured, cursor_visible, typing, keyboard_top;
+    int selected;
+    Vr *vr;
+    VrSettings *headset;
+};
+
+/* Ten columns keep the digits in a single row. Key presses go straight
+ * through the guest keyboard queue so prompts can echo and validate them. */
+static const struct {
+    const char *label;
+    SDL_Keycode code;
+} game_keys[] = {
+    {"1", SDLK_1}, {"2", SDLK_2}, {"3", SDLK_3}, {"4", SDLK_4}, {"5", SDLK_5},
+    {"6", SDLK_6}, {"7", SDLK_7}, {"8", SDLK_8}, {"9", SDLK_9}, {"0", SDLK_0},
+    {"Q", SDLK_Q}, {"W", SDLK_W}, {"E", SDLK_E}, {"R", SDLK_R}, {"T", SDLK_T},
+    {"Y", SDLK_Y}, {"U", SDLK_U}, {"I", SDLK_I}, {"O", SDLK_O}, {"P", SDLK_P},
+    {"A", SDLK_A}, {"S", SDLK_S}, {"D", SDLK_D}, {"F", SDLK_F}, {"G", SDLK_G},
+    {"H", SDLK_H}, {"J", SDLK_J}, {"K", SDLK_K}, {"L", SDLK_L}, {"Bk", SDLK_BACKSPACE},
+    {"Z", SDLK_Z}, {"X", SDLK_X}, {"C", SDLK_C}, {"V", SDLK_V}, {"B", SDLK_B},
+    {"N", SDLK_N}, {"M", SDLK_M}, {".", SDLK_PERIOD}, {"-", SDLK_MINUS}, {"+", SDLK_PLUS},
+    {"Tab", SDLK_TAB}, {"Spc", SDLK_SPACE}, {"/", SDLK_SLASH}, {"Del", SDLK_DELETE},
+    {"PgU", SDLK_PAGEUP}, {"PgD", SDLK_PAGEDOWN}, {"<", SDLK_LEFT}, {">", SDLK_RIGHT},
+    {"Esc", SDLK_ESCAPE}, {"OK", SDLK_RETURN},
+    {"Up", SDLK_UP}, {"Dn", SDLK_DOWN}, {"=", SDLK_EQUALS}, {"\\", SDLK_BACKSLASH},
+    {"F1", SDLK_F1}, {"F2", SDLK_F2}, {"F3", SDLK_F3}, {"F4", SDLK_F4},
+    {"F8", SDLK_F8}, {"F9", SDLK_F9}
+};
+
+enum { KEY_COLS = 10, KEY_ROWS = SDL_arraysize(game_keys) / KEY_COLS,
+       KEY_X = 20, KEY_W = 28, KEY_H = 18 };
+
+static int keyboard_y(const GameMenu *g)
+{
+    return g->keyboard_top ? 23 : STUNT_HEIGHT - KEY_ROWS * KEY_H - 6;
+}
+
+static void keyboard_event(GameMenu *g, SDL_Window *window, const SDL_Event *event,
+                           SDL_KeyboardEvent *key)
+{
+    int dx = 0, dy = 0;
+    bool press = false;
+    if (event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+        switch (event->gbutton.button) {
+        case SDL_GAMEPAD_BUTTON_DPAD_LEFT: dx = -1; break;
+        case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: dx = 1; break;
+        case SDL_GAMEPAD_BUTTON_DPAD_UP: dy = -1; break;
+        case SDL_GAMEPAD_BUTTON_DPAD_DOWN: dy = 1; break;
+        case SDL_GAMEPAD_BUTTON_SOUTH: press = true; break;
+        case SDL_GAMEPAD_BUTTON_EAST: g->typing = false; break;
+        case SDL_GAMEPAD_BUTTON_LEFT_SHOULDER:
+        case SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER: g->keyboard_top = !g->keyboard_top; break;
+        case SDL_GAMEPAD_BUTTON_WEST: key->key = SDLK_BACKSPACE; break;
+        case SDL_GAMEPAD_BUTTON_NORTH: key->key = SDLK_RETURN; break;
+        case SDL_GAMEPAD_BUTTON_START: menu_close_all(&g->root); break;
+        default: break;
+        }
+    } else if (event->type == SDL_EVENT_GAMEPAD_AXIS_MOTION) {
+        if (event->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTX)
+            dx = stick_step(&g->root.stick_x, event->gaxis.value);
+        if (event->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY)
+            dy = stick_step(&g->root.stick_y, event->gaxis.value);
+    } else if (event->type == SDL_EVENT_KEY_DOWN) {
+        switch (event->key.key) {
+        case SDLK_LEFT: dx = -1; break;
+        case SDLK_RIGHT: dx = 1; break;
+        case SDLK_UP: dy = -1; break;
+        case SDLK_DOWN: dy = 1; break;
+        case SDLK_TAB: g->keyboard_top = !g->keyboard_top; break;
+        case SDLK_ESCAPE: g->typing = false; break;
+        case SDLK_M: menu_close_all(&g->root); break;
+        case SDLK_RETURN: case SDLK_SPACE: press = !event->key.repeat; break;
+        default: *key = event->key; break;
+        }
+    } else if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN || event->type == SDL_EVENT_MOUSE_MOTION) {
+        bool click = event->type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+        if (click && event->button.button == SDL_BUTTON_RIGHT) {
+            g->typing = false;
+            return;
+        }
+        float x, y;
+        menu_mouse(window, click ? event->button.x : event->motion.x,
+                   click ? event->button.y : event->motion.y, &x, &y);
+        int top = keyboard_y(g);
+        if (click && y >= top - 20 && y < top && x >= KEY_X && x < KEY_X + KEY_COLS * KEY_W)
+            g->keyboard_top = !g->keyboard_top;
+        if (x >= KEY_X && x < KEY_X + KEY_COLS * KEY_W && y >= top && y < top + KEY_ROWS * KEY_H) {
+            g->selected = (int)(y - top) / KEY_H * KEY_COLS + (int)(x - KEY_X) / KEY_W;
+            press = click;
+        }
+    }
+    int col = (g->selected % KEY_COLS + dx + KEY_COLS) % KEY_COLS;
+    int row = (g->selected / KEY_COLS + dy + KEY_ROWS) % KEY_ROWS;
+    g->selected = row * KEY_COLS + col;
+    if (press)
+        key->key = game_keys[g->selected].code;
+    if (key->key == SDLK_RETURN || key->key == SDLK_ESCAPE)
+        menu_close_all(&g->root);
+}
+
+static void game_debug(GameMenu *g, Menu *debug)
+{
+    menu_action(debug, "Exit Flight", SDLK_ESCAPE);
+    menu_action(debug, "Quicksave", GAME_SAVE);
+    menu_action(debug, "Quickload", GAME_LOAD);
+    menu_submenu(debug, "Quit game...", &g->confirm);
+}
+
+GameMenu *game_menu_create(const char *directory, bool gl)
+{
+    GameMenu *g = calloc(1, sizeof *g);
+    if (!g)
+        return NULL;
+    g->root.title = "MENU";
+    g->views.title = "VIEWS";
+    g->cameras.title = "STUNT CAMERAS";
+    g->flight.title = "FLIGHT";
+    g->confirm.title = "QUIT GAME?";
+    menu_submenu(&g->root, "Views...", &g->views);
+    menu_submenu(&g->root, "Flight...", &g->flight);
+    menu_action(&g->root, "Keyboard...", GAME_KEYBOARD);
+    menu_action(&g->views, "Forward", SDLK_F1);
+    menu_action(&g->views, "Look left", SDLK_F2);
+    menu_action(&g->views, "Look right", SDLK_F3);
+    menu_action(&g->views, "Look back", SDLK_F4);
+    menu_action(&g->views, "Spotter", SDLK_F5);
+    menu_action(&g->views, "Adjust spotter", SDLK_F6);
+    menu_action(&g->views, "Target view", SDLK_F7);
+    menu_submenu(&g->views, "Stunt cameras...", &g->cameras);
+    static const char *const names[] = {
+        "Camera 1", "Camera 2", "Camera 3", "Camera 4",
+        "Camera 5", "Camera 6", "Camera 7", "Camera 8"
+    };
+    for (int i = 0; i < 8; ++i)
+        menu_action(&g->cameras, names[i], GAME_CAMERA1 - i);
+    menu_action(&g->flight, "Instruments", SDLK_F9);
+    menu_action(&g->flight, "Autopilot", SDLK_A);
+    menu_action(&g->flight, "Record / end take", SDLK_R);
+    menu_action(&g->flight, "Time of day", SDLK_T);
+    menu_action(&g->flight, "Cut power", SDLK_BACKSPACE);
+    menu_action(&g->flight, "Full power", SDLK_0);
+    menu_action(&g->flight, "Eject", SDLK_E);
+    menu_action(&g->flight, "Exit Flight", SDLK_ESCAPE);
+    menu_action(&g->confirm, "Quit game", GAME_QUIT);
+    if (!gl) {
+        char path[PATH_MAX];
+        snprintf(path, sizeof path, "%s/RES", directory);
+        load_font(path);
+        g->debug.title = "DEBUG";
+        game_debug(g, &g->debug);
+        menu_option(&g->root, "Fullscreen", &g->fullscreen, "Off", "On");
+        menu_submenu(&g->root, "Debug...", &g->debug);
+    }
+    return g;
+}
+
 struct FilmRenderer {
     Gl gl;
     Vr *vr;
@@ -8116,14 +8280,13 @@ struct FilmRenderer {
     VrSettings headset;
     GLuint target, color, depth;
     int target_width, target_height, max_size;
-    Menu menu;
+    GameMenu *game;
     RenderMenus settings;
-    int aspect43, game_pixels, fullscreen, wire, full_bright, resolution;
-    bool captured, cursor_visible;
+    int aspect43, game_pixels, wire, full_bright, resolution;
     uint16_t previous_propeller;
 };
 
-FilmRenderer *film_renderer_open(const char *directory, bool vr,
+FilmRenderer *film_renderer_open(const char *directory, bool vr, GameMenu *game,
                                  const uint8_t *image, size_t size, uint16_t ss)
 {
     char path[PATH_MAX];
@@ -8155,12 +8318,15 @@ FilmRenderer *film_renderer_open(const char *directory, bool vr,
     }
     glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &r->max_size);
     r->resolution = 2;
-    r->menu.title = "MENU";
-    render_menus(&r->menu, &r->settings, &r->aspect43, &r->game_pixels, &r->fullscreen,
+    r->game = game;
+    render_menus(&game->root, &r->settings, &r->aspect43, &r->game_pixels, &game->fullscreen,
                  &r->wire, &r->full_bright, &r->resolution);
+    game_debug(game, &r->settings.debug);
     if (vr) {
-        vr_menu(&r->menu, &r->headset, r->vr, true);
-        menu_action(&r->menu, "Recenter VR", 1);
+        game->vr = r->vr;
+        game->headset = &r->headset;
+        vr_menu(&game->root, &r->headset, r->vr, true);
+        menu_action(&game->root, "Recenter VR", GAME_RECENTER);
     }
     SDL_GL_ResetAttributes();
     return r;
@@ -8176,59 +8342,95 @@ void film_renderer_complete(FilmRenderer *r)
     }
 }
 
-bool film_menu_open(const FilmRenderer *r)
+bool game_menu_open(const GameMenu *g)
 {
-    return r->menu.open;
+    return g && g->root.open;
 }
 
-bool film_menu_event(FilmRenderer *r, SDL_Window *window, const SDL_Event *event)
+bool game_menu_event(GameMenu *g, SDL_Window *window, const SDL_Event *event,
+                     SDL_KeyboardEvent *key)
 {
     if (event->type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN ||
         event->type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) {
-        r->fullscreen = event->type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
-        return r->menu.open;
+        g->fullscreen = event->type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
+        return g->root.open;
     }
-    if (!r->menu.open) {
+    if (!g->root.open) {
         bool start = event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
                      event->gbutton.button == SDL_GAMEPAD_BUTTON_START;
-        bool key = event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_M &&
-                   !(event->key.mod & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL | SDL_KMOD_ALT));
-        if (!start && !key)
+        bool shortcut = event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_M &&
+                        !(event->key.mod & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL | SDL_KMOD_ALT));
+        if (!start && !shortcut)
             return false;
-        if (key && event->key.repeat)
+        if (shortcut && event->key.repeat)
             return true;
-        r->fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
-        r->captured = SDL_GetWindowRelativeMouseMode(window);
-        r->cursor_visible = SDL_CursorVisible();
-        menu_open(&r->menu, window);
+        g->fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+        g->captured = SDL_GetWindowRelativeMouseMode(window);
+        g->cursor_visible = SDL_CursorVisible();
+        g->typing = false;
+        menu_open(&g->root, window);
         SDL_ShowCursor();
         return true;
     }
     if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST)
-        r->captured = false;
+        g->captured = false;
     if (event->type != SDL_EVENT_KEY_DOWN && event->type != SDL_EVENT_KEY_UP &&
         event->type != SDL_EVENT_MOUSE_BUTTON_DOWN && event->type != SDL_EVENT_MOUSE_BUTTON_UP &&
         event->type != SDL_EVENT_MOUSE_MOTION && event->type != SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
         event->type != SDL_EVENT_GAMEPAD_AXIS_MOTION)
         return false;
-    int was = r->fullscreen;
-    menu_event(&r->menu, window, event);
-    vr_save_settings(&r->headset);
-    menu_fullscreen(window, was, r->fullscreen);
-    if (!r->menu.open) {
-        if (r->captured)
+    int was = g->fullscreen;
+    if (g->typing) {
+        keyboard_event(g, window, event, key);
+    } else {
+        menu_event(&g->root, window, event);
+        if (g->headset)
+            vr_save_settings(g->headset);
+        if (g->root.action == GAME_KEYBOARD) {
+            g->root.action = 0;
+            g->root.open = 1;
+            g->typing = true;
+        }
+    }
+    menu_fullscreen(window, was, g->fullscreen);
+    if (!g->root.open) {
+        if (g->captured)
             SDL_SetWindowRelativeMouseMode(window, true);
-        if (!r->cursor_visible)
+        if (!g->cursor_visible)
             SDL_HideCursor();
-        if (r->menu.action && r->vr)
-            vr_recenter(r->vr);
+        int action = g->root.action;
+        if (action == GAME_RECENTER && g->vr) {
+            vr_recenter(g->vr);
+        } else if (action == GAME_QUIT) {
+            SDL_Event quit = {.type = SDL_EVENT_QUIT};
+            SDL_PushEvent(&quit);
+        } else if (action == GAME_SAVE || action == GAME_LOAD) {
+            SDL_Event shortcut = {.key = {.type = SDL_EVENT_KEY_DOWN, .mod = SDL_KMOD_SHIFT,
+                .key = action == GAME_SAVE ? SDLK_F5 : SDLK_F8}};
+            SDL_PushEvent(&shortcut);
+        } else if (action <= GAME_CAMERA1) {
+            key->key = SDLK_F1 + (GAME_CAMERA1 - action);
+            key->mod = SDL_KMOD_CTRL;
+        } else if (action > 0) {
+            key->key = action;
+        }
     }
     return true;
 }
 
-void film_menu_paint(FilmRenderer *r, uint32_t *pixels)
+void game_menu_paint(GameMenu *g, uint32_t *pixels)
 {
-    paint_menu(&r->menu, (Frame43){.pixels = pixels});
+    Frame43 f = {.pixels = pixels};
+    if (!g->typing || !g->root.open) {
+        paint_menu(&g->root, f);
+        return;
+    }
+    int top = keyboard_y(g);
+    vga_panel(0, &f, KEY_X - 6, top - 20, KEY_COLS * KEY_W + 12, KEY_ROWS * KEY_H + 24,
+              "A Type   X Erase   Y Enter   B Back   LB Move");
+    for (int i = 0; i < (int)SDL_arraysize(game_keys); ++i)
+        vga_framed_button(0, &f, KEY_X + 2 + i % KEY_COLS * KEY_W, top + 2 + i / KEY_COLS * KEY_H,
+                          KEY_W - 4, game_keys[i].label, i == g->selected);
 }
 
 void film_layout(FilmRenderer *r, SDL_Window *window, LiveView *v)
@@ -8580,7 +8782,7 @@ bool film_renderer_draw(FilmRenderer *r, const LiveView *v,
                               (v->bottom + 1 - v->top) / (fy * h), &grade, r->wire, 1, r->textures);
     FlightDeck deck = {0};
     float pilot_view[16];
-    if (v->pilot_view && !r->menu.open && panel) {
+    if (v->pilot_view && !r->game->root.open && panel) {
         deck.seat = pilot_seat(objects[0].shape);
         runtime.object_parameter = objects[0].parameter;
         deck.mesh = mesh_shape_at(objects[0].shape, runtime);
@@ -8590,7 +8792,7 @@ bool film_renderer_draw(FilmRenderer *r, const LiveView *v,
         pilot_view[14] = deck.seat->forward;
     }
     draw_headset(r, panel, deck.mesh ? &deck : NULL, &scene, deck.mesh ? pilot_view : view,
-                 r->menu.open ? pointer : NULL);
+                 r->game->root.open ? pointer : NULL);
     /* The desktop cockpit has an asymmetric frustum. Keep its projection
        independent of the headset so the guest panel still lines up. */
     Fov fov = {(-v->side - v->cx) / v->focal, (STUNT_WIDTH + v->side - v->cx) / v->focal,

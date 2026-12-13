@@ -95,8 +95,13 @@ is missing. DOS menus and unsupported views use the original frame.
 These options require a GL-capable SDL video driver and exclude `--hires`
 and `--wide`.
 
-Press **M** or gamepad **Start** in `--gl` or `--vr` for the film player's
-Display, Effects and Debug menus. The desktop starts in a resizable
+Press **M** or gamepad **Start** in any game renderer. Choose **Views**
+for the spotter and stunt cameras, **Flight** for aircraft commands,
+or **Keyboard** to enter a name or answer a prompt. **Debug → Exit Flight**
+sends Escape to the game. Use **Debug → Quit game** to close the host.
+
+With `--gl` or `--vr`, the menu also has the film player's Display,
+Effects and Debug options. The desktop starts in a resizable
 960×540 window. The Full option extends the world to the sides and
 keeps the original instruments centered. Choose 4:3 to frame the scene
 like the DOS game. Resolution scales both dimensions of the desktop
@@ -105,8 +110,9 @@ fullscreen is slow. The headset keeps its OpenXR resolution.
 
 Toggle haze, ambient occlusion, dithering and speckles under Effects.
 Debug offers wireframe, full brightness, camera models and shadows.
-Display, Effects and Debug settings last for this session. The game continues while the menu is
-open. See [controls](docs/CONTROLS.md) for navigation.
+Display, Effects and Debug settings last for this session. The game
+continues while the menu is open. See [controls](docs/CONTROLS.md)
+for navigation.
 
 `--vr` includes `--gl` and sends live 3D views to OpenXR. The headset
 follows the aircraft's attitude. The desktop keeps its normal forward
