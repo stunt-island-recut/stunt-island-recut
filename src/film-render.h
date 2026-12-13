@@ -13,6 +13,7 @@ enum { LIVE_OBJECTS = 40 };
 typedef struct {
     int left, top, right, bottom, cx, cy;
     float focal;
+    bool pilot_view;
     /* Desktop output in physical pixels, with side in guest pixels. */
     int width, height, side, row_start, row_end;
     uint16_t yaw, pitch, roll;

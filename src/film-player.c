@@ -985,7 +985,7 @@ static const char *fragment_src =
     "varying mediump float v_glow;\n"
     "varying mediump vec3 v_rel;\n"
     "varying SPK float v_depth;\n"
-    "uniform mediump vec3 u_cut;\n"
+    "uniform mediump vec4 u_cut;\n"
     "varying SPK vec3 v_spk;\n"
     "uniform mediump float u_speckle;\n"
     "uniform SPK vec3 u_spk_eye;\n"
@@ -1137,7 +1137,13 @@ static const char *fragment_src =
     "uniform sampler2D u_bitmap;\n"
     "uniform int u_textured;\n"
     "void main() {\n"
-    "  if (u_cut.x > 0.0 && all(lessThan(abs(v_spk), u_cut))) discard;\n"
+    /* Clear the canopy and the space between the seat back and the
+     * instrument panel separately, preserving wings above the rim. */
+    "  if (u_cut.x > 0.0) {\n"
+    "    if (all(lessThan(abs(v_spk), u_cut.xyz))) discard;\n"
+    "    if (abs(v_spk.x) < u_cut.w && v_spk.y < 0.0 && v_spk.y > -3.9\n"
+    "        && v_spk.z > -2.0 && v_spk.z < 2.85) discard;\n"
+    "  }\n"
     "  mediump vec3 color = v_color;\n"
     "  if (u_textured != 0) {\n"
     "    SPK vec2 uv = v_color.rg;\n"
@@ -6250,23 +6256,79 @@ static void draw_model_alone(const Gl *gl, ModelBuffers *mb, const Mesh *mesh,
 /* Model coordinates in feet. The cut is fixed to the airframe even
  * when the viewer leans out of the seat. */
 typedef struct {
-    unsigned shape;
+    Cockpit panel;
     float height, forward, half_width;
     float cut[3];
-    bool roof;
+    bool open_top;
 } PilotSeat;
 
 static const PilotSeat *pilot_seat(unsigned shape)
 {
+    /* Indexed by the low byte of PLANES.RES. Closed cockpits follow
+     * the canopy vertices. Open craft cut away just the pilot's head.
+     * A zero cabin width leaves the original unobstructed view. */
     static const PilotSeat seats[] = {
-        {0x7f05, 2.65f, -2.5f, 1.45f, {1.8f, 1.7f, 2.6f}, false}, /* Pitts */
-        {0x7f09, 4.f, 18.5f, 1.45f, {1.6f, 1.5f, 5.2f}, false}, /* Falcon */
-        {0x7f11, .65f, 2.f, 1.75f, {1.78f, 1.4f, 3.3f}, true}, /* Cessna */
+        [0x02] = {COCKPIT_JET, 2.45f, 11, 1.45f, {1.8f, 1.5f, 5}}, /* F86 Sabre */
+        [0x03] = {COCKPIT_NONE, -1.2f, -.25f, 0, {.65f, .55f, .7f}}, /* Hang Glider */
+        [0x04] = {COCKPIT_BIPLANE, 1.9f, 1.55f, 1.15f, {.85f, .7f, .8f}}, /* Fokker DR.1 */
+        [0x05] = {COCKPIT_LIGHT, 2.65f, -2.5f, 1.45f, {1.8f, 1.7f, 2.6f}, true}, /* Pitts Special */
+        [0x06] = {COCKPIT_FIGHTER, 3.1f, .2f, 1.35f, {1.65f, 1.8f, 4.7f}}, /* P51D Mustang */
+        [0x07] = {COCKPIT_NONE, 2, 14.2f, 0, {.8f, .75f, .85f}}, /* Curtis June Bug */
+        [0x08] = {COCKPIT_NONE, 1, .5f, 0, {.7f, .65f, .65f}}, /* Paraglider */
+        [0x09] = {COCKPIT_JET, 4, 18.5f, 1.45f, {1.6f, 1.5f, 5.2f}}, /* F16C Falcon */
+        [0x0a] = {COCKPIT_JET, 4, 8.5f, 1.5f, {2.7f, 1.6f, 5}}, /* F/A18 Hornet */
+        [0x0b] = {COCKPIT_JET, 2.95f, 13, 1.4f, {1.85f, 1.25f, 4}}, /* Mirage 2000 */
+        [0x0c] = {COCKPIT_JET, 2.65f, 10, 1.45f, {1.9f, 1.9f, 5.2f}}, /* Red Hawk */
+        [0x0d] = {COCKPIT_JET, 3.9f, 7, 1.45f, {3.8f, 2.5f, 7.8f}}, /* MiG 25 Foxbat */
+        [0x0e] = {COCKPIT_NONE, .63f, .98f, 0, {.32f, .35f, .32f}}, /* Duck */
+        [0x0f] = {COCKPIT_JET, 4, 15.5f, 1.5f, {2.6f, 1.8f, 4.8f}}, /* A10 Thunderbolt */
+        [0x10] = {COCKPIT_JET, 4, 11.6f, 1.65f, {4.5f, 2.2f, 4}}, /* A6E Intruder */
+        [0x11] = {COCKPIT_LIGHT, .65f, 2, 1.75f, {1.78f, 1.4f, 3.3f}}, /* Cessna 172 */
+        [0x12] = {COCKPIT_AIRLINER, .35f, 6.5f, 2.1f, {3.5f, 1.9f, 4}}, /* Learjet 60 */
+        [0x13] = {COCKPIT_FIGHTER, 4.25f, 4.4f, 1.3f, {1.3f, 1.4f, 6.4f}}, /* Mitsubishi Zero */
+        [0x14] = {COCKPIT_FIGHTER, 3.15f, .2f, 1.25f, {1.2f, 1.1f, 2.4f}}, /* Messer. BF109G */
+        [0x15] = {COCKPIT_FIGHTER, 3.2f, 9.5f, 1.35f, {1.4f, 1.4f, 3.8f}}, /* P38 Lightning */
+        [0x17] = {COCKPIT_JET, 4.75f, 10, 1.55f, {3.8f, 2.4f, 5}}, /* F15C Eagle */
+        [0x18] = {COCKPIT_BIPLANE, 2.55f, -1.5f, 1.3f, {1.1f, 1, 1.6f}}, /* Bristol Bulldog */
+        [0x19] = {COCKPIT_BIPLANE, 2.4f, -.9f, 1.3f, {1.05f, .95f, 1.35f}}, /* Sopwith Camel */
+        [0x1a] = {COCKPIT_FIGHTER, 4.65f, .9f, 1.4f, {1.45f, 1.5f, 3.3f}}, /* F4U Corsair */
+        [0x1b] = {COCKPIT_FIGHTER, 3.15f, .1f, 1.25f, {1.2f, 1.1f, 2.4f}}, /* Spitfire */
+        [0x1c] = {COCKPIT_AIRLINER, 5.1f, 19, 2.2f, {6, 2.4f, 5}}, /* B2 Stealth Bomber */
+        [0x1d] = {COCKPIT_JET, -.55f, 9.5f, 1.45f, {3, 2.8f, 4.5f}}, /* F117A Stealth */
+        [0x1e] = {COCKPIT_JET, 4, 10, 1.5f, {3.8f, 2.4f, 5}}, /* MiG 29 Fulcrum */
+        [0x1f] = {COCKPIT_JET, -1.5f, 29, 1.45f, {1.6f, 1.4f, 3}}, /* SR71 Blackbird */
+        [0x20] = {COCKPIT_AIRLINER, 5.45f, 34.8f, 2.4f, {5, 2.3f, 4}}, /* Douglas DC10 */
+        [0x21] = {COCKPIT_AIRLINER, 5.45f, 34.8f, 2.4f, {5, 2.3f, 4}}, /* Boeing 727 */
+        [0x22] = {COCKPIT_AIRLINER, 4.7f, 26.8f, 2.4f, {5, 2.2f, 4}}, /* Boeing 737 */
+        [0x23] = {COCKPIT_AIRLINER, 14.5f, 16, 2.5f, {8, 3.4f, 4}}, /* Boeing 747 */
+        [0x24] = {COCKPIT_LIGHT, 2.6f, 2, 1.85f, {2.3f, 1.6f, 4.3f}}, /* Piper Cherokee */
+        [0x25] = {COCKPIT_FIGHTER, 2.65f, 10, 1.35f, {1.3f, 1.2f, 4}}, /* Messer. BF110 */
+        [0x26] = {COCKPIT_FIGHTER, 2.25f, 6.4f, 1.3f, {1.4f, 1.1f, 5}}, /* Junkers 87D Stuka */
+        [0x27] = {COCKPIT_LIGHT, 2.8f, 2, 1.85f, {2.4f, 1.8f, 6.6f}}, /* V-35 Bonanza */
+        [0x28] = {COCKPIT_JET, 2.5f, 8.4f, 1.4f, {1.5f, 1.2f, 4}}, /* Lockheed Tr1 */
+        [0x2a] = {COCKPIT_BIPLANE, 1.75f, -1.9f, 1.25f, {1.1f, .95f, 1.25f}}, /* Curtis Jenny */
+        [0x2b] = {COCKPIT_JET, 4, 9, 1.5f, {3, 2.6f, 7.6f}}, /* F4E Phantom */
+        [0x2c] = {COCKPIT_AIRLINER, 9.1f, 60, 2.25f, {4.5f, 2.5f, 4}}, /* Tupolev 142 Bear */
+        [0x2d] = {COCKPIT_BIPLANE, 1.43f, 1.6f, 1.1f, {.7f, .6f, .8f}}, /* Sopwith Triplane */
+        [0x2e] = {COCKPIT_JET, .3f, 5.7f, 1.35f, {1.8f, 1.4f, 4.3f}}, /* MiG 15 Midget */
+        [0x2f] = {COCKPIT_FIGHTER, 2.1f, 16.8f, 1.55f, {1.7f, 1.6f, 3.3f}}, /* Junkers JU88A */
+        [0x30] = {COCKPIT_AIRLINER, 6, 17.4f, 2.4f, {6, 2, 3.6f}}, /* E3 AWACS */
+        [0x31] = {COCKPIT_NONE, .87f, 2.75f, 0, {.5f, .6f, .7f}}, /* Pterodactyl */
+        [0x34] = {COCKPIT_AIRLINER, 6, 16.4f, 2.25f, {5.2f, 2.3f, 3.8f}}, /* Space Shuttle */
     };
-    for (size_t i = 0; i < SDL_arraysize(seats); ++i)
-        if (shape == seats[i].shape)
-            return &seats[i];
-    return NULL;
+    if ((shape >> 8) != 0x7f)
+        return NULL;
+    unsigned id = shape & 0xff;
+    /* Alternate liveries and aircraft sharing the same cockpit mesh. */
+    switch (id) {
+    case 0x16: id = 0x0c; break; /* Hawk */
+    case 0x29: id = 0x28; break; /* U2 */
+    case 0x32: id = 0x09; break; /* Silver Falcon */
+    case 0x33: id = 0x06; break; /* Military P51 */
+    case 0x35: id = 0x23; break; /* Shuttle on 747 */
+    case 0x36: case 0x37: case 0x38: id = 0x2a; break; /* Jennys */
+    }
+    return id >= 2 && id < SDL_arraysize(seats) ? &seats[id] : NULL;
 }
 
 /* A beam along the line between two cross sections at fixed x. */
@@ -6294,6 +6356,8 @@ static void cabin_beam(float x, float width, float y, float z,
 static void draw_cabin(const PilotSeat *seat)
 {
     float w = seat->half_width;
+    bool roof = seat->panel == COCKPIT_AIRLINER ||
+                (seat->panel == COCKPIT_LIGHT && !seat->open_top);
     cabin_beam(-w, 2*w, -3.9f, -2, -3.8f, -2, 5, .13f);
     cabin_beam(-w, 2*w, -3.8f, -2, -.8f, -2, .12f, .22f);
     cabin_beam(-w, 2*w, -3.8f, 2.4f, -.65f, 2.4f, .45f, .19f);
@@ -6301,13 +6365,22 @@ static void draw_cabin(const PilotSeat *seat)
     for (int side = 0; side < 2; ++side) {
         float x = side ? w - .12f : -w;
         cabin_beam(x, .12f, -3.8f, -2, -.83f, -2, 4.85f, .24f);
-        cabin_beam(x, .12f, -.88f, -2, -.74f, -2, 4.85f, .39f);
-        if (seat->roof) {
+        cabin_beam(x, .12f, -.83f, -2, -.74f, -2, 4.85f, .39f);
+        if (roof) {
             cabin_beam(x, .12f, -.8f, 2.65f, .84f, 1.45f, .13f, .34f);
             cabin_beam(x, .12f, -.8f, -2, .84f, -2, .32f, .32f);
         }
     }
-    if (seat->roof) {
+    if (seat->panel == COCKPIT_BIPLANE) {
+        /* Bridge the short fuselage between the dashboard and engine. */
+        cabin_beam(-.56f*w, 1.12f*w, -.61f, 2.85f, -.39f, 4.f, .08f, .34f);
+    }
+    if (seat->panel == COCKPIT_FIGHTER) {
+        for (int side = -1; side <= 1; side += 2)
+            cabin_beam(side * .78f * w - .045f, .09f, -.62f, 2.7f, .8f, 1.9f, .09f, .24f);
+        cabin_beam(-.81f*w, 1.62f*w, .76f, 1.9f, .85f, 1.9f, .1f, .29f);
+    }
+    if (roof) {
         cabin_beam(-w, 2*w, .70f, -2, .84f, -2, 3.6f, .33f);
         /* Connect the windshield sill to the engine cowling. */
         cabin_beam(-1.28f, 2.56f, -.61f, 2.85f, -.74f, 5.4f, .08f, .52f);
@@ -6321,15 +6394,16 @@ static void draw_airframe(const Gl *gl, ModelBuffers *mb, const Mesh *mesh,
 {
     float rel[] = {0, -seat->height, -seat->forward};
     if (cut)
-        glUniform3fv(gl->cut, 1, seat->cut);
+        glUniform4f(gl->cut, seat->cut[0], seat->cut[1], seat->cut[2],
+                    cabin ? seat->half_width : 0);
     if (cull)
         glEnable(GL_CULL_FACE);
     draw_model_alone(gl, mb, mesh, view, mvp, fovy, h, rel, wire, textures);
     glDisable(GL_CULL_FACE);
-    glUniform3f(gl->cut, 0, 0, 0);
+    glUniform4f(gl->cut, 0, 0, 0, 0);
     glDisable(GL_POLYGON_OFFSET_FILL);
     glUniform1f(gl->bias, 0);
-    if (cabin)
+    if (cabin && seat->panel != COCKPIT_NONE)
         draw_cabin(seat);
 }
 
@@ -7376,7 +7450,7 @@ static void print_help(void)
          "                   all shapes spinning, with ID as the current one.\n"
          "                   --model is optional with it.\n"
          "  --place N        Show the model at its Nth island placement.\n"
-         "  --cockpit        Pilot view for model 7f05, 7f09 or 7f11.\n"
+         "  --cockpit        Pilot view for model 7f02 through 7f38.\n"
          "  --orbit Y,P,D    Orbit yaw and pitch in degrees, and distance.\n"
          "  --pixels SHAPE   square (default) draws the scene undistorted.\n"
          "                   game stretches it up by 1.2 like the game,\n"
@@ -7489,7 +7563,7 @@ static void print_help_input(void)
          "  Wheel, +, -             Left stick, LT, RT  Zoom\n"
          "  F                       Back                Toggle the free camera\n"
          "  L                                           Toggle the wireframe\n"
-         "  I                                           Toggle pilot seat (7f05, 7f09, 7f11)\n"
+         "  I                                           Toggle pilot seat (7f02 through 7f38)\n"
          "  C, B, J                                     Toggle seat cutout, backface culling, cabin\n"
          "  K                                           Tint the painter steps\n"
          "  H                                           Toggle the bounding box\n"
@@ -7760,7 +7834,7 @@ int film_main(int argc, char **argv)
         return 2;
     }
     if (seated && (!models || overview || model_place >= 0 || !pilot_seat(model_shape))) {
-        fprintf(stderr, "stunt-film: --cockpit needs --model 7f05, 7f09 or 7f11 alone.\n");
+        fprintf(stderr, "stunt-film: --cockpit needs --model 7f02 through 7f38 alone.\n");
         return 2;
     }
     if (overview && (model_place >= 0 || has_orbit)) {
@@ -8040,6 +8114,16 @@ void film_layout(FilmRenderer *r, SDL_Window *window, LiveView *v)
         w = STUNT_WIDTH;
         h = STUNT_DISPLAY_HEIGHT;
     }
+    v->pilot_view = false;
+    if (r->cockpit3d && !v->eye && (v->objects[0][1] & 3) == 3) {
+        const PilotSeat *seat = pilot_seat(rd16(v->objects[0] + 2));
+        Cockpit family = cockpit_view(v->left, v->top, v->right, v->bottom);
+        /* Panel-free scripts request 200 rows. The pilot view can
+         * reserve the bottom 30 for the game's flight readouts. */
+        bool open_view = !v->left && !v->top && v->right == STUNT_WIDTH - 1 &&
+                         (v->bottom == STUNT_HEIGHT - 1 || v->bottom == 169);
+        v->pilot_view = seat && seat->panel == family && (family != COCKPIT_NONE || open_view);
+    }
     /* Preserve the centered guest frame. A full-width viewport can
        reveal more world on either side while the panel stays 4:3. */
     double width = STUNT_WIDTH;
@@ -8197,7 +8281,6 @@ static void draw_laser(const VrRay *ray, LivePointer hit, Panel screen)
 typedef struct {
     const PilotSeat *seat;
     const Mesh *mesh;
-    Cockpit panel;
 } FlightDeck;
 
 /* Draw the aircraft in seat coordinates with the same tracked pose as
@@ -8222,6 +8305,10 @@ static void draw_flight_deck(FilmRenderer *r, const VrEye *xr, const FlightDeck 
     draw_airframe(&r->gl, &r->airframe, deck->mesh, deck->seat, view, mvp, fovy,
                   xr->height, r->wire, r->textures, true, false, true);
 
+    if (deck->seat->panel == COCKPIT_NONE) {
+        glDisable(GL_DEPTH_TEST);
+        return;
+    }
     /* Follow the curved top of the instrument art in VGA pixels.
      * A rectangular crop at the viewport edge cuts through the dials.
      * The light aircraft's windshield posts meet the arch near x=64. */
@@ -8233,10 +8320,31 @@ static void draw_flight_deck(FilmRenderer *r, const VrEye *xr, const FlightDeck 
         {0,134}, {40,134}, {65,120}, {110,107}, {160,104},
         {210,107}, {255,120}, {280,134}, {320,134}
     };
-    bool is_jet = deck->panel == COCKPIT_JET;
-    const int (*edge)[2] = is_jet ? jet : light;
-    int count = is_jet ? SDL_arraysize(jet) : SDL_arraysize(light);
-    float strip[2 * (SDL_arraysize(light) + SDL_arraysize(jet))][5];
+    static const int biplane[][2] = {
+        {0,154}, {40,120}, {75,101}, {122,90}, {160,88},
+        {198,90}, {245,101}, {280,120}, {320,154}
+    };
+    static const int fighter[][2] = {
+        {0,149}, {35,126}, {96,93}, {117,88},
+        {203,88}, {224,93}, {285,126}, {320,149}
+    };
+    static const int airliner[][2] = {
+        {0,132}, {38,115}, {90,106}, {140,102}, {320,102}
+    };
+    static const struct {
+        const int (*edge)[2];
+        int count, top;
+    } profiles[] = {
+        [COCKPIT_LIGHT] = {light, SDL_arraysize(light), 95},
+        [COCKPIT_JET] = {jet, SDL_arraysize(jet), 104},
+        [COCKPIT_BIPLANE] = {biplane, SDL_arraysize(biplane), 88},
+        [COCKPIT_FIGHTER] = {fighter, SDL_arraysize(fighter), 88},
+        [COCKPIT_AIRLINER] = {airliner, SDL_arraysize(airliner), 102},
+    };
+    Cockpit panel = deck->seat->panel;
+    const int (*edge)[2] = profiles[panel].edge;
+    int count = profiles[panel].count;
+    float strip[2 * count][5];
     float w = deck->seat->half_width - .13f;
     float scale = 2*w * GAME_PIXEL_ASPECT / STUNT_WIDTH;
     for (int i = 0; i < count; ++i) {
@@ -8246,7 +8354,7 @@ static void draw_flight_deck(FilmRenderer *r, const VrEye *xr, const FlightDeck 
             p[3] = (float)edge[i][0] / STUNT_WIDTH;
             p[4] = row / STUNT_HEIGHT;
             p[0] = (2*p[3] - 1) * w;
-            p[1] = -.75f - (row - (is_jet ? 104 : 95)) * scale;
+            p[1] = -.75f - (row - profiles[panel].top) * scale;
             p[2] = 2.38f;
         }
     }
@@ -8294,7 +8402,7 @@ static void draw_headset(FilmRenderer *r, const uint8_t *panel, const FlightDeck
             }
             if (deck)
                 draw_flight_deck(r, &xr[e], deck);
-            else
+            if (!deck || deck->seat->panel == COCKPIT_NONE)
                 draw_guest_panel(r, &xr[e], screen);
             if (pointer && pointer->hit)
                 draw_laser(&rays[r->pointer_hand], *pointer, screen);
@@ -8347,19 +8455,14 @@ bool film_renderer_draw(FilmRenderer *r, const LiveView *v,
                               (v->bottom + 1 - v->top) / (fy * h), &grade, r->wire, 1, r->textures);
     FlightDeck deck = {0};
     float pilot_view[16];
-    deck.panel = cockpit_view(v->left, v->top, v->right, v->bottom);
-    if (r->cockpit3d && !r->menu.open && !v->eye && panel &&
-        (deck.panel == COCKPIT_LIGHT || deck.panel == COCKPIT_JET)) {
+    if (v->pilot_view && !r->menu.open && panel) {
         deck.seat = pilot_seat(objects[0].shape);
-        if (deck.seat) {
-            runtime.object_parameter = objects[0].parameter;
-            deck.mesh = mesh_shape_at(deck.seat->shape, runtime);
-
-            object_basis(pilot_view, eye.yaw * radians_per_turn, eye.pitch * radians_per_turn,
-                         eye.roll * radians_per_turn);
-            pilot_view[13] = -deck.seat->height;
-            pilot_view[14] = deck.seat->forward;
-        }
+        runtime.object_parameter = objects[0].parameter;
+        deck.mesh = mesh_shape_at(objects[0].shape, runtime);
+        object_basis(pilot_view, eye.yaw * radians_per_turn, eye.pitch * radians_per_turn,
+                     eye.roll * radians_per_turn);
+        pilot_view[13] = -deck.seat->height;
+        pilot_view[14] = deck.seat->forward;
     }
     draw_headset(r, panel, deck.mesh ? &deck : NULL, &scene, deck.mesh ? pilot_view : view,
                  r->menu.open ? pointer : NULL);

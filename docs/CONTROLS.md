@@ -265,7 +265,7 @@ takes the game saved under `$XDG_STATE_HOME`.
 | Wheel, +, - | Left stick, LT, RT | Zoom |
 | F | Back | Toggle the free camera |
 | L |  | Toggle the wireframe |
-| I |  | Toggle the pilot seat on models 7f05, 7f09 and 7f11. Arrows or dragging look around. Use F to move freely from the seat. |
+| I |  | Toggle the pilot seat on models 7f02 through 7f38. Arrows or dragging look around. Use F to move freely from the seat. |
 | C |  | Toggle the cockpit cutout in pilot view |
 | B |  | Toggle additional OpenGL backface culling on the exterior in pilot view |
 | J |  | Toggle the cabin geometry in pilot view |

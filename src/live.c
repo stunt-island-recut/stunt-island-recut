@@ -261,9 +261,16 @@ static bool allocate_frame(Live *l)
     return true;
 }
 
-static bool embedded_view(const LiveView *v)
+/* The airliner keeps a VGA border around the flight viewport even
+ * when the headset renders the world directly. */
+static bool vga_border(const LiveView *v)
 {
     return v->left || v->right != STUNT_WIDTH - 1 || v->top;
+}
+
+static bool embedded_view(const LiveView *v)
+{
+    return vga_border(v) && !v->pilot_view;
 }
 
 bool live_needs_vga(const Live *l)
@@ -277,7 +284,7 @@ static void make_overlay(Live *l, uint32_t *out, const uint8_t *indices,
                          const uint32_t *colors, bool scene)
 {
     const LiveView *v = &l->front;
-    bool embedded = embedded_view(v);
+    bool embedded = vga_border(v);
     for (int i = 0; i < STUNT_FRAME_BYTES; ++i) {
         int x = i % STUNT_WIDTH, y = i / STUNT_WIDTH;
         uint16_t ink = l->front_hud.pixels[i];
@@ -326,7 +333,7 @@ static bool capture_overlay(Live *l, const uint8_t *palette)
 {
     uint8_t indices[STUNT_FRAME_BYTES];
     StuntVideo video = {0};
-    if ((embedded_view(&l->front) && uc_mem_read(l->cpu, 0xa0000, indices, sizeof indices)) ||
+    if ((vga_border(&l->front) && uc_mem_read(l->cpu, 0xa0000, indices, sizeof indices)) ||
         !stunt_video_set_palette(&video, palette))
         return false;
     memcpy(l->scheme, video.colors + 240, sizeof l->scheme);
@@ -357,9 +364,9 @@ bool live_submit(Live *l, SDL_Window *window, bool enhanced, const uint8_t *pale
     l->visible = false;
     finish_screen(l, -1);
     l->front = l->pending;
+    film_layout(l->renderer, window, &l->front);
     if (!embedded_view(&l->front))
         l->pointer = (LivePointer){0};
-    film_layout(l->renderer, window, &l->front);
     if (!allocate_frame(l)) {
         fprintf(stderr, "stunt-sdl3: cannot allocate %dx%d frame\n", l->front.width, l->front.height);
         return true;
