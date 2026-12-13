@@ -294,7 +294,12 @@ current shape has a yellow frame.
 | Enter, double click | A | Show the shape alone |
 | V, Escape | X, B | Back to the single view |
 
-The model viewer's menu opens a View submenu with View, Overview,
+Use **View → Cockpit** on aircraft to change the pilot seat, cutout,
+backface culling and cabin with a gamepad. These viewer experiments
+are independent of the saved settings under **VR → Cockpit options**
+in the game.
+
+The model viewer's menu opens a View submenu with Cockpit, View, Overview,
 Free camera, and Fullscreen, and a Debug submenu with Wireframe,
 Bounding box, and Paint steps. View shows the shape alone or at its
 first island placement. Shapes without a placement stay alone.

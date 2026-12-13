@@ -105,18 +105,23 @@ fullscreen is slow. The headset keeps its OpenXR resolution.
 
 Toggle haze, ambient occlusion, dithering and speckles under Effects.
 Debug offers wireframe, full brightness, camera models and shadows.
-Settings last for this session. The game continues while the menu is
+Display, Effects and Debug settings last for this session. The game continues while the menu is
 open. See [controls](docs/CONTROLS.md) for navigation.
 
 `--vr` includes `--gl` and sends live 3D views to OpenXR. The headset
-follows the aircraft's attitude. The instruments appear on a flat panel
-fixed to the seat. The desktop keeps its normal forward projection.
+follows the aircraft's attitude. The desktop keeps its normal forward
+projection. The game saves VR settings in
+`$XDG_CONFIG_HOME/stunt-island/vr.conf` (normally under `~/.config`).
+Recenter VR applies only to the current session.
 
-Set `STUNT_VR_COCKPIT=1` for experimental pilot views of all 55
-`PLANES.RES` models. For example, fly the Fokker through the barn with
+The 3D cockpit starts enabled for all 55 `PLANES.RES` models. Use
+**VR → 3D cockpit** to switch to the flat instrument panel.
+**VR → Cockpit options** controls the experimental cutout, backface
+culling and cabin. `STUNT_VR_COCKPIT=0` or `1` overrides the starting
+choice. For example, fly the Fokker through the barn with
 
 ```sh
-STUNT_VR_COCKPIT=1 nix run .#stunt-sdl3 -- --vr --set ../StuntIsl/SETS/BARNSTRM.SET ../StuntIsl/STUNT.EXE
+nix run .#stunt-sdl3 -- --vr --set ../StuntIsl/SETS/BARNSTRM.SET ../StuntIsl/STUNT.EXE
 ```
 
 With instruments visible, the headset uses the original exterior, a

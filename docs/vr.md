@@ -12,7 +12,7 @@ current position and uses its horizontal heading for this session.
 
 ## Headset settings
 
-In both programs, **VR → World** starts at **100%** (life size).
+In both programs, **VR → World** defaults to **100%** (life size).
 The two cameras use the eye positions reported by OpenXR, including
 your headset’s interpupillary distance (IPD). Use left and right or
 the **−** and **+** buttons to adjust the scale. Select the percentage
@@ -26,7 +26,13 @@ their physical dimensions.
 Open **VR** in the renderer menu to change the panel width (2.4, 3.2 or
 4.0 metres) and distance (2.0, 2.5 or 3.5 metres). The defaults are
 3.2 metres wide and 2.5 metres ahead. The controller laser follows the
-panel as you adjust it. These choices last for the session.
+panel as you adjust it.
+
+The game and film player remember their settings separately in `vr.conf`
+and `film-vr.conf` under `$XDG_CONFIG_HOME/stunt-island` (normally
+`~/.config/stunt-island`). The game also remembers cockpit options.
+The film player remembers whether the camera follows pitch and roll.
+Recentring lasts for the session.
 
 In `stunt-sdl3`, **Filter** controls the DOS screen and instruments.
 **Sharp** (default) keeps the middle of each enlarged pixel solid and

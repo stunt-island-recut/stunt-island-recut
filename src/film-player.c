@@ -15,6 +15,8 @@
 #include "mesh.h"
 #include "video.h"
 #include "vr.h"
+#include "user-dirs.h"
+#include <fcntl.h>
 
 #include <SDL3/SDL.h>
 #include "film-render.h"
@@ -5094,7 +5096,106 @@ typedef struct {
     float scale;
     char scale_text[16];
     int samples[MENU_MAX_CHOICES];
+    int cockpit, cut, cull, cabin, level;
+    Menu experimental;
+    const char *filename;
+    char saved[256];
 } VrSettings;
+
+static void scale_label(VrSettings *v)
+{
+    snprintf(v->scale_text, sizeof v->scale_text, v->scale >= 1.f ? "%.0f%%" : "%.3g%%",
+             100.0 * v->scale);
+}
+
+/* Store sample counts rather than device-dependent menu indices. */
+static void vr_format(const VrSettings *v, char text[256])
+{
+    snprintf(text, 256, "world=%.9g\nwidth=%d\ndistance=%d\nfilter=%d\nsamples=%d\n"
+             "cockpit=%d\ncutout=%d\nculling=%d\ncabin=%d\nlevel=%d\n",
+             v->scale, v->width, v->distance, v->filter, v->samples[v->msaa],
+             v->cockpit, v->cut, v->cull, v->cabin, v->level);
+}
+
+static void vr_load_settings(VrSettings *v, bool guest)
+{
+    v->filename = guest ? "vr.conf" : "film-vr.conf";
+    int dir = open_config_dir();
+    if (dir >= 0) {
+        int fd = openat(dir, v->filename, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        close(dir);
+        FILE *file = fd >= 0 ? fdopen(fd, "r") : NULL;
+        if (file) {
+            char line[128];
+            while (fgets(line, sizeof line, file)) {
+                char *value = strchr(line, '=');
+                if (!value)
+                    continue;
+                *value++ = 0;
+                char *end;
+                float n = strtof(value, &end);
+                if (end == value || end[strspn(end, " \t\r\n")] || !isfinite(n))
+                    continue;
+                if (!strcmp(line, "world") && n >= 1.f / 1024 && n <= 64)
+                    v->scale = n;
+                if (n < 0 || n > 4 || n != floorf(n))
+                    continue;
+                if (!strcmp(line, "samples") && n)
+                    for (int i = 1; i < MENU_MAX_CHOICES; ++i)
+                        if (v->samples[i] == n)
+                            v->msaa = i;
+                if (n <= 2) {
+                    if (!strcmp(line, "width")) v->width = n;
+                    if (!strcmp(line, "distance")) v->distance = n;
+                    if (!strcmp(line, "filter")) v->filter = n;
+                }
+                if (n <= 1) {
+                    if (!strcmp(line, "cockpit")) v->cockpit = n;
+                    if (!strcmp(line, "cutout")) v->cut = n;
+                    if (!strcmp(line, "culling")) v->cull = n;
+                    if (!strcmp(line, "cabin")) v->cabin = n;
+                    if (!strcmp(line, "level")) v->level = n;
+                }
+            }
+            fclose(file);
+        } else if (fd >= 0) {
+            close(fd);
+        }
+    }
+    const char *override = guest ? getenv("STUNT_VR_COCKPIT") : NULL;
+    if (override && (!strcmp(override, "0") || !strcmp(override, "1")))
+        v->cockpit = *override == '1';
+    scale_label(v);
+    vr_format(v, v->saved);
+}
+
+static void vr_save_settings(VrSettings *v)
+{
+    if (!v->filename)
+        return;
+    char text[256];
+    vr_format(v, text);
+    if (!strcmp(text, v->saved))
+        return;
+    int dir = open_config_dir();
+    if (dir < 0)
+        return;
+    char tmp[64];
+    snprintf(tmp, sizeof tmp, ".%s.%ld", v->filename, (long)getpid());
+    int fd = openat(dir, tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    bool ok = false;
+    if (fd >= 0) {
+        bool written = write(fd, text, strlen(text)) == (ssize_t)strlen(text);
+        ok = close(fd) == 0 && written && renameat(dir, tmp, dir, v->filename) == 0;
+        if (!ok)
+            unlinkat(dir, tmp, 0);
+    }
+    if (ok)
+        strcpy(v->saved, text);
+    else
+        fprintf(stderr, "Cannot save %s: %s\n", v->filename, strerror(errno));
+    close(dir);
+}
 
 static void world_scale(void *context, int direction)
 {
@@ -5105,12 +5206,13 @@ static void world_scale(void *context, int direction)
         v->scale = fminf(v->scale * 1.25f, 64.f);
     else
         v->scale = fmaxf(v->scale * 0.8f, 1.f / 1024.f);
-    snprintf(v->scale_text, sizeof v->scale_text, v->scale >= 1.f ? "%.0f%%" : "%.3g%%", 100.0 * v->scale);
+    scale_label(v);
 }
 
 static void vr_menu(Menu *parent, VrSettings *v, const Vr *vr, bool guest)
 {
     *v = (VrSettings){.menu.title = "VR", .width = 1, .distance = 1, .scale_button = 1};
+    v->cockpit = v->cut = v->cabin = v->level = 1;
     world_scale(v, 0);
     *menu_row(&v->menu) = (MenuRow){.label = "World", .choices = 3,
         .choice = {"-", v->scale_text, "+"}, .value = &v->scale_button,
@@ -5133,6 +5235,15 @@ static void vr_menu(Menu *parent, VrSettings *v, const Vr *vr, bool guest)
             }
         }
     }
+    if (guest) {
+        menu_option(&v->menu, "3D cockpit", &v->cockpit, "Off", "On");
+        v->experimental.title = "COCKPIT";
+        menu_option(&v->experimental, "Cutout", &v->cut, "Off", "On");
+        menu_option(&v->experimental, "Backface culling", &v->cull, "Off", "On");
+        menu_option(&v->experimental, "Cabin", &v->cabin, "Off", "On");
+        menu_submenu(&v->menu, "Cockpit options...", &v->experimental);
+    }
+    vr_load_settings(v, guest);
     menu_submenu(parent, "VR...", &v->menu);
 }
 
@@ -5482,7 +5593,6 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
     int aspect43 = 0;
     int full_bright = 0;
     int fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
-    int vr_level = 1;
     Menu menu = {.title = "MENU"};
     RenderMenus settings;
     render_menus(&menu, &settings, &aspect43, &v3d.game_pixels, &fullscreen,
@@ -5632,7 +5742,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                 if (event.key.key == SDLK_R && !event.key.repeat && vr)
                     vr_recenter(vr);
                 if (event.key.key == SDLK_H && !event.key.repeat && vr)
-                    vr_level = !vr_level;
+                    headset.level = !headset.level;
             }
             if (!cam.on && external.mode != CAM_FILM) {
                 if (event.type == SDL_EVENT_MOUSE_MOTION &&
@@ -5816,7 +5926,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         }
         /* The headset sets the field of view, and the head turns the
          * camera. */
-        if (vr_live && vr_level)
+        if (vr_live && headset.level)
             level_view(view);
         float pixel = 2.f * tanf(fovy * 0.5f) / (float)vh;
         if (vr_live)
@@ -5866,7 +5976,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
             size_t used = strlen(label);
             snprintf(label + used, sizeof label - used, "  BRIGHT");
         }
-        stereo_label(label, sizeof label, &v3d, vr_live, headset.scale, vr_level);
+        stereo_label(label, sizeof label, &v3d, vr_live, headset.scale, headset.level);
         static float hud[4096 * 6];
 
         if (vr_live) {
@@ -5960,6 +6070,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         draw_tris(title_verts, build_browser(&browser, w, h));
         SDL_GL_SwapWindow(window);
     }
+    vr_save_settings(&headset);
     film_audio_close(audio);
     if (pad)
         SDL_CloseGamepad(pad);
@@ -6763,6 +6874,13 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
     Menu menu = {.title = "MENU"};
     Menu view_menu = {.title = "VIEW"};
     Menu debug_menu = {.title = "DEBUG"};
+    Menu pilot_menu = {.title = "COCKPIT"};
+    int pilot = seated, cut = 1, cull = 0, cabin = 1;
+    menu_option(&pilot_menu, "Pilot seat", &pilot, "Off", "On");
+    menu_option(&pilot_menu, "Cutout", &cut, "Off", "On");
+    menu_option(&pilot_menu, "Backface culling", &cull, "Off", "On");
+    menu_option(&pilot_menu, "Cabin", &cabin, "Off", "On");
+    menu_submenu(&view_menu, "Cockpit...", &pilot_menu);
     menu_option(&view_menu, "View", &island, "Alone", "Island");
     menu_option(&view_menu, "Overview", &overview, "Off", "On");
     menu_option(&view_menu, "Free camera", &free_on, "Off", "On");
@@ -6783,7 +6901,6 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
     int entering = 0;
     char entry[8] = {0};
     char status[64] = {0};
-    bool cut = true, cull = false, cabin = true;
     ModelBuffers mb = {0};
     float *lines = NULL;
     int line_cap = 0;
@@ -6838,7 +6955,15 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
                 if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
                     continue;
                 int was_fullscreen = fullscreen, was_overview = overview;
+                pilot = seated;
                 menu_event(&menu, gl.window, &event);
+                if (pilot != seated && pilot_seat(list.ids[list.current])) {
+                    seated = pilot;
+                    box = !seated;
+                    changed = 1;
+                    overview = island = free_on = 0;
+                }
+                pilot = seated;
                 menu_fullscreen(gl.window, was_fullscreen, fullscreen);
                 if (island && !list.place_count) {
                     island = 0;
@@ -6879,6 +7004,7 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
                  event.gbutton.button == SDL_GAMEPAD_BUTTON_START);
             if (open_menu) {
                 island = list.place >= 0;
+                pilot = seated;
                 free_on = cam.on;
                 menu_open(&menu, gl.window);
                 continue;
@@ -7986,7 +8112,6 @@ struct FilmRenderer {
     uint8_t panel_pixels[STUNT_FRAME_BYTES * 4];
     int pointer_hand, panel_filter;
     ModelBuffers airframe;
-    bool cockpit3d;
     bool msaa_failed;
     VrSettings headset;
     GLuint target, color, depth;
@@ -8020,8 +8145,6 @@ FilmRenderer *film_renderer_open(const char *directory, bool vr,
     }
     if (vr) {
         const char *sim = getenv("STUNT_VR_SIM");
-        const char *cockpit = getenv("STUNT_VR_COCKPIT");
-        r->cockpit3d = cockpit && !strcmp(cockpit, "1");
         r->vr = vr_open("stunt-sdl3", sim && !strcmp(sim, "1"));
         if (!r->vr) {
             film_renderer_close(r);
@@ -8090,6 +8213,7 @@ bool film_menu_event(FilmRenderer *r, SDL_Window *window, const SDL_Event *event
         return false;
     int was = r->fullscreen;
     menu_event(&r->menu, window, event);
+    vr_save_settings(&r->headset);
     menu_fullscreen(window, was, r->fullscreen);
     if (!r->menu.open) {
         if (r->captured)
@@ -8115,7 +8239,7 @@ void film_layout(FilmRenderer *r, SDL_Window *window, LiveView *v)
         h = STUNT_DISPLAY_HEIGHT;
     }
     v->pilot_view = false;
-    if (r->cockpit3d && !v->eye && (v->objects[0][1] & 3) == 3) {
+    if (r->headset.cockpit && !v->eye && (v->objects[0][1] & 3) == 3) {
         const PilotSeat *seat = pilot_seat(rd16(v->objects[0] + 2));
         Cockpit family = cockpit_view(v->left, v->top, v->right, v->bottom);
         /* Panel-free scripts request 200 rows. The pilot view can
@@ -8303,9 +8427,10 @@ static void draw_flight_deck(FilmRenderer *r, const VrEye *xr, const FlightDeck 
     glEnable(GL_DEPTH_TEST);
     float fovy = atanf(e.fov.up) - atanf(e.fov.down);
     draw_airframe(&r->gl, &r->airframe, deck->mesh, deck->seat, view, mvp, fovy,
-                  xr->height, r->wire, r->textures, true, false, true);
+                  xr->height, r->wire, r->textures, r->headset.cut, r->headset.cull,
+                  r->headset.cabin);
 
-    if (deck->seat->panel == COCKPIT_NONE) {
+    if (!r->headset.cabin || deck->seat->panel == COCKPIT_NONE) {
         glDisable(GL_DEPTH_TEST);
         return;
     }
@@ -8402,7 +8527,7 @@ static void draw_headset(FilmRenderer *r, const uint8_t *panel, const FlightDeck
             }
             if (deck)
                 draw_flight_deck(r, &xr[e], deck);
-            if (!deck || deck->seat->panel == COCKPIT_NONE)
+            if (!deck || !r->headset.cabin || deck->seat->panel == COCKPIT_NONE)
                 draw_guest_panel(r, &xr[e], screen);
             if (pointer && pointer->hit)
                 draw_laser(&rays[r->pointer_hand], *pointer, screen);
