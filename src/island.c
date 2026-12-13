@@ -45,6 +45,8 @@ typedef struct {
 
 static Instance *instances;
 static int instance_count;
+static int *line_instances;
+static int line_instance_count;
 static int instance_cap;
 
 /* Layer 0 holds the ground decals, layer 1 the other scenery. The
@@ -403,6 +405,9 @@ int island_load_image(const uint8_t *image, size_t size, uint16_t ss)
     if (!seen) {
         return 1;
     }
+    free(line_instances);
+    line_instances = NULL;
+    line_instance_count = 0;
     free(scenery_billboards);
     scenery_billboards = NULL;
     scenery_billboard_count = scenery_billboard_cap = 0;
@@ -563,6 +568,7 @@ void island_select(float eye_x, float eye_y, float eye_z)
             scenery_rank_count[layer][rank] = 0;
     scenery_billboard_count = 0;
     scenery_circle_count = 0;
+    line_instance_count = 0;
     if (instance_count <= 0)
         return;
     Candidate *near = malloc((size_t)instance_count * sizeof *near);
@@ -591,7 +597,7 @@ void island_select(float eye_x, float eye_y, float eye_z)
     for (int i = 0; i < n; i++) {
         const Mesh *mesh = instances[near[i].index].mesh;
         /* A view-plane circle becomes about this many triangle vertices. */
-        int verts = mesh ? mesh->verts + mesh->circle_count * 48 : 0;
+        int verts = mesh ? mesh->verts + mesh->circle_count * 48 + mesh->line_verts * 3 : 0;
         if (verts > budget)
             continue;
         budget -= verts;
@@ -600,9 +606,26 @@ void island_select(float eye_x, float eye_y, float eye_z)
     free(near);
     /* Nearness picks the models; the tree orders them. */
     qsort(order, (size_t)keep, sizeof *order, tree_order);
-    for (int i = 0; i < keep; i++)
-        expand_model(&instances[order[i]]);
-    free(order);
+    /* Retain the placements with lines for eye-facing ribbons. */
+    for (int i = 0; i < keep; i++) {
+        Instance *item = &instances[order[i]];
+        expand_model(item);
+        if (item->mesh && item->mesh->line_verts)
+            order[line_instance_count++] = order[i];
+    }
+    free(line_instances);
+    line_instances = order;
+}
+
+const Mesh *island_line_model(int index, float *x, float *y, float *z)
+{
+    if (index < 0 || index >= line_instance_count)
+        return NULL;
+    const Instance *item = &instances[line_instances[index]];
+    *x = item->x;
+    *y = item->y;
+    *z = item->z;
+    return item->mesh;
 }
 
 const float *island_scenery(int decals, int rank, int *count)

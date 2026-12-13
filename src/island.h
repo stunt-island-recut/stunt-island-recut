@@ -28,6 +28,9 @@ void island_select(float eye_x, float eye_y, float eye_z);
  * otherwise only the rest. The decals are all in rank 0, in paint
  * order: tree order, and each model's own ranks in turn. */
 const float *island_scenery(int decals, int rank, int *count);
+/* Selected models with line segments and their world origins, starting
+ * at index zero. Returns NULL past the last placement. */
+const Mesh *island_line_model(int index, float *x, float *y, float *z);
 const MeshBillboard *island_billboards(int *count);
 const MeshCircle *island_circles(int *count);
 

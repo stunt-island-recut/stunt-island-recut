@@ -4565,13 +4565,39 @@ static void gl_close(Gl *gl)
     SDL_Quit();
 }
 
+/* Keep the model width, but size distant lines to at least one pixel
+ * for the current projection, just as for moving objects. */
+static void draw_island_lines(const Gl *gl, const float eye[3], float pixel, int model_steps)
+{
+    static float *lines, *tris;
+    static int line_cap, tri_cap;
+    int count = 0;
+    for (int i = 0; ; i++) {
+        float x, y, z;
+        const Mesh *mesh = island_line_model(i, &x, &y, &z);
+        if (!mesh)
+            break;
+        int n = 0;
+        append_object_vertices(&lines, &n, &line_cap, mesh->line_xyzrgb, mesh->line_verts,
+                               NULL, NULL, 0.f, 0.f, 0.f, x - eye[0], y - eye[1], z - eye[2]);
+        append_wide_lines(&tris, &count, &tri_cap, lines, n, pixel, line_half_width(mesh));
+    }
+    if (count) {
+        glUniform3f(gl->eye, 0.f, 0.f, 0.f);
+        glUniform1f(gl->bias, (float)(model_steps + 1) * DEPTH_STEP);
+        draw_wide_lines(tris, count);
+        glUniform1f(gl->bias, 0.f);
+        glUniform3f(gl->eye, eye[0], eye[1], eye[2]);
+    }
+}
+
 /* Terrain first, then scenery, so a model wins a tie with the ground.
  * 7986 draws a patch only on the front of its plane, and that depends
  * on the camera. The eye is absolute feet; this leaves u_eye there.
  * The caller picks the scenery around the eye with island_select
  * first, once for all the eyes of a frame. */
 static void draw_island(const Gl *gl, const float *view, const float *mvp, int viewport_h,
-                        float eye_x, float eye_y, float eye_z, int wire,
+                        float pixel, float eye_x, float eye_y, float eye_z, int wire,
                         GLuint textures[256], const float *shadow, int shadow_count)
 {
     const int model_steps = island_terrain_ranks();
@@ -4631,6 +4657,7 @@ static void draw_island(const Gl *gl, const float *view, const float *mvp, int v
     const MeshCircle *island_circ = island_circles(&island_circles_n);
     const float eye[3] = {eye_x, eye_y, eye_z};
     draw_circles(island_circ, island_circles_n, view, mvp, eye, viewport_h, wire);
+    draw_island_lines(gl, eye, pixel, model_steps);
 }
 
 /* The free camera holds the mouse. The menu lends it back. */
@@ -4785,7 +4812,8 @@ static void draw_geometry(const Gl *gl, const Scene *sc, const float *view, Fov 
     if (sc->wire)
         glDisable(GL_POLYGON_OFFSET_FILL);
     if (sc->island) {
-        draw_island(gl, view, mvp, h, sc->eye_w[0], sc->eye_w[1], sc->eye_w[2], sc->wire,
+        draw_island(gl, view, mvp, h, (fov.up - fov.down) / h,
+                    sc->eye_w[0], sc->eye_w[1], sc->eye_w[2], sc->wire,
                     sc->textures, sc->shadow, sc->shadow_count);
         speckle_mode = -1;
         glUniform3f(gl->eye, 0.f, 0.f, 0.f);
@@ -7451,7 +7479,8 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
                           cut, cull, cabin);
         } else if (list.place >= 0) {
             island_select(eye[0], eye[1], eye[2]);
-            draw_island(&gl, view, mvp, h, eye[0], eye[1], eye[2], wire, textures, NULL, 0);
+            draw_island(&gl, view, mvp, h, 2.f * tanf(fovy * 0.5f) / h,
+                        eye[0], eye[1], eye[2], wire, textures, NULL, 0);
             glUniform3f(gl.eye, 0.f, 0.f, 0.f);
         } else {
             /* A grid on the model's y = 0 plane, ten lines each way. */
