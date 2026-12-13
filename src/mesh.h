@@ -18,8 +18,10 @@ typedef struct {
 
 /* Opcode 28. The center is in the same Y-up feet as a mesh vertex.
  * radius is that length. The draw rebuilds the circle in the view
- * plane, so a tree crown stays round. Opcode 30 is a mesh polygon
- * instead, and nothing when its axis is zero, as in the game. */
+ * plane, so a tree crown stays round. A zero radius represents a
+ * single pixel (opcode 80 or a primitive reduced to a point).
+ * Opcode 30 is a mesh polygon unless its axis is zero, in which
+ * case the game draws nothing. */
 typedef struct {
     float x, y, z, radius;
     float r, g, b;

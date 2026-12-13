@@ -928,6 +928,7 @@ static const char *vertex_src =
     "varying highp vec3 v_spk;\n"
     "void main() {\n"
     "  gl_Position = u_mvp * vec4(a_pos - u_eye, 1.0);\n"
+    "  gl_PointSize = 1.0;\n"
     "  v_depth = gl_Position.w;\n"
     "  gl_Position.z -= u_depth_bias * gl_Position.w;\n"
     "  v_color = a_color;\n"
@@ -3764,7 +3765,8 @@ static void draw_circles(const MeshCircle *circles, int count, const float view[
     float px_scale = row1 * 0.5f * (float)viewport_h;
     const float rx = view[0], ry = view[4], rz = view[8];
     const float ux = view[1], uy = view[5], uz = view[9];
-    int n = 0;
+    /* Pack one-pixel markers from the far end of the same buffer. */
+    int n = 0, points = 0;
     for (int i = 0; i < count; i++) {
         const MeshCircle *circle = &circles[i];
         float cx = circle->x - eye[0], cy = circle->y - eye[1], cz = circle->z - eye[2];
@@ -3774,6 +3776,16 @@ static void draw_circles(const MeshCircle *circles, int count, const float view[
                       -circle->radius;
         if (outside)
             continue;
+        if (!circle->radius) {
+            float *v = buf + (size_t)(need - ++points) * 6;
+            v[0] = circle->x;
+            v[1] = circle->y;
+            v[2] = circle->z;
+            v[3] = circle->r;
+            v[4] = circle->g;
+            v[5] = circle->b;
+            continue;
+        }
         float w = mvp[3] * cx + mvp[7] * cy + mvp[11] * cz + mvp[15];
         int stride = 1;
         if (w > circle->radius) {
@@ -3811,10 +3823,13 @@ static void draw_circles(const MeshCircle *circles, int count, const float view[
             n += (sides - 2) * 3;
         }
     }
-    if (!n)
+    if (!n && !points)
         return;
     bind_colored(buf);
-    glDrawArrays(wire ? GL_LINES : GL_TRIANGLES, 0, n);
+    if (n)
+        glDrawArrays(wire ? GL_LINES : GL_TRIANGLES, 0, n);
+    if (points)
+        glDrawArrays(GL_POINTS, need - points, points);
 }
 
 /* One 24-bit window step, as a subtraction from NDC z. Lines are not

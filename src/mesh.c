@@ -876,8 +876,6 @@ static void emit_billboard(Walk *w, const Xform *xf, int slot, int scale, int sp
 
 static void emit_circle(Walk *w, int cx, int cy, int cz, int radius, int color)
 {
-    if (radius < 1)
-        return;
     Mesh *mesh = &w->effects;
     if (mesh->circle_count == w->circle_cap) {
         int next = w->circle_cap ? w->circle_cap * 2 : 8;
@@ -960,8 +958,7 @@ static void disc(Walk *w, int cx, int cy, int cz, int ax, int ay, int az,
                  int radius, int color)
 {
     if (radius < 1) {
-        int p[3] = {cx, cy, cz};
-        emit(w, color, p, 1, NULL, 0, 0, 0, NULL);
+        emit_circle(w, cx, cy, cz, 0, color);
         return;
     }
     float fx = (float)ax, fy = (float)ay, fz = (float)az;
@@ -1326,8 +1323,7 @@ static Xform walk_body(Walk *w, int ip, int bx, int dx, int bp, Xform xf,
             if (opcode == 28) {
                 emit_circle(w, x, y, z, rr, w->color);
             } else if (rr < 1) {
-                int p[3] = {x, y, z};
-                emit(w, w->color, p, 1, NULL, 0, 0, 0, NULL);
+                emit_circle(w, x, y, z, 0, w->color);
             } else {
                 int q[12] = {
                     x - rr, y - rr, z, x + rr, y - rr, z,
@@ -1634,8 +1630,7 @@ static Xform walk_body(Walk *w, int ip, int bx, int dx, int bp, Xform xf,
                 return xf;
             int x, y, z;
             slot_get(w, slot, &x, &y, &z);
-            int p[3] = {i16(x + xf.tx), i16(y + xf.ty), i16(z + xf.tz)};
-            emit(w, w->ink, p, 1, NULL, 0, 0, 0, NULL);
+            emit_circle(w, i16(x + xf.tx), i16(y + xf.ty), i16(z + xf.tz), 0, w->ink);
             continue;
         }
         return xf;
