@@ -1984,7 +1984,7 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
         error = flight_patch(cpu, image, entry->image_size, (uint32_t)image_address,
                              &trace.physics);
         if (error == UC_ERR_ARG)
-            fprintf(stderr, "stunt-sdl3: --fix-flight requires matching flight routines\n");
+            fprintf(stderr, "stunt-sdl3: --fix-flight requires matching flight routines (try --no-fix-flight)\n");
     }
     if (error == UC_ERR_OK)
         error = uc_mem_write(cpu, image_address, image, entry->image_size);
@@ -2362,7 +2362,8 @@ static void print_help(bool editor)
          "  --fullscreen  Start in fullscreen (Alt+Enter toggles).\n"
          "  --wide        Extend full-width 3D views into the window's sides.\n"
          "  --fps N       Limit guest frame flips per guest second (1-1000).\n"
-         "  --fix-flight  Preserve fractional pitch and roll rate changes.\n"
+         "  --fix-flight  Preserve fractional pitch and roll rate changes (default).\n"
+         "  --no-fix-flight  Use the original pitch and roll rate limiters.\n"
          "  --set FILE    Skip the menus and start a take of a .SET scene file.\n"
          "  --no-fail     Disable scripted failure events in the --set scene.\n"
          "  --            Treat all remaining arguments as paths.\n"
@@ -2384,7 +2385,7 @@ int main(int argc, char **argv)
     bool gl = false, vr = false, fullscreen = false;
     bool wide = false;
     unsigned fps = 0;
-    bool fix_flight = false;
+    bool fix_flight = !editor;
     const char *scene = NULL;
     bool no_fail = false;
     bool options = true;
@@ -2407,6 +2408,8 @@ int main(int argc, char **argv)
             gl = vr = true;
         } else if (options && !editor && !strcmp(argument, "--fix-flight")) {
             fix_flight = true;
+        } else if (options && !editor && !strcmp(argument, "--no-fix-flight")) {
+            fix_flight = false;
         } else if (options && !editor && !strcmp(argument, "--no-fail")) {
             no_fail = true;
         } else if (options && !editor &&
