@@ -54,8 +54,12 @@ let
       ${pkgs.nodejs}/bin/node ${./tools/test-webxr.mjs} ${./web/webxr.js}
     '';
     installPhase = ''
-      install -Dm644 player.js player.wasm ${./web}/* ${zip}/dist/zip.min.js \
-        ${pkgs.soundfont-generaluser-gs}/share/soundfonts/GeneralUser-GS.sf2 -t "$out"
+      # Use the Nix output hash for the whole player. Emscripten resolves
+      # player.wasm relative to player.js and drops any query string.
+      assets="assets-$(basename "$out" | cut -d- -f1)"
+      install -Dm644 player.js player.wasm ${./web}/{player.html,*.js} ${zip}/dist/zip.min.js \
+        ${pkgs.soundfont-generaluser-gs}/share/soundfonts/GeneralUser-GS.sf2 -t "$out/$assets"
+      substitute ${./web}/index.html "$out/index.html" --replace-fail '@assets@' "$assets"
       install -m644 ${zip}/LICENSE "$out/zip.js-LICENSE"
       install -m644 ${tsf}/LICENSE "$out/TinySoundFont-LICENSE"
     '';
@@ -79,8 +83,7 @@ in {
         mkdir "$root/stunt-island-archive"
         ln -s "$archive" "$root/stunt-island-archive/files"
       fi
-      ${pkgs.python3}/bin/python3 -m http.server --bind 127.0.0.1 \
-        --directory "$root" "''${1:-8000}"
+      ${pkgs.python3}/bin/python3 ${./tools/serve-film.py} "$root" "''${1:-8000}"
     '');
     meta.description = "Serve the WebAssembly film player on localhost";
   };

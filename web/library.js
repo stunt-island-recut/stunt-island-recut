@@ -2,6 +2,7 @@
 "use strict";
 
 const ui = Object.fromEntries([...document.querySelectorAll("[id]")].map(e => [e.id, e]));
+const playerURL = new URL("player.html", document.currentScript.src);
 const filmName = /\.(FLM|TKE)$/i;
 const gameFile = /^(STUNT\.EXE|PFONT\.BIN|RES\/[A-Z0-9_~-]+\.(RES|SMP|XMM))$/;
 let library = new Map();
@@ -238,7 +239,7 @@ ui.play.onclick = () => working(async () => {
   frame = document.createElement("iframe");
   frame.title = name;
   frame.allow = "autoplay; fullscreen; xr-spatial-tracking";
-  frame.src = "player.html";
+  frame.src = playerURL.href;
   ui.screen.append(frame);
   report(name);
 });

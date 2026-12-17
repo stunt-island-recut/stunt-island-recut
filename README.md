@@ -90,8 +90,13 @@ to the same film on the page. See [WebXR playback](docs/vr.md#webxr-playback).
 
 For static hosting, `nix build .#film-player-wasm` produces the site in
 `result/`. Serve its contents over HTTP with `.wasm` files served as
-`application/wasm`. No game, player executable or film collection is
-included. Emscripten, SDL3 and GeneralUser GS come from the flake's
+`application/wasm`. Deploy `index.html` together with its `assets-*`
+directory. Each build has distinct asset URLs so browsers keep the
+JavaScript and WebAssembly versions together. Serve a fresh `index.html`
+on reload. Nix store timestamps are identical across builds.
+
+No game, player executable or film collection is included.
+Emscripten, SDL3 and GeneralUser GS come from the flake's
 nixpkgs. The sources of [zip.js](https://github.com/gildas-lormeau/zip.js)
 and [TinySoundFont](https://github.com/schellingb/TinySoundFont) are
 pinned in `wasm.nix`.
