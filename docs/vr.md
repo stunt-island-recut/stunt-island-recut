@@ -17,8 +17,14 @@ in a WebXR browser, pick a film and press **Play**. **Enter VR** appears
 below the picture once the film is ready and the browser reports support
 for immersive VR. Allow the headset request. Use HTTPS for a hosted site.
 The local launcher also works on the same machine via `127.0.0.1`.
+For another device, see [HTTPS and USB forwarding](../README.md#play-from-another-device).
 When embedding the player, allow `xr-spatial-tracking` in the iframe
 and the site's [permissions policy](https://www.w3.org/TR/webxr/#permissions-policy).
+
+On Linux with a working OpenXR runtime, try
+`chromium --enable-features=OpenXR http://127.0.0.1:8000/` with
+[Chromium 157 or newer](https://github.com/utzcoz/chromium-webxr-linux#run-upstream-chromium-no-patches).
+Quit any running Chromium instances first so the flag takes effect.
 
 Look straight ahead when you enter. The film camera supplies the seat
 and follows the cuts. Each eye uses the headset's position, rotation and

@@ -86,8 +86,8 @@ in {
         mkdir "$root/stunt-island-archive"
         ln -s "$archive" "$root/stunt-island-archive/files"
       fi
-      ${pkgs.python3}/bin/python3 ${./tools/serve-film.py} "$root" "''${1:-8000}"
+      ${pkgs.python3}/bin/python3 ${./tools/serve-film.py} "$root" "$@"
     '');
-    meta.description = "Serve the WebAssembly film player on localhost";
+    meta.description = "Serve the WebAssembly film player over HTTP or HTTPS";
   };
 }

@@ -45,7 +45,9 @@ formats from the original game are listed in
 
 Open the [online film player](https://stunt-island-recut.github.io/film-player/)
 or run `nix run .#film-player-wasm` and open [the local player](http://127.0.0.1:8000/).
-Pass a different port with `nix run .#film-player-wasm -- 8080`.
+Run `nix run .#film-player-wasm -- --help` for server options.
+Both `--port 8080` and a single `8080` change the port.
+
 Filter by filename or directory, select a film and press **Play**.
 When the [archive mirror](https://github.com/stunt-island-recut/stunt-island-archive)
 is available, the player loads its index automatically and fetches only
@@ -88,6 +90,29 @@ choose **Enter VR**. Look around from the film camera, use the trigger
 to pause or resume and squeeze the grip to recenter. **Exit VR** returns
 to the same film on the page. See [WebXR playback](docs/vr.md#webxr-playback).
 
+### Play from another device
+
+The local server listens on `127.0.0.1:8000` by default. To share the
+player and any local archive on a trusted network, run
+
+```sh
+nix run .#film-player-wasm -- --host 0.0.0.0 --port 8080
+```
+
+Open the computer's LAN address on the other device, for example
+`http://192.168.1.42:8080/`. To listen on just one interface, give
+`--host` that interface's IP address. Anyone who can reach the server
+can download the files it serves.
+
+WebXR needs a secure context. For Wi-Fi, add
+`--cert cert.pem --key key.pem` and use an HTTPS address that matches
+a certificate the headset trusts. For an Android headset connected
+over USB with debugging enabled, keep the default server settings,
+run `adb reverse tcp:8000 tcp:8000` and open `http://localhost:8000/`
+on the headset.
+
+### Static hosting
+
 For static hosting, `nix build .#film-player-wasm` produces the site in
 `result/`. Serve its contents over HTTP with `.wasm` files served as
 `application/wasm`. Deploy `index.html` together with its `assets-*`
@@ -96,7 +121,7 @@ JavaScript and WebAssembly versions together. Serve a fresh `index.html`
 on reload. Nix store timestamps are identical across builds.
 
 No game, player executable or film collection is included.
-Emscripten, SDL3 and GeneralUser GS come from the flake's
+Emscripten, esbuild, SDL3 and GeneralUser GS come from the flake's
 nixpkgs. The sources of [zip.js](https://github.com/gildas-lormeau/zip.js)
 and [TinySoundFont](https://github.com/schellingb/TinySoundFont) are
 pinned in `wasm.nix`.
