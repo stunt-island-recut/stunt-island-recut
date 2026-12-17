@@ -3,6 +3,7 @@
 #ifndef STUNT_FILM_AUDIO_H
 #define STUNT_FILM_AUDIO_H
 
+#include "film-pack.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -17,10 +18,10 @@ typedef struct {
 
 typedef struct FilmAudio FilmAudio;
 
-/* res_dir holds the sound and music archives and STUNT.EXE sits in it
- * or its parent. soundfont NULL or empty mutes music. Returns NULL
- * when nothing can play. */
-FilmAudio *film_audio_open(const char *res_dir, const char *soundfont,
+/* A pack supplies the cues directly and must outlive the stream.
+ * Otherwise res_dir holds the sound and music banks. A native game
+ * tree can also supply the original mixer in STUNT.EXE. */
+FilmAudio *film_audio_open(const FilmPack *pack, const char *res_dir, const char *soundfont,
                            const FilmCue *cues, int count, int tick_hz);
 
 /* Call once per displayed frame with the film time in ticks. A jump

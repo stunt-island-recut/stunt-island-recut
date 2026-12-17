@@ -5761,7 +5761,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
     cam.zoom = FLIGHT_DEFAULT_ZOOM;
     FilmAudio *audio = NULL;
     if (!capturing)
-        audio = film_audio_open(world_res_dir, getenv("STUNT_SOUNDFONT"), film->cues,
+        audio = film_audio_open(world_pack, world_res_dir, getenv("STUNT_SOUNDFONT"), film->cues,
                                 film->cue_count, TICK_HZ);
     Uint64 last = SDL_GetTicks();
     int running = 1;

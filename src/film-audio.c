@@ -2,16 +2,20 @@
 
 #include "film-audio.h"
 
+#include "film-pcm.h"
+#include "film-synth.h"
+
+#ifndef __EMSCRIPTEN__
 #include "mz.h"
 #include "signature.h"
+#include <unicorn/unicorn.h>
+#endif
 
 #include <SDL3/SDL.h>
-#include <fluidsynth.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unicorn/unicorn.h>
 
 /* Opcode 0x9C stores its flag and id into one of two pending slots and
  * the game plays them after the frame through 9fcb:
@@ -35,6 +39,7 @@ enum {
     KIND_MUSIC,
 };
 
+#ifndef __EMSCRIPTEN__
 /* The resident Sound Blaster driver. 06ac starts a voice and 0f77 runs
  * one interrupt's worth of mixing for both voices. */
 static const Signature driver_play = SIGNATURE(
@@ -61,6 +66,7 @@ static const Signature driver_mix = SIGNATURE(
 #define MEMORY_SIZE 0x100000
 /* No cue in the 1.0 archives lasts a minute. */
 #define VOICE_CAP ((size_t)(FILM_AUDIO_RATE * 60))
+#endif
 
 typedef struct {
     uint16_t id;
@@ -116,10 +122,12 @@ typedef struct {
 struct FilmAudio {
     uint8_t *archives[6];
     size_t archive_size[6];
+#ifndef __EMSCRIPTEN__
     uint8_t *image;
     size_t image_size;
     uint16_t driver_segment;
     uc_engine *cpu;
+#endif
     Clip *clips;
     int clip_count;
 
@@ -128,8 +136,8 @@ struct FilmAudio {
     int tick_hz;
 
     SDL_AudioStream *stream;
-    fluid_settings_t *settings;
-    fluid_synth_t *synth;
+    FilmSynth *synth;
+    const FilmPack *pack;
     Voice voices[2];
     Sequence seq;
 
@@ -183,6 +191,10 @@ static uint32_t be32(const uint8_t *p)
  * the first resource. */
 static bool resource(const FilmAudio *audio, uint16_t id, const uint8_t **data, size_t *size)
 {
+    if (audio->pack) {
+        *data = film_pack_get(audio->pack, id, size);
+        return *data != NULL;
+    }
     unsigned bank = (unsigned)(id >> 8) - 0xc0;
     unsigned index = id & 0xff;
     if (bank >= 6 || !audio->archives[bank] || index < 2)
@@ -206,6 +218,7 @@ static bool resource(const FilmAudio *audio, uint16_t id, const uint8_t **data, 
     return true;
 }
 
+#ifndef __EMSCRIPTEN__
 static int load_exe(FilmAudio *audio, const char *res_dir)
 {
     const char *names[] = {"%s/../STUNT.EXE", "%s/STUNT.EXE"};
@@ -362,6 +375,7 @@ static bool run_driver(FilmAudio *audio, const uint8_t *data, size_t size, int v
     *out_length = used;
     return true;
 }
+#endif
 
 static const uint8_t *find_events(const uint8_t *data, size_t size, size_t *length)
 {
@@ -398,9 +412,21 @@ static int clip_for(FilmAudio *audio, uint16_t id, int volume)
             clip->events = find_events(data, size, &clip->event_size);
             if (clip->events)
                 clip->kind = KIND_MUSIC;
-        } else if (data[0] < 3 && audio->cpu &&
-                   run_driver(audio, data, size, volume, &clip->pcm, &clip->length)) {
-            clip->kind = KIND_VOICE;
+        } else if (data[0] < 3) {
+#ifndef __EMSCRIPTEN__
+            if (audio->cpu) {
+                if (run_driver(audio, data, size, volume, &clip->pcm, &clip->length))
+                    clip->kind = KIND_VOICE;
+                return audio->clip_count++;
+            }
+#endif
+            clip->pcm = film_pcm(data, size, &clip->length);
+            if (clip->pcm) {
+                /* Four volume steps around unsigned silence. */
+                for (size_t i = 0; i < clip->length; i++)
+                    clip->pcm[i] = 128 + (clip->pcm[i] - 128) * (volume + 1) / 4;
+                clip->kind = KIND_VOICE;
+            }
         }
     }
     return audio->clip_count++;
@@ -438,9 +464,9 @@ static uint32_t vlq(Sequence *s)
     return value;
 }
 
-static void note_off(fluid_synth_t *synth, HeldNote *note)
+static void note_off(FilmSynth *synth, HeldNote *note)
 {
-    fluid_synth_noteoff(synth, note->channel, note->note);
+    film_synth_event(synth, 0x80 | note->channel, note->note, 0);
 }
 
 static void sequence_stop(FilmAudio *audio)
@@ -457,13 +483,13 @@ static void sequence_stop(FilmAudio *audio)
 static void send_volume(FilmAudio *audio, int channel)
 {
     Sequence *s = &audio->seq;
-    fluid_synth_cc(audio->synth, channel, 7, s->volume[channel] * s->percent / 100);
+    film_synth_event(audio->synth, 0xb0 | channel, 7, s->volume[channel] * s->percent / 100);
 }
 
 static void sequence_event(FilmAudio *audio, bool sound)
 {
     Sequence *s = &audio->seq;
-    fluid_synth_t *synth = audio->synth;
+    FilmSynth *synth = audio->synth;
     uint8_t status = s->data[s->pos++];
     int channel = status & 0x0f;
     if (status == 0xff) {
@@ -492,12 +518,10 @@ static void sequence_event(FilmAudio *audio, bool sound)
         if (!b || s->held_count >= MAX_HELD)
             break;
         if (sound)
-            fluid_synth_noteon(synth, channel, a, b);
+            film_synth_event(synth, status, a, b);
         s->held[s->held_count++] = (HeldNote){(uint8_t)channel, a, (int)duration};
         break;
     }
-    case 0x8: fluid_synth_noteoff(synth, channel, a); break;
-    case 0xa: fluid_synth_key_pressure(synth, channel, a, b); break;
     case 0xb:
         if (a == 7) {
             s->volume[channel] = b;
@@ -514,12 +538,10 @@ static void sequence_event(FilmAudio *audio, bool sound)
                     s->depth--;
             }
         } else if (a < 110 || a > 120) {
-            fluid_synth_cc(synth, channel, a, b);
+            film_synth_event(synth, status, a, b);
         }
         break;
-    case 0xc: fluid_synth_program_change(synth, channel, a); break;
-    case 0xd: fluid_synth_channel_pressure(synth, channel, a); break;
-    case 0xe: fluid_synth_pitch_bend(synth, channel, a | (b << 7)); break;
+    default: film_synth_event(synth, status, a, b); break;
     }
 }
 
@@ -539,8 +561,11 @@ static void sequence_tick(FilmAudio *audio, bool sound)
     }
     if (s->wait > 0)
         s->wait--;
+    /* A corrupt FOR/NEXT loop with no delay must not hold the audio
+     * callback forever. */
+    unsigned events = 0;
     while (s->on && s->wait == 0) {
-        if (s->pos >= s->size) {
+        if (s->pos >= s->size || ++events > 65536) {
             s->on = false;
             break;
         }
@@ -562,7 +587,7 @@ static void sequence_start(FilmAudio *audio, const Clip *clip, int flag, double 
     Sequence *s = &audio->seq;
     *s = (Sequence){.data = clip->events, .size = clip->event_size, .on = true,
                     .percent = ((flag & 0xf) + 1) * 100 / 16};
-    fluid_synth_system_reset(audio->synth);
+    film_synth_reset(audio->synth);
     for (int ch = 0; ch < 16; ch++) {
         s->volume[ch] = 100;
         send_volume(audio, ch);
@@ -573,7 +598,7 @@ static void sequence_start(FilmAudio *audio, const Clip *clip, int flag, double 
         sequence_tick(audio, i == skip);
     if (skip > 0 && s->on) {
         for (int i = 0; i < s->held_count; i++)
-            fluid_synth_noteon(audio->synth, s->held[i].channel, s->held[i].note, 100);
+            film_synth_event(audio->synth, 0x90 | s->held[i].channel, s->held[i].note, 100);
     }
     s->frames_to_tick = (double)OUT_RATE / XMIDI_HZ;
 }
@@ -618,7 +643,7 @@ static void SDLCALL render(void *user, SDL_AudioStream *stream, int additional, 
             frames = SDL_max(1, (int)ceil(audio->seq.frames_to_tick));
         memset(music, 0, sizeof music);
         if (audio->synth)
-            fluid_synth_write_float(audio->synth, frames, music, 0, 2, music, 1, 2);
+            film_synth_render(audio->synth, music, frames);
         for (int f = 0; f < frames; f++) {
             /* The driver adds the voices around 0x80 and saturates. */
             float mix = voice_sample(&audio->voices[0]) + voice_sample(&audio->voices[1]) - 128.f;
@@ -697,7 +722,7 @@ static void resync(FilmAudio *audio, double time)
     audio->voices[1].pcm = NULL;
     sequence_stop(audio);
     if (audio->synth)
-        fluid_synth_all_sounds_off(audio->synth, -1);
+        film_synth_reset(audio->synth);
     for (int ch = 0; ch < 2; ch++)
         start_channel(audio, ch, time);
     SDL_UnlockAudioStream(audio->stream);
@@ -748,45 +773,27 @@ void film_audio_update(FilmAudio *audio, double film_time, bool playing)
     audio->last_time = film_time;
 }
 
-static bool open_synth(FilmAudio *audio, const char *soundfont)
-{
-    if (!soundfont || !*soundfont)
-        return false;
-    audio->settings = new_fluid_settings();
-    if (!audio->settings)
-        return false;
-    fluid_settings_setnum(audio->settings, "synth.sample-rate", OUT_RATE);
-    fluid_settings_setnum(audio->settings, "synth.gain", 0.3);
-    audio->synth = new_fluid_synth(audio->settings);
-    if (audio->synth && fluid_synth_sfload(audio->synth, soundfont, 1) >= 0)
-        return true;
-    fprintf(stderr, "stunt-film: could not load soundfont '%s'\n", soundfont);
-    if (audio->synth)
-        delete_fluid_synth(audio->synth);
-    delete_fluid_settings(audio->settings);
-    audio->synth = NULL;
-    audio->settings = NULL;
-    return false;
-}
-
-FilmAudio *film_audio_open(const char *res_dir, const char *soundfont,
+FilmAudio *film_audio_open(const FilmPack *pack, const char *res_dir, const char *soundfont,
                            const FilmCue *cues, int count, int tick_hz)
 {
-    if (!res_dir)
+    if (!res_dir && !pack)
         return NULL;
     FilmAudio *audio = calloc(1, sizeof *audio);
     if (!audio)
         return NULL;
     audio->tick_hz = tick_hz;
-    for (int i = 0; i < 6; i++) {
+    audio->pack = pack;
+    for (int i = 0; res_dir && i < 6; i++) {
         if (!archive_files[i])
             continue;
         char path[1200];
         snprintf(path, sizeof path, "%s/%s", res_dir, archive_files[i]);
         audio->archives[i] = read_file(path, &audio->archive_size[i]);
     }
-    if (load_exe(audio, res_dir))
+#ifndef __EMSCRIPTEN__
+    if (res_dir && load_exe(audio, res_dir))
         setup_driver(audio);
+#endif
     if (count > 0) {
         audio->cues = malloc((size_t)count * sizeof *cues);
         if (!audio->cues) {
@@ -799,9 +806,12 @@ FilmAudio *film_audio_open(const char *res_dir, const char *soundfont,
     /* Decode every cue up front so playback never waits on the driver. */
     for (int i = 0; i < count; i++)
         clip_of_cue(audio, &cues[i]);
-    if (!audio->cpu)
-        fprintf(stderr, "stunt-film: no sound driver, digitized sound is off\n");
-    open_synth(audio, soundfont);
+    for (int i = 0; i < audio->clip_count; i++) {
+        if (audio->clips[i].kind == KIND_MUSIC) {
+            audio->synth = film_synth_open(soundfont, OUT_RATE);
+            break;
+        }
+    }
 
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         fprintf(stderr, "stunt-film: no audio: %s\n", SDL_GetError());
@@ -825,17 +835,16 @@ void film_audio_close(FilmAudio *audio)
         return;
     if (audio->stream)
         SDL_DestroyAudioStream(audio->stream);
-    if (audio->synth)
-        delete_fluid_synth(audio->synth);
-    if (audio->settings)
-        delete_fluid_settings(audio->settings);
+    film_synth_close(audio->synth);
+#ifndef __EMSCRIPTEN__
     if (audio->cpu)
         uc_close(audio->cpu);
+    free(audio->image);
+#endif
     for (int i = 0; i < audio->clip_count; i++)
         free(audio->clips[i].pcm);
     free(audio->clips);
     free(audio->cues);
-    free(audio->image);
     for (int i = 0; i < 6; i++)
         free(audio->archives[i]);
     free(audio);

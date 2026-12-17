@@ -16,10 +16,10 @@ sample to the DMA buffer twice, so the cue itself plays at 6944 Hz.
 The first byte selects the encoding:
 
 - 0x00, then raw samples. The common-sound engine loops use this.
-- 0x02, then one parameter byte, then a nibble stream. The parameter's
-  bits 2 and 3 pick one of four playback curves in the sound driver.
-  They do not change the decoded samples. Each byte usually holds two
-  deltas. The driver adds the delta to a predictor that starts at 0x80
+- 0x02, then a nibble stream. Include the first byte after the type
+  when decoding. It usually selects the starting row. Each ordinary
+  byte holds two deltas. The driver adds the delta to a predictor
+  that starts at 0x80
   and writes that byte. The 16 delta rows live in STUNT.EXE at CS:0x166.
   A high nibble of 0 selects a new row (its low nibble is the row, and
   the byte emits no sample). A low nibble of 0 emits the high nibble,
