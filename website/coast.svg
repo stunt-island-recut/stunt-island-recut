@@ -1,10 +1,6 @@
 <!-- SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> -->
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 550">
   <defs>
-    <linearGradient id="red" x2="0" y2="1">
-      <stop stop-color="#ff9160"/><stop offset=".35" stop-color="#f34b21"/>
-      <stop offset="1" stop-color="#bc271d"/>
-    </linearGradient>
     <g id="tree">
       <path fill="#18505a" d="M-1 0v-5h-6l7-21L7-5H1v5z"/>
       <path fill="#216762" d="M0-26v21h-7z"/>
@@ -19,7 +15,7 @@
     <use href="#cloud" transform="translate(425 272) scale(1.48 .9)"/>
     <path d="M670 162h171l-56 4h-89zM92 154h104l-32 3h-58zM475 282h223l-70 5H503z"/>
   </g>
-  <g fill="#3c7281">
+  <g fill="#3c7281" transform="translate(81 42)">
     <path d="M731 198q10-2 15 3 6-10 18-10-12 4-17 14zM778 220q5-2 10 2 4-6 10-6l-10 9z"/>
   </g>
 
@@ -47,7 +43,7 @@
     <use href="#tree" transform="translate(850 366) scale(2)"/>
     <use href="#tree" transform="translate(575 451) scale(.7)"/>
   </g>
-  <g transform="translate(697 397)">
+  <g transform="translate(740 393) scale(.85)">
     <path fill="#fff5ce" d="m-20 1 8-84h24l8 84z"/>
     <path fill="#df4228" d="m-17-28 2-23h30l2 23z"/>
     <path fill="#182f44" opacity=".27" d="M2-83h10l8 84H4z"/>
@@ -57,53 +53,5 @@
     <path fill="#fff3cd" d="M24-20h40V0H24z"/>
     <path fill="#a7adb0" d="M24-20h15V0H24z"/>
     <path fill="#194358" d="M44-14h7v8h-7zm10 0h6v8h-6z"/>
-  </g>
-
-  <!-- Two bays of bracing, the far wings and the undercarriage. -->
-  <g transform="translate(356 222) rotate(8)">
-    <path fill="#c52d1a" d="m44-84 187-109 52 3 38 9L125-70zM47 24l186-125 71 8L129 39z"/>
-    <path fill="#fa5528" d="m44-84 187-109 56 4-167 103zM47 24l186-125 52 7L114 25z"/>
-    <path fill="#fff1cd" d="m177-77 19-1 55 18-16 11z" opacity=".55"/>
-    <g stroke="#182f44" stroke-width="5" fill="none">
-      <path d="m207-179 2 99 70-83m-110 8 4 72m-76-9L64-4m63-67 4 68"/>
-      <path d="M-6 24 40 93 98 21M54 21l44 44 31-52" stroke-width="8"/>
-    </g>
-    <ellipse cx="92" cy="70" rx="13" ry="19" fill="#152e40"/>
-    <ellipse cx="40" cy="95" rx="18" ry="24" fill="#142e41"/>
-    <ellipse cx="36" cy="94" rx="10" ry="16" fill="#365469"/>
-    <ellipse cx="36" cy="94" rx="6" ry="10" fill="#ffb632"/>
-    <!-- Tail, cockpit and fuselage -->
-    <path fill="#ab2a20" d="m288-27 57-32 59 3-68 38z"/>
-    <path fill="#eb3c1e" d="m269-19 51-76 25 1 27 75z"/>
-    <path fill="#fff2cf" d="m291-52 10-15 55 3 5 15z"/>
-    <path fill="#18374a" d="M101-42h67l-5 29h-46z"/>
-    <path fill="#26465c" d="m120-40 1-15 8-9 12 1 6 7 1 16z"/>
-    <path fill="#92dce3" d="m101-42-5-23 14 6 9 17z"/>
-    <path fill="url(#red)" d="m-1-52 105 3 15 12 39 3 14-8 180 13 14 14-21 12L55 52 0 53z"/>
-    <path fill="#a22721" d="m36 17 296-29L51 52H12z"/>
-    <path fill="#fff6d6" d="m27-28 108 7 14 13 188-11-203 30-12-16-98 8z"/>
-    <path fill="#ff602c" d="m276-17 96-5-53 30-89 7z"/>
-    <path fill="#b52d22" d="m230 15 89-7 53-30-44 36-92 7z"/>
-    <path fill="#19384a" d="m14-51 18 2 1 97-18 5z"/>
-    <!-- Near wings -->
-    <path fill="#aa251e" d="M51 18 143 7-35 152l-79 4-35-9-3-13z"/>
-    <path fill="#ff5227" d="M51 18 143 7-51 142l-66 3-35-11z"/>
-    <path fill="#ffeccb" d="m-97 103 104-2-26 19-104-2z"/>
-    <g stroke="#183444" stroke-width="5" fill="none">
-      <path d="M-101-7-97 102-34-24m16 0 10 111M81-81l-56 2 43 57 42-54"/>
-      <path d="m-101 0 93 87m-89 15 79-126" stroke-width="1.5"/>
-    </g>
-    <path fill="#b92619" d="m-165 24 198-116 113 10L-49 39l-76 6-33-9z"/>
-    <path fill="#ff5927" d="M-165 24 33-92l113 10L-63 31l-66 3z"/>
-    <path fill="#ff9761" d="M-165 24 33-92l25 2L-149 29z"/>
-    <path fill="#fff1d2" d="m-129 3 38-22 105 8-42 23z"/>
-    <!-- Radial engine and propeller -->
-    <ellipse rx="39" ry="54" fill="#f9421e"/>
-    <ellipse cx="-5" rx="34" ry="48" fill="#182f44"/>
-    <ellipse cx="-9" rx="24" ry="38" fill="#365469"/>
-    <ellipse cx="-30" rx="51" ry="122" fill="#fafff2" opacity=".25" stroke="#fff" stroke-width="2"/>
-    <path d="M-34-7q-25-60-20-96 14 17 27 95zm3 14q25 60 20 96-14-17-27-95z" fill="#17394c" opacity=".66"/>
-    <path fill="#ffc149" d="M-31-16 0-19v38l-31-3q-24-15 0-32"/>
-    <ellipse cx="-31" rx="12" ry="16" fill="#ffe28a"/>
   </g>
 </svg>

@@ -25,16 +25,26 @@ nav a { text-decoration: none }
   overflow: hidden;
   background: linear-gradient(#9cd9ee, #e1f4ec 57%, #fff0c6 83%, #68bbc5 83%, #308caa);
 }
-.sky::before {
+.sky::before, .sky::after {
   content: "";
   position: absolute;
-  inset: 0;
-  background: url(coast.svg) no-repeat max(100%, 50% + min(22vw, 290px)) bottom / auto 100%;
   z-index: -1;
+}
+.sky::before {
+  inset: 0;
+  background: url(coast.svg) no-repeat right bottom / auto 100%;
+}
+.sky::after {
+  right: 0;
+  top: 32%;
+  transform: translateY(-50%);
+  width: min(44%, 630px);
+  aspect-ratio: 670 / 365;
+  background: url(biplane.svg) no-repeat center / contain;
 }
 .hero { padding-block: clamp(50px, 5vw, 72px) clamp(112px, 10vw, 145px) }
 h1 {
-  font: 1000 clamp(56px, 6.3vw, 86px)/.93 system-ui, sans-serif;
+  font: 1000 min(6.3vw, 86px)/.93 system-ui, sans-serif;
   text-transform: uppercase;
   letter-spacing: -.065em;
   transform: skewX(-10deg);
@@ -67,7 +77,6 @@ small { font: bold .81rem monospace; color: var(--accent); text-transform: upper
 .about a { display: inline-block; margin-right: 1.3rem }
 footer { font-size: .86rem; padding: 1.6rem 0; color: #425764 }
 @media (max-width: 1050px) {
-  .sky::before { background-position: calc(50% + 28vw) bottom }
   .columns { gap: 1.5rem }
 }
 @media (max-width: 800px) {
@@ -75,6 +84,7 @@ footer { font-size: .86rem; padding: 1.6rem 0; color: #425764 }
   .hero { padding-block: 2.5rem 62vw }
   .sky { background: linear-gradient(#b1e3f1, #e1f4ec calc(100% - 35vw), #fff0c6 calc(100% - 11vw), #68bbc5 calc(100% - 11vw), #308caa) }
   .sky::before { background-size: 110% auto; background-position: center bottom }
+  .sky::after { top: auto; bottom: 20vw; right: 10%; width: 80%; transform: none }
   .hero p { max-width: 29rem; margin-block: 1rem }
   h1 { font-size: min(11.5vw, 74px) }
   .columns, .start, .about { grid-template-columns: 1fr; gap: .9rem }

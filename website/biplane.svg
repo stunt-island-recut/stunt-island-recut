@@ -1,0 +1,100 @@
+<!-- SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="130 35 670 365">
+  <!-- Looking down over the port bow. The chord runs aft to the right
+       and up. Both wings share the same span and chord directions. -->
+  <defs>
+    <linearGradient id="red" x2="0" y2="1">
+      <stop stop-color="#ff9160"/><stop offset=".35" stop-color="#f34b21"/>
+      <stop offset="1" stop-color="#bc271d"/>
+    </linearGradient>
+    <g id="wing">
+      <path fill="#ad271f" d="M-54-185l6-20 18-10h54l25 9 5 17v378l-5 17-25 9h-54l-18-10-6-20z"/>
+      <path fill="#ff5825" d="M-54-185l6-20 18-10h54l25 9 5 17v378l-5 17-25 9h-44l-23-11-6-19v-370z"/>
+      <path fill="#ff9260" d="M-54-185l6-20 18-10h11l-19 12-4 18v372l6 17 16 11-21-9-13-21z"/>
+      <path fill="#fff3cd" d="M-54-185H54v24H-54zm0 33H54v7H-54zm0 297H54v7H-54zm0 16H54v24H-54z"/>
+      <path fill="#af3020" opacity=".25" d="M30-212l5 2v107H30zm0 315h5v107l-5 2z"/>
+    </g>
+    <g id="wheel" transform="rotate(12)">
+      <ellipse fill="#122d42" rx="17" ry="24"/>
+      <ellipse fill="#36536a" cx="4" rx="12" ry="19"/>
+      <ellipse fill="#182f44" cx="6" rx="10" ry="16"/>
+      <ellipse fill="#ffb535" cx="7" rx="6" ry="10"/>
+      <ellipse fill="#fff2b3" cx="8" rx="3" ry="5"/>
+    </g>
+    <g id="cylinder">
+      <path fill="#517083" d="M-6-44H6L4-12H-4z"/>
+      <path stroke="#183444" stroke-width="2" d="M-7-39H7m-14 5H7m-14 5H7"/>
+    </g>
+  </defs>
+
+  <!-- Bottom wing, far struts and fixed landing gear. -->
+  <use href="#wing" transform="matrix(1 -.22 .91 .355 439 259)"/>
+  <path fill="#a82a21" opacity=".5" d="M259 169l240 46 108 70-89 16-215-93z"/>
+  <g stroke="#172f44" fill="none" stroke-linejoin="round">
+    <path stroke-width="6" d="M241 106l28 111 42-129 25 113"/>
+    <path stroke-width="1.6" d="M241 106l95 95"/>
+    <path stroke-width="8" d="M321 268l22 48 72-65m-72 65 99 34-48-77m48 77 30-97"/>
+  </g>
+  <use href="#wheel" transform="translate(343 316) scale(.88)"/>
+  <use href="#wheel" x="442" y="350"/>
+
+  <!-- Fin, stabilizer and tail wheel. -->
+  <path fill="#183444" d="M662 165l12 24 6-2-8-27z"/>
+  <ellipse fill="#142e41" cx="678" cy="189" rx="7" ry="10"/>
+  <path fill="#be2d1f" d="M628 165l-72-31 13-9 36-2 82 29z"/>
+  <path fill="#f7401f" d="M596 168l46-73q11-18 25-18 17 0 23 22l13 57-20 13z"/>
+  <path fill="#ff7843" d="M609 148l33-53q11-18 25-18l7 1-22 16z"/>
+  <path fill="#fff2ce" d="M621 128l12-19 57-12 4 16z"/>
+  <path stroke="#ad2c20" stroke-width="2" d="M668 78l11 76"/>
+  <!-- Pilot, goggles, windscreen and open cockpit. -->
+  <path fill="#bc291c" d="M545 134l27-11 20 2 28-13-15 16-24 4-23 11z"/>
+  <path fill="#142e41" d="M473 168l38-25 31-4 17 11 11 15-61 16z"/>
+  <path fill="#ffc16b" d="M512 126l8-13 18 2 5 20-10 15-16-3-1-8-7-1z"/>
+  <path fill="#653429" d="M511 124q1-18 20-17 19 1 17 25l-4 11-14-2-5-17z"/>
+  <path fill="#a54e2b" d="M512 120q6-19 25-11l-12 2-6 10z"/>
+  <path fill="#163448" d="M509 123l38-6 1 5-23 4-4 8-11-1z"/>
+  <path fill="#a9e3ed" d="M511 125l9-1-6 7h-3z"/>
+  <path fill="#da3020" d="M524 145l22-8 9 7-25 8z"/>
+  <path fill="#83d5e2" stroke="#1b4051" stroke-width="3" d="M472 168l12-30 10-5 14 29z"/>
+  <path fill="#fffcd9" d="M480 157l6-17 7-3z"/>
+
+  <!-- Tapered fuselage, racing stripe and near stabilizer. -->
+  <path fill="url(#red)" d="M304 191l118-24 69-9 15 7 47-8 8-11 97-1 35 6 10 9-16 13-254 100-107 26z"/>
+  <path fill="#aa261e" d="M326 299l10-25 107-20 240-86-27 17-223 88z"/>
+  <path fill="#fff3d4" d="M349 219l139-29 12 7 163-36-172 53-13-10-125 33z"/>
+  <path fill="#8a261b" d="M384 240l33-8v5l-33 8zm0 9 32-8v5l-32 8zm0 9 31-8v5l-31 8z"/>
+  <path fill="#af291e" d="M622 166l66-9 79 31-13 10-39 1z"/>
+  <path fill="#ff622e" d="M622 166l66-14 79 31-13 10-39 1z"/>
+  <path fill="#fff0cb" d="M704 190l-17-6 57-10 12 5z"/>
+  <!-- Engine cowl and nine-cylinder radial. -->
+  <path fill="#fa4320" d="M304 191l44-9q32 1 40 47 7 41-18 59l-44 11z"/>
+  <path fill="#ff8656" d="M304 191l44-9q18 1 29 18l-44 10z"/>
+  <path fill="#ca2a1b" d="M363 252l25-7q0 29-18 43l-44 11z"/>
+  <g transform="translate(315 245) rotate(-12)">
+    <ellipse rx="39" ry="56" fill="#ff6031"/>
+    <ellipse rx="35" ry="51" fill="#112d3f"/>
+    <g transform="scale(.68 1)">
+      <use href="#cylinder"/>
+      <use href="#cylinder" transform="rotate(40)"/>
+      <use href="#cylinder" transform="rotate(80)"/>
+      <use href="#cylinder" transform="rotate(120)"/>
+      <use href="#cylinder" transform="rotate(160)"/>
+      <use href="#cylinder" transform="rotate(200)"/>
+      <use href="#cylinder" transform="rotate(240)"/>
+      <use href="#cylinder" transform="rotate(280)"/>
+      <use href="#cylinder" transform="rotate(320)"/>
+    </g>
+    <ellipse rx="15" ry="22" fill="#233e52"/>
+    <ellipse cx="-18" rx="68" ry="109" fill="#fffce1" opacity=".23"/>
+    <path fill="#142e41" opacity=".66" d="M-22-9q-35-55-27-77 18 10 34 71zm8 18q35 55 27 77-18-10-34-71z"/>
+    <path fill="#ffb32f" d="M-3-16q12 16 0 32-24-2-37-16 13-14 37-16"/>
+    <path fill="#fff3a6" d="M-40 0q13-14 37-16l-7 9z"/>
+  </g>
+  <!-- Cabane and near interplane struts. -->
+  <g fill="none" stroke="#183444" stroke-linejoin="round">
+    <path stroke-width="6" d="M363 153l41 36 32-59m6 22 17 27 17-34"/>
+    <path stroke-width="7" d="M524 215l9 109 62-124 9 108"/>
+    <path stroke-width="1.8" d="M524 215l80 93m-201-119 130 135m-98-60 89-49"/>
+  </g>
+  <use href="#wing" transform="matrix(1 -.22 1 .39 424 153)"/>
+</svg>
