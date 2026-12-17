@@ -46,10 +46,20 @@ formats from the original game are listed in
 Open the [online film player](https://stunt-island-recut.github.io/film-player/)
 or run `nix run .#film-player-wasm` and open [the local player](http://127.0.0.1:8000/).
 Pass a different port with `nix run .#film-player-wasm -- 8080`.
-Use **Open ZIP or files** to select `Stunt_Island_Archive_2026.zip`
-directly. Filter by filename or directory, select a film and press
-**Play**. The browser reads the ZIP directory and extracts just the
-selected film and its resources locally. No files are uploaded.
+Filter by filename or directory, select a film and press **Play**.
+When the [archive mirror](https://github.com/stunt-island-recut/stunt-island-archive)
+is available, the player loads its index automatically and fetches only
+the selected film and resources, checking their SHA-256 digests.
+Use **Open ZIP or files** to select the original
+[Stunt Island Archive 2026](https://armknechted.com/sicentral/newpage/SIArchive.html)
+ZIP instead. The player extracts individual entries locally. No files
+are uploaded. **Stunt Island Archive** returns to the hosted collection.
+
+For the same default library locally, check out the mirror alongside
+this repository and run `python3 ../stunt-island-archive/library.py --symlink`
+once before starting `nix run .#film-player-wasm`. The launcher serves
+the generated library at `/stunt-island-archive/files/`. The standalone
+Nix build remains independent of the mirror.
 
 - The archive has 566 films. 286 have matching MAKEONE packs, and
   two takes also share those packs. These entries appear immediately.

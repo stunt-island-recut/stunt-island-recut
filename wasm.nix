@@ -61,8 +61,21 @@ in {
   serve = {
     type = "app";
     program = toString (pkgs.writeShellScript "serve-stunt-film" ''
-      exec ${pkgs.python3}/bin/python3 -m http.server --bind 127.0.0.1 \
-        --directory ${site} "''${1:-8000}"
+      set -eu
+      root=${site}
+      archive="$PWD/../stunt-island-archive/public/files"
+      if [ -f "$archive/index.json" ]; then
+        # Mirror the two Pages sites locally without copying the archive
+        # into the Nix store or exposing either repository's .git directory.
+        export PATH=${pkgs.coreutils}/bin:$PATH
+        root=$(mktemp -d)
+        trap 'rm -rf -- "$root"' EXIT
+        ln -s ${site}/* "$root/"
+        mkdir "$root/stunt-island-archive"
+        ln -s "$archive" "$root/stunt-island-archive/files"
+      fi
+      ${pkgs.python3}/bin/python3 -m http.server --bind 127.0.0.1 \
+        --directory "$root" "''${1:-8000}"
     '');
     meta.description = "Serve the WebAssembly film player on localhost";
   };

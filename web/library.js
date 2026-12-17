@@ -5,6 +5,7 @@ const ui = Object.fromEntries([...document.querySelectorAll("[id]")].map(e => [e
 const filmName = /\.(FLM|TKE)$/i;
 const gameFile = /^(STUNT\.EXE|PFONT\.BIN|RES\/[A-Z0-9_~-]+\.(RES|SMP|XMM))$/;
 let library = new Map();
+let archive;
 let game = new Map();
 let reader;
 let frame;
@@ -15,6 +16,7 @@ function report(message) {
 }
 
 function controls() {
+  ui.archive.disabled = busy || library === archive;
   ui.open.disabled = ui.folder.disabled = busy;
   ui.play.disabled = ui.film.disabled = busy || !ui.film.value;
   ui.filter.disabled = busy || !(library.size || game.size);
@@ -32,6 +34,8 @@ function finished(code) {
 }
 
 function listFilms() {
+  ui.prompt.textContent = library === archive ? "Choose a film from the Stunt Island Archive 2026" :
+    library.size || game.size ? "Choose a film and press Play" : "Open the Stunt Island Archive ZIP";
   const available = new Map([...game, ...library]);
   const all = [...available.keys()].filter(name => filmName.test(name));
   const playable = all.filter(name => game.size || library.has(name.replace(filmName, ".ALL")));
@@ -63,6 +67,50 @@ async function chooseFilm() {
 function localFile(file, name) {
   return {name, read: async () => new Uint8Array(await file.arrayBuffer())};
 }
+
+// An independently hosted library is optional. Standalone builds and
+// offline sessions can still open local files without waiting for it.
+async function loadArchive() {
+  const base = new URL("../stunt-island-archive/files/", document.baseURI);
+  const response = await fetch(new URL("index.json", base));
+  if (response.status === 404) return;
+  if (!response.ok) throw new Error("Cannot read the archive index.");
+  const entries = new Map();
+  for (const [name, integrity] of Object.entries(await response.json())) {
+    const parts = name.split("/");
+    if (parts.some(p => !p || p === "." || p === "..") ||
+        !/^sha256-[A-Za-z0-9+/]{43}=$/.test(integrity))
+      throw new Error("Invalid archive entry: " + name);
+    // Names such as WOW#1.FLM must reach the server literally.
+    const url = new URL(parts.map(encodeURIComponent).join("/"), base);
+    entries.set(name.toUpperCase(), {name, read: async () => {
+      try {
+        const file = await fetch(url, {integrity});
+        if (!file.ok) throw new Error(file.statusText);
+        return new Uint8Array(await file.arrayBuffer());
+      } catch {
+        throw new Error("Could not download or verify " + name + ". Try reloading the page.");
+      }
+    }});
+  }
+  if (!entries.size) return;
+  archive = entries;
+  ui.archive.hidden = false;
+  // Never replace a collection the user opened while the request ran.
+  if (!library.size && !busy) {
+    library = archive;
+    listFilms();
+  }
+  controls();
+}
+
+ui.archive.onclick = () => working(async () => {
+  await reader?.close();
+  reader = null;
+  library = archive;
+  ui.filter.value = "";
+  listFilms();
+});
 
 async function openLibrary(files) {
   const entries = new Map();
@@ -182,3 +230,5 @@ ui.full.onclick = async () => {
   await ui.screen.requestFullscreen();
   frame?.contentDocument.querySelector("canvas")?.focus();
 };
+
+loadArchive().catch(error => console.warn("Local files only.", error));

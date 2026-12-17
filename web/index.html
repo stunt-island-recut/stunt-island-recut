@@ -38,6 +38,7 @@
 <header>
   <h1>Stunt Island <span>Film player</span></h1>
   <nav>
+    <button id="archive" hidden>Stunt Island Archive</button>
     <button id="open">Open ZIP or files</button>
     <input hidden id="files" type="file" multiple accept=".zip,.flm,.tke,.all,.exe,.bin,.set">
     <button id="folder">Add game folder</button>
@@ -52,7 +53,7 @@
 </nav>
 <main id="screen">
   <div id="empty">
-    <strong>Open the Stunt Island Archive ZIP</strong>
+    <strong id="prompt">Open the Stunt Island Archive ZIP</strong>
     <p>Or select a film and its matching .ALL together. Include PLAYONE.EXE for the island and PFONT.BIN for titles.</p>
     <p>For films and takes without a pack, add your extracted game folder.</p>
   </div>
