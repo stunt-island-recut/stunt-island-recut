@@ -43,10 +43,15 @@ let
     buildPhase = ''
       ${setup}
       emcc -std=c17 -O3 -Wall -Wextra -I${sdl}/include -isystem ${tsf} \
-        film-main.c ${sources} ${sdl}/lib/libSDL3.a -lm \
+        film-main.c webxr.c ${sources} ${sdl}/lib/libSDL3.a -lm \
         -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH \
         -sSTACK_SIZE=4MB -sASYNCIFY -sASYNCIFY_STACK_SIZE=65536 \
+        -sASYNCIFY_IMPORTS=wait_for_frame \
         -sEXPORTED_RUNTIME_METHODS=FS -sEXIT_RUNTIME -o player.js
+    '';
+    doCheck = true;
+    checkPhase = ''
+      ${pkgs.nodejs}/bin/node ${./tools/test-webxr.mjs} ${./web/webxr.js}
     '';
     installPhase = ''
       install -Dm644 player.js player.wasm ${./web}/* ${zip}/dist/zip.min.js \

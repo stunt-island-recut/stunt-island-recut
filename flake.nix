@@ -183,7 +183,7 @@ HELP
             install -Dm644 ${./website}/* -t "$out"
             install -Dm644 ${wasm.site}/* -t "$out/film-player"
             install -Dm644 ${./films}/*.FLM ${./sets}/*.SET -t "$out/downloads"
-            for file in index.html film-player/{index.html,player.js,player.wasm,GeneralUser-GS.sf2}; do
+            for file in index.html film-player/{index.html,player.html,webxr.js,player.js,player.wasm,GeneralUser-GS.sf2}; do
               test -s "$out/$file"
             done
           '';

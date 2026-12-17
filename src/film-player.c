@@ -35,6 +35,7 @@
 #include <math.h>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
+#include "webxr.h"
 #else
 #include <spawn.h>
 #endif
@@ -5307,7 +5308,7 @@ static void draw_xr_eye(Gl *gl, Vr *vr, int index, const VrEye *xr, const Scene 
     float ev[16];
     eye_view(ev, &se, view);
     vr_bind_eye(vr, index);
-    draw_scene(gl, scene, ev, se.fov, 0, 0, xr->width, xr->height);
+    draw_scene(gl, scene, ev, se.fov, xr->x, xr->y, xr->width, xr->height);
 }
 
 /* Keep all panel geometry in metres, including the controller hit test. */
@@ -5787,17 +5788,11 @@ static void render_menus(Menu *menu, RenderMenus *m, int *aspect43, int *game_pi
     menu_submenu(menu, "Debug...", &m->debug);
 }
 
-#ifdef __EMSCRIPTEN__
-EM_ASYNC_JS(void, next_frame, (), {
-    await new Promise(resolve => requestAnimationFrame(resolve));
-});
-#endif
-
 static void present_window(SDL_Window *window)
 {
     SDL_GL_SwapWindow(window);
 #ifdef __EMSCRIPTEN__
-    next_frame();
+    webxr_next_frame();
 #endif
 }
 
@@ -5839,8 +5834,14 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
     render_menus(&menu, &settings, &v3d.aspect43, &v3d.game_pixels, &fullscreen,
                  &wire, &full_bright, NULL);
     VrSettings headset = {0};
+#ifdef __EMSCRIPTEN__
+    /* WebXR sessions come and go without reopening the film. */
+    headset.scale = 1.f;
+    headset.level = headset.width = headset.distance = 1;
+#else
     if (vr)
         vr_menu(&menu, &headset, vr, false);
+#endif
     menu_action(&menu, "Model viewer", ACT_MODELS);
     menu_action(&menu, "Open film...", ACT_OPEN);
     browser.open = 0;
@@ -5852,6 +5853,9 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
     if (!capturing)
         audio = film_audio_open(world_pack, world_res_dir, getenv("STUNT_SOUNDFONT"), film->cues,
                                 film->cue_count, TICK_HZ);
+#ifdef __EMSCRIPTEN__
+    webxr_enable(1);
+#endif
     Uint64 last = SDL_GetTicks();
     Uint64 timeline_until = last + TIMELINE_MS;
     int running = 1;
@@ -5864,6 +5868,11 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
             if (film->frames > 0 && film_time > film->frames)
                 film_time = film->frames;
         }
+#ifdef __EMSCRIPTEN__
+        vr = webxr_current();
+        if (vr && webxr_take_select())
+            paused = !paused;
+#endif
         bool seeking = false;
         bool show_timeline = false;
         SDL_Event event;
@@ -6057,11 +6066,17 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
             want_models = 0;
             film_audio_update(audio, film_time, false);
             unsigned shape = chase >= 0 ? shape_at(&film->slots[chase], film_time) : 0;
+#ifdef __EMSCRIPTEN__
+            webxr_enable(0);
+#endif
             int r = view_models(&gl, shape, -1, NULL, NULL, 1, 0, 0, false, film->path, next);
             if (r != APP_BACK) {
                 result = r;
                 break;
             }
+#ifdef __EMSCRIPTEN__
+            webxr_enable(1);
+#endif
             SDL_SetWindowTitle(window, film->title[0] ? film->title : "stunt-film");
             menu_close(window, &cam);
             last = SDL_GetTicks();
@@ -6099,8 +6114,11 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         }
 
 
-        int vr_state = VR_IDLE;
         VrEye xr[2];
+#ifdef __EMSCRIPTEN__
+        int view_count = vr ? webxr_views(xr) : 0;
+#else
+        int vr_state = VR_IDLE;
         if (vr) {
             vr_state = vr_begin_frame(vr, xr);
             if (vr_exit_requested(vr))
@@ -6108,7 +6126,9 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
             if (!vr_paced(vr) && !capturing && vr_state != VR_RENDER)
                 SDL_Delay(10);
         }
-        int vr_live = vr_state == VR_RENDER;
+        int view_count = vr_state == VR_RENDER ? 2 : 0;
+#endif
+        int vr_live = view_count > 0;
 
         Shot shot = shot_at(film, film_time);
         if (chase < 0 || !followable(&film->slots[chase], film_time))
@@ -6223,15 +6243,17 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         static float hud[HUD_CAP * 6];
 
         if (vr_live) {
+#ifndef __EMSCRIPTEN__
             if (!vr_set_samples(vr, headset.samples[headset.msaa]))
                 headset.msaa = 0;
-            for (int e = 0; e < 2; e++) {
+#endif
+            for (int e = 0; e < view_count; e++) {
                 draw_xr_eye(&gl, vr, e, &xr[e], &scene, view, headset.scale);
                 /* The titles, and the HUD and the menu while they are
                  * wanted, on a panel ahead of the seat. */
                 float pm[16];
                 panel_mvp(pm, &xr[e], panel_geometry(&headset));
-                glViewport(0, 0, xr[e].width, xr[e].height);
+                glViewport(xr[e].x, xr[e].y, xr[e].width, xr[e].height);
                 glUniformMatrix4fv(mvp_loc, 1, GL_FALSE, pm);
                 if (!cam.on && external.mode == CAM_FILM)
                     draw_tris(title_verts, build_title(film, film_time, PANEL_W, PANEL_H));
@@ -6239,10 +6261,17 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                     draw_tris(hud, build_hud(hud, HUD_CAP, film, film_time, label, PANEL_W));
                 draw_tris(title_verts, build_menu(&menu, PANEL_W, PANEL_H));
                 draw_tris(title_verts, build_browser(&browser, PANEL_W, PANEL_H));
+#ifndef __EMSCRIPTEN__
                 vr_finish_eye(vr, e);
+#endif
             }
             vr_end_frame(vr);
+#ifdef __EMSCRIPTEN__
+            present_window(window);
+            continue;
+#else
             vr_mirror(vr, w, h, headset.eyes, headset.crop, false, NULL);
+#endif
         } else {
             if (v3d.aspect43 || stereo == STEREO_SIDE_BY_SIDE || stereo == STEREO_CROSS) {
                 glViewport(0, 0, w, h);
@@ -6311,7 +6340,11 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         draw_tris(title_verts, build_browser(&browser, w, h));
         present_window(window);
     }
+#ifdef __EMSCRIPTEN__
+    webxr_enable(0);
+#else
     vr_save_settings(&headset);
+#endif
     film_audio_close(audio);
     if (pad)
         SDL_CloseGamepad(pad);

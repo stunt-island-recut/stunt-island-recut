@@ -10,6 +10,11 @@
 <canvas id="canvas" tabindex="0" oncontextmenu="return false"></canvas>
 <script>
 const screenCanvas = document.querySelector("canvas");
+screenCanvas.addEventListener("webglcontextlost", () => {
+  // Switching graphics adapters for XR can invalidate all GL resources.
+  parent.report("Graphics context lost. Press Play to reload the film.");
+  parent.finished(1);
+});
 var Module = {
   canvas: screenCanvas,
   arguments: parent.playback.args,
@@ -22,9 +27,13 @@ var Module = {
     screenCanvas.focus();
   }],
   printErr: message => parent.report(message),
-  onAbort: error => parent.report("Playback failed. " + error),
+  onAbort: error => {
+    window.filmXR?.exit();
+    parent.report("Playback failed. " + error);
+  },
   onExit: code => parent.finished(code)
 };
 </script>
+<script src="webxr.js"></script>
 <script src="player.js"></script>
 </html>

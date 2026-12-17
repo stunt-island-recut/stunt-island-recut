@@ -177,6 +177,11 @@ O or **Open film** focuses the page's search field. Pick a film from the
 list and press **Play**. The page also has **Stop** and **Full screen**
 buttons. Browsers can reserve keys such as Escape and the function keys.
 
+On a compatible headset, start playback and choose **Enter VR**.
+The controller's select action (usually the trigger) pauses or resumes.
+Squeeze the grip or press R to recenter. Choose **Exit VR** or end the
+session from the headset to return to the page.
+
 ### Film
 
 | Keyboard, mouse | Gamepad | Action |

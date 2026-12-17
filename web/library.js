@@ -20,10 +20,24 @@ function controls() {
   ui.open.disabled = ui.folder.disabled = busy;
   ui.play.disabled = ui.film.disabled = busy || !ui.film.value;
   ui.filter.disabled = busy || !(library.size || game.size);
-  ui.stop.disabled = ui.full.disabled = !frame;
+  ui.stop.disabled = !frame;
+  ui.full.disabled = !frame || ui.screen.classList.contains("immersive");
+}
+
+function vrControls(source, available, active, pending) {
+  if (source !== frame?.contentWindow) return;
+  if (pending) report(frame.title);
+  ui.vr.hidden = !available && !active && !pending;
+  ui.vr.textContent = pending ? "Starting VR…" : active ? "Exit VR" : "Enter VR";
+  ui.vr.disabled = pending;
+  ui.screen.classList.toggle("immersive", active);
+  controls();
 }
 
 function finished(code) {
+  frame?.contentWindow.filmXR?.exit();
+  ui.vr.hidden = true;
+  ui.screen.classList.remove("immersive");
   frame?.remove();
   frame = null;
   window.playback = null;
@@ -59,6 +73,9 @@ ui.filter.oninput = () => {
 };
 
 async function chooseFilm() {
+  // Finish rendering the current XR frame before leaving its session.
+  const xr = frame?.contentWindow.filmXR;
+  if (xr?.session) queueMicrotask(() => xr.exit());
   if (document.fullscreenElement) await document.exitFullscreen();
   ui.filter.focus();
   ui.filter.select();
@@ -220,12 +237,17 @@ ui.play.onclick = () => working(async () => {
   ui.empty.hidden = true;
   frame = document.createElement("iframe");
   frame.title = name;
-  frame.allow = "autoplay; fullscreen";
+  frame.allow = "autoplay; fullscreen; xr-spatial-tracking";
   frame.src = "player.html";
   ui.screen.append(frame);
   report(name);
 });
 ui.stop.onclick = () => finished(0);
+ui.vr.onclick = () => {
+  const xr = frame.contentWindow.filmXR;
+  if (xr.session) xr.exit();
+  else xr.enter();
+};
 ui.full.onclick = async () => {
   await ui.screen.requestFullscreen();
   frame?.contentDocument.querySelector("canvas")?.focus();

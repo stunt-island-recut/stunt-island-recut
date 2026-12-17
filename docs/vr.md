@@ -10,7 +10,40 @@ space. Use the runtime to set your preferred seated position. Recenter
 VR in the game or R in the film player places the origin at the headset’s
 current position and uses its horizontal heading for this session.
 
-## Headset settings
+## WebXR playback
+
+Open the [film player](https://stunt-island-recut.github.io/film-player/)
+in a WebXR browser, pick a film and press **Play**. **Enter VR** appears
+below the picture once the film is ready and the browser reports support
+for immersive VR. Allow the headset request. Use HTTPS for a hosted site.
+The local launcher also works on the same machine via `127.0.0.1`.
+When embedding the player, allow `xr-spatial-tracking` in the iframe
+and the site's [permissions policy](https://www.w3.org/TR/webxr/#permissions-policy).
+
+Look straight ahead when you enter. The film camera supplies the seat
+and follows the cuts. Each eye uses the headset's position, rotation and
+field of view. The horizon stays level by default. Titles, menus and
+the timeline appear on a panel in front of you.
+
+| Action | Control |
+| --- | --- |
+| Pause or resume | Select (usually the trigger) or Space |
+| Recenter position and heading | Squeeze the grip or press R |
+| Follow camera pitch and roll | H |
+| Grow or shrink the world | Page Up or Page Down |
+| Return to the page at the current film position | **Exit VR** or the headset's exit control |
+
+During immersive playback the page shows **Playing in headset**.
+Stopping, switching films or opening the model viewer ends the session.
+Use **Enter VR** again when the next film is ready.
+
+The browser and native players share the scene and panel renderer.
+The browser draws directly into the [WebXR layer](https://www.w3.org/TR/webxr/#xrwebgllayer-interface)
+inside the session's animation callback. Run `node tools/test-webxr.mjs`
+to check frame scheduling and session changes without a headset. The
+WebAssembly build runs this check too.
+
+## Native headset settings
 
 In both programs, **VR → World** defaults to **100%** (life size).
 The two cameras use the eye positions reported by OpenXR, including

@@ -81,7 +81,12 @@ and frame counts, or click there to seek. The timeline hides after one
 second. Use the page's **Full screen** button for browser fullscreen.
 The browser build uses SDL3, WebGL, the portable digital sound decoders
 and TinySoundFont for XMIDI. A film with XMIDI loads the 31 MiB
-GeneralUser GS SoundFont from the same site. OpenXR is native only.
+GeneralUser GS SoundFont from the same site.
+
+On a WebXR headset, open the player over HTTPS, start a film and
+choose **Enter VR**. Look around from the film camera, use the trigger
+to pause or resume and squeeze the grip to recenter. **Exit VR** returns
+to the same film on the page. See [WebXR playback](docs/vr.md#webxr-playback).
 
 For static hosting, `nix build .#film-player-wasm` produces the site in
 `result/`. Serve its contents over HTTP with `.wasm` files served as

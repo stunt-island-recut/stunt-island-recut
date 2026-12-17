@@ -25,6 +25,9 @@
     button { font-size: .9rem }
   }
   #screen { background: #05080c; aspect-ratio: 16/9; display: grid; place-items: center; margin: 1rem 0 }
+  #screen.immersive { position: relative }
+  #screen.immersive::after { content: "Playing in headset"; position: absolute; inset: 0;
+    display: grid; place-items: center; background: #05080c }
   iframe { border: none; width: 100%; height: 100%; display: block }
   #empty { text-align: center; margin: 2rem; max-width: 30rem }
   #empty strong { color: #ffcb63; font-size: 1.25rem }
@@ -60,6 +63,7 @@
 </main>
 <nav>
   <span id="status" role="status">Your files stay in this browser.</span>
+  <button id="vr" hidden>Enter VR</button>
   <button id="full" disabled>Full screen</button>
 </nav>
 <footer>
@@ -73,6 +77,8 @@
   <span><kbd>Esc</kbd> Exit</span>
   <p>Hover along the bottom to see elapsed and total time and frame counts. Click to seek.
     The timeline hides after one second and reappears when you seek or step.</p>
+  <p>On a WebXR headset, start a film and choose <strong>Enter VR</strong>.
+    Use the trigger to pause or resume and squeeze the grip to recenter.</p>
 </footer>
 <script src="zip.min.js"></script>
 <script src="library.js"></script>

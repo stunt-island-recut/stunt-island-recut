@@ -3,7 +3,7 @@
 #ifndef STUNT_VR_H
 #define STUNT_VR_H
 
-/* An OpenXR headset for stunt-film. Each eye is drawn into a
+/* The native OpenXR backend for stunt-film. Each eye is drawn into a
  * framebuffer of its own and copied into the runtime's swapchain. The
  * window shows a mirror. A simulated headset draws the same way with a
  * fixed pose and no runtime, for captures and tests.
@@ -20,7 +20,8 @@ typedef struct {
     float pos[3];
     /* Tangents of the half angles: left and down are negative. */
     float tan_left, tan_right, tan_down, tan_up;
-    int width, height;
+    /* WebXR places both eyes in one framebuffer. */
+    int x, y, width, height;
 } VrEye;
 
 enum {

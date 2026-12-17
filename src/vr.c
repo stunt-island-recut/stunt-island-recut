@@ -850,6 +850,7 @@ int vr_begin_frame(Vr *vr, VrEye eye[2])
         e->tan_right = tanf(vr->views[i].fov.angleRight);
         e->tan_down = tanf(vr->views[i].fov.angleDown);
         e->tan_up = tanf(vr->views[i].fov.angleUp);
+        e->x = e->y = 0;
         e->width = vr->eye[i].w;
         e->height = vr->eye[i].h;
     }
