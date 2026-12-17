@@ -1,0 +1,83 @@
+/* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
+:root {
+  --ink: #122e40;
+  --accent: #c93717;
+  --paper: #fffcf4;
+  --line: #c9cfc8;
+  color: var(--ink);
+  background: var(--paper);
+  font: 17px/1.55 system-ui, sans-serif;
+}
+* { box-sizing: border-box }
+body, h1, h2, h3, p, ul { margin: 0 }
+.wrap { width: min(88%, 1160px); margin: auto }
+a { color: inherit; text-underline-offset: .2em; font-weight: 650 }
+a:hover { color: var(--accent) }
+a:focus-visible { outline: 3px solid currentColor; outline-offset: 4px }
+.bar, nav, .brand, .play, li a { display: flex; align-items: center; text-decoration: none }
+.bar { justify-content: space-between; padding-block: 1.05rem }
+.brand { font-size: 1.18rem; font-weight: 850; gap: .65rem; letter-spacing: -.04em }
+nav { gap: clamp(1.2rem, 3vw, 2.5rem); font-size: .93rem }
+nav a { text-decoration: none }
+.sky {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: linear-gradient(#9cd9ee, #e1f4ec 57%, #fff0c6 83%, #68bbc5 83%, #308caa);
+}
+.sky::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url(coast.svg) no-repeat max(100%, 50% + min(22vw, 290px)) bottom / auto 100%;
+  z-index: -1;
+}
+.hero { padding-block: clamp(50px, 5vw, 72px) clamp(112px, 10vw, 145px) }
+h1 {
+  font: 1000 clamp(56px, 6.3vw, 86px)/.93 system-ui, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: -.065em;
+  transform: skewX(-10deg);
+  transform-origin: left bottom;
+  width: fit-content;
+  margin-left: -.18em;
+  -webkit-text-stroke: .02em;
+}
+h1 span { color: var(--accent); font-size: 1.32em; letter-spacing: -.05em }
+.hero p { font-size: clamp(18px, 1.55vw, 21px); max-width: min(41%, 455px); margin: 1.35rem 0 1.65rem; line-height: 1.45 }
+.play { gap: .85rem; width: fit-content; color: white; background: var(--ink); padding: .83rem 1.35rem; border-radius: 6px; font-weight: 750 }
+.play::before { content: ""; border: 7px solid transparent; border-left: 12px solid #ffc455; border-right: 0 }
+.play:hover { background: #204e67; color: white }
+h2, h3 { font-weight: 800; letter-spacing: -.04em; line-height: 1.15 }
+h2 { font-size: clamp(1.65rem, 3vw, 2.3rem) }
+.start, .about { display: grid; grid-template-columns: 1fr 2fr; align-items: baseline; gap: 1.45rem; padding: 2.7rem 0 }
+.start h2 { font-size: 1.5rem }
+.start a { color: #a9351b }
+#downloads, .about, footer { border-top: 1px solid var(--line) }
+#downloads { padding: 2.6rem 0 3.2rem }
+.columns { margin-top: 2rem; display: grid; grid-template-columns: repeat(3, 1fr); gap: 3rem }
+.columns > div { display: flex; flex-direction: column }
+h3 { font-size: 1.32rem }
+.columns p, .about p { margin: 0 0 1rem; color: #394f5a }
+.columns p { margin-top: .75rem; font-size: .94rem }
+ul { padding: 0; list-style: none; margin-top: auto }
+li { border-top: 1px solid var(--line) }
+li a { padding-block: .7rem; justify-content: space-between }
+small { font: bold .81rem monospace; color: var(--accent); text-transform: uppercase }
+.about a { display: inline-block; margin-right: 1.3rem }
+footer { font-size: .86rem; padding: 1.6rem 0; color: #425764 }
+@media (max-width: 1050px) {
+  .sky::before { background-position: calc(50% + 28vw) bottom }
+  .columns { gap: 1.5rem }
+}
+@media (max-width: 800px) {
+  .bar { flex-wrap: wrap; gap: .65rem }
+  .hero { padding-block: 2.5rem 62vw }
+  .sky { background: linear-gradient(#b1e3f1, #e1f4ec calc(100% - 35vw), #fff0c6 calc(100% - 11vw), #68bbc5 calc(100% - 11vw), #308caa) }
+  .sky::before { background-size: 110% auto; background-position: center bottom }
+  .hero p { max-width: 29rem; margin-block: 1rem }
+  h1 { font-size: min(11.5vw, 74px) }
+  .columns, .start, .about { grid-template-columns: 1fr; gap: .9rem }
+  .columns { gap: 2rem }
+  .start, #downloads, .about { padding-block: 2rem }
+}

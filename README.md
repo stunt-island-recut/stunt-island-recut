@@ -43,7 +43,8 @@ formats from the original game are listed in
 
 ## Watch films in a browser
 
-Run `nix run .#film-player-wasm` and open [the player](http://127.0.0.1:8000/).
+Open the [online film player](https://stunt-island-recut.github.io/film-player/)
+or run `nix run .#film-player-wasm` and open [the local player](http://127.0.0.1:8000/).
 Pass a different port with `nix run .#film-player-wasm -- 8080`.
 Use **Open ZIP or files** to select `Stunt_Island_Archive_2026.zip`
 directly. Filter by filename or directory, select a film and press
@@ -76,6 +77,20 @@ included. Emscripten, SDL3 and GeneralUser GS come from the flake's
 nixpkgs. The sources of [zip.js](https://github.com/gildas-lormeau/zip.js)
 and [TinySoundFont](https://github.com/schellingb/TinySoundFont) are
 pinned in `wasm.nix`.
+
+### Project website
+
+Build the [project website](https://stunt-island-recut.github.io/) with
+`nix build .#website`. Preview it with
+`python3 -m http.server 8000 --bind 127.0.0.1 --directory result`.
+The build combines the homepage in `website/`, sample films and sets in
+`/downloads/`, and the browser build in `/film-player/`.
+
+The [Pages repository](https://github.com/stunt-island-recut/stunt-island-recut.github.io)
+checks this repository’s `master` branch hourly and deploys new revisions.
+For immediate updates on push, set the Actions secret `SITE_DISPATCH_TOKEN`
+in this repository to a fine-grained token with **Actions** read and write
+access to the Pages repository.
 
 ## Command-line reference
 

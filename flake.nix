@@ -179,6 +179,14 @@ HELP
         in {
           inherit stunt playone makeone stunt-editor stunt-editor-sdl3 capture-reference frame-viewer film-player stunt-sdl3 patch3 stunt-extract stunt-map;
           film-player-wasm = wasm.site;
+          website = pkgs.runCommand "stunt-island-recut-website" { } ''
+            install -Dm644 ${./website}/* -t "$out"
+            install -Dm644 ${wasm.site}/* -t "$out/film-player"
+            install -Dm644 ${./films}/*.FLM ${./sets}/*.SET -t "$out/downloads"
+            for file in index.html film-player/{index.html,player.js,player.wasm,GeneralUser-GS.sf2}; do
+              test -s "$out/$file"
+            done
+          '';
           sdl3-wasm = wasm.sdl;
           startup-probe = stunt-sdl3;
           default = pkgs.symlinkJoin {

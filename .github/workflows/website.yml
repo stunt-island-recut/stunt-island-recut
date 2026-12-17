@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
+
+name: Update website
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Request a build in the Pages repository
+        env:
+          GH_TOKEN: ${{ secrets.SITE_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::SITE_DISPATCH_TOKEN is unset. The Pages repository checks for updates hourly."
+            exit 0
+          fi
+          gh workflow run pages.yml --ref master \
+            --repo stunt-island-recut/stunt-island-recut.github.io

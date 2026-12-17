@@ -1,0 +1,86 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stunt Island Recut</title>
+  <meta name="description" content="Watch Stunt Island films in a browser, fly the original DOS game on Linux, and download new films and scenes.">
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="mark.svg">
+</head>
+<body>
+  <header>
+    <div class="wrap bar">
+      <a class="brand" href="./"><img alt="" src="mark.svg" width="36" height="36"> Stunt Island Recut</a>
+      <nav aria-label="Main">
+        <a href="#downloads">Downloads</a>
+        <a href="https://github.com/stunt-island-recut/stunt-island-recut#readme">Docs</a>
+        <a href="https://github.com/stunt-island-recut/stunt-island-recut">GitHub ↗</a>
+      </nav>
+    </div>
+  </header>
+  <main>
+    <section class="sky" aria-labelledby="name">
+      <div class="wrap hero">
+        <h1 id="name">Stunt Island<br><span>Recut</span></h1>
+        <p>Watch films made in the 1992 flight simulator, fly the original game on Linux, or direct a stunt of your own.</p>
+        <a class="play" href="film-player/">Open film player</a>
+      </div>
+    </section>
+    <div class="wrap">
+      <section class="start">
+        <h2>First screening?</h2>
+        <p>Get the <a href="https://armknechted.com/sicentral/siarchive/index.html">Stunt Island Archive 2026 ↗</a>
+        from Stunt Island Central. Open the ZIP directly in the player to watch 286 films without installing the game.
+        Your files stay in your browser.</p>
+      </section>
+
+      <section id="downloads">
+        <h2>Downloads</h2>
+        <div class="columns">
+          <div>
+            <h3>Short films</h3>
+            <p>In the browser player, add your game folder, then open a film to watch it.</p>
+            <ul>
+              <li><a href="downloads/TRESTLE.FLM" download>The Last Span <small>FLM ↓</small></a></li>
+              <li><a href="downloads/CROPDUST.FLM" download>Cropduster <small>FLM ↓</small></a></li>
+              <li><a href="downloads/ASTRA63.FLM" download>Needle’s Eye <small>FLM ↓</small></a></li>
+            </ul>
+          </div>
+          <div>
+            <h3>Flight sets</h3>
+            <p>Load a scene with the Linux host’s <code>--set</code> option to fly among ships or dodge a rampaging monster.</p>
+            <ul>
+              <li><a href="downloads/NORMANDY.SET" download>Normandy <small>SET ↓</small></a></li>
+              <li><a href="downloads/MONSTER.SET" download>Monster <small>SET ↓</small></a></li>
+              <li><a href="https://github.com/stunt-island-recut/stunt-island-recut#custom-scenes">Build a scene <small>Guide ↗</small></a></li>
+            </ul>
+          </div>
+          <div>
+            <h3>Source &amp; tools</h3>
+            <p>Build the SDL3 host and film player with Nix. The source includes tools for creating films and sets.</p>
+            <ul>
+              <li><a href="https://github.com/stunt-island-recut/stunt-island-recut/archive/refs/heads/master.zip">Source code <small>ZIP ↓</small></a></li>
+              <li><a href="https://github.com/stunt-island-recut/stunt-island-recut#run-and-build">Linux setup <small>Guide ↗</small></a></li>
+              <li><a href="https://github.com/stunt-island-recut/stunt-island-recut/tree/master/tools">Browse tools <small>GitHub ↗</small></a></li>
+            </ul>
+          </div>
+        </div>
+      </section>
+      <section class="about">
+        <h2>About the project</h2>
+        <div>
+          <p>Stunt Island Recut runs the original DOS game on Linux with modern controls, widescreen views and optional 3D rendering.
+          You’ll need your own copy of the game to fly.</p>
+          <p>The standalone player reconstructs each shot from recorded positions, camera cuts and sound cues.
+          Switch to a chase camera or pause and explore the set in free flight.</p>
+          <a href="https://github.com/stunt-island-recut/stunt-island-recut/blob/master/docs/CONTROLS.md#stunt-film">Player controls ↗</a>
+          <a href="https://github.com/stunt-island-recut/stunt-island-recut/blob/master/docs/REVERSE_ENGINEERING.md">Reverse engineering notes ↗</a>
+        </div>
+      </section>
+      <footer>Stunt Island Recut is an independent fan project. The original game is not included.</footer>
+    </div>
+  </main>
+</body>
+</html>

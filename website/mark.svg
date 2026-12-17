@@ -1,0 +1,5 @@
+<!-- SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40">
+  <path fill="#ed542c" d="M2 14h36v22H2zM2 13 0 7l35-6 1 6z"/>
+  <path fill="#fff9ee" d="m6 13 4-8 5-1-4 8zm12-2 4-8 5-1-4 8zM6 14h5l5 6h-5zm13 0h5l5 6h-5zM17 23l9 5-9 5z"/>
+</svg>
