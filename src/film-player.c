@@ -11,6 +11,7 @@
  * create a context. */
 
 #include "film-audio.h"
+#include "film-pack.h"
 #include "island.h"
 #include "mesh.h"
 #include "video.h"
@@ -2703,7 +2704,7 @@ static char *extract_gog_app(const char *installer)
 
 static int res_has_planes(const char *dir)
 {
-    char probe[1200];
+    char probe[PATH_MAX + 16];
     snprintf(probe, sizeof probe, "%s/PLANES.RES", dir);
     return access(probe, R_OK) == 0;
 }
@@ -2795,26 +2796,96 @@ static void load_world(const char *res_dir)
     }
 }
 
-static void load_meshes(const char *film_path, const char *res_dir)
+static FilmPack *world_pack;
+
+/* DOS filenames in shared films often have mixed case. */
+static bool find_file(char path[PATH_MAX], const char *dir, const char *name)
 {
-    if (res_dir) {
-        load_world(res_dir);
-        return;
+    if (snprintf(path, PATH_MAX, "%s/%s", dir, name) >= PATH_MAX)
+        return false;
+    if (access(path, R_OK) == 0)
+        return true;
+    DIR *d = opendir(dir);
+    if (!d)
+        return false;
+    bool found = false;
+    struct dirent *entry;
+    while ((entry = readdir(d))) {
+        if (!strcasecmp(name, entry->d_name)) {
+            found = snprintf(path, PATH_MAX, "%s/%s", dir, entry->d_name) < PATH_MAX;
+            break;
+        }
     }
-    char dir[1024];
-    const char *slash = strrchr(film_path, '/');
-    if (slash && (size_t)(slash - film_path) < sizeof dir) {
-        memcpy(dir, film_path, (size_t)(slash - film_path));
-        dir[slash - film_path] = 0;
-    } else {
-        snprintf(dir, sizeof dir, ".");
+    closedir(d);
+    return found;
+}
+
+static void load_playone(const char *dir)
+{
+    /* A player beside the film, a VAULT under the player, or the
+     * shared Playone directory beside a multi-part film directory. */
+    const char *locations[] = {".", "..", "../..", "../Playone", "../PLAYONE"};
+    bool island = false;
+    for (size_t i = 0; i < SDL_arraysize(locations); i++) {
+        char root[PATH_MAX], path[PATH_MAX];
+        if (snprintf(root, sizeof root, "%s/%s", dir, locations[i]) >= PATH_MAX)
+            continue;
+        if (!font.ready && find_file(path, root, "PFONT.BIN"))
+            load_pfont(path);
+        if (!island && find_file(path, root, "PLAYONE.EXE"))
+            island = island_load_exe(path) == 0;
+    }
+    if (!island)
+        fprintf(stderr, "stunt-film: no usable PLAYONE.EXE, island unavailable\n");
+    if (!font.ready)
+        fprintf(stderr, "stunt-film: PFONT.BIN unavailable for titles\n");
+}
+
+/* Switch resources only after leaving the previous player or viewer.
+ * Both the island and the viewer keep pointers into the mesh cache. */
+static int load_film_world(const char *film_path)
+{
+    if (world_res_dir)
+        return 0;
+    if (world_pack) {
+        island_reset();
+        mesh_set_pack(NULL);
+        film_pack_close(world_pack);
+        world_pack = NULL;
+        font.ready = 0;
+    }
+    char dir[PATH_MAX];
+    if (!realpath(film_path, dir))
+        return 1;
+    char *slash = strrchr(dir, '/');
+    if (!slash)
+        return 1;
+    char name[NAME_MAX + 5];
+    snprintf(name, sizeof name, "%s", slash + 1);
+    if (slash == dir)
+        slash++;
+    *slash = 0;
+    char *dot = strrchr(name, '.');
+    if (dot) {
+        strcpy(dot, ".ALL");
+        char path[PATH_MAX];
+        if (find_file(path, dir, name)) {
+            world_pack = film_pack_open(path);
+            if (!world_pack) {
+                fprintf(stderr, "stunt-film: invalid resource pack %s\n", path);
+                return 1;
+            }
+            mesh_set_pack(world_pack);
+            load_playone(dir);
+            return 0;
+        }
     }
     for (int up = 0; up < 5; up++) {
-        char probe[1200];
+        char probe[PATH_MAX + 4];
         snprintf(probe, sizeof probe, "%s/RES", dir);
         if (res_has_planes(probe)) {
             load_world(probe);
-            return;
+            return 0;
         }
         slash = strrchr(dir, '/');
         if (!slash)
@@ -2823,10 +2894,11 @@ static void load_meshes(const char *film_path, const char *res_dir)
         if (!dir[0])
             break;
     }
+    fprintf(stderr, "stunt-film: no matching .ALL or game resources, using placeholders\n");
+    return 0;
 }
 
-/* Reads and decodes a film, with the cameras its .SET adds. Without a
- * world yet, the RES above the film supplies one. Returns 0, or 1
+/* Reads and decodes a film, with the cameras its .SET adds. Returns 0, or 1
  * with the reason in err. flags may be NULL. */
 static int open_film(const char *path, Film *film, unsigned *flags, char *err, size_t err_size)
 {
@@ -2866,8 +2938,6 @@ static int open_film(const char *path, Film *film, unsigned *flags, char *err, s
     snprintf(film->path, sizeof film->path, "%s", path);
     load_set_cameras(film, path);
     mark_film_cameras(film);
-    if (!world_res_dir)
-        load_meshes(path, NULL);
     return 0;
 }
 
@@ -7619,8 +7689,10 @@ static void print_help(void)
          "  GAME          Game directory, or the GOG setup_stunt_island_*.exe\n"
          "                installer. The installer is unpacked with innoextract\n"
          "                into the XDG cache, the same cache stunt-sdl3 uses.\n"
-         "                Shapes are read from RES. Without GAME, RES is sought\n"
-         "                above the film. The island and the sky come from\n"
+         "                Without GAME, a sibling .ALL supplies the models.\n"
+         "                Put PLAYONE.EXE and PFONT.BIN beside it or one level up.\n"
+         "                Otherwise RES is sought above the film.\n"
+         "                The island and the sky come from\n"
          "                STUNT.EXE and the SPRITES.RES palette. Title cards\n"
          "                use PFONT.BIN from that tree. GAME alone opens the\n"
          "                model viewer with the film browser.\n"
@@ -8153,6 +8225,10 @@ int film_main(int argc, char **argv)
     for (;;) {
         Film next;
         memset(&next, 0, sizeof next);
+        if (have_film && load_film_world(film.path)) {
+            status = 1;
+            break;
+        }
         if (have_film)
             status = play(&gl, vr, &film, capture_frame, capture_path, capture_n, &v3d, &next);
         else

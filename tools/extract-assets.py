@@ -2270,12 +2270,13 @@ def list_pack_scripts(data: bytes, dest: Path, notes: list[str], label: str) -> 
     if len(data) < 2:
         raise ValueError("truncated .ALL header")
     count, = struct.unpack_from("<H", data)
-    table_end = 2 + count * 6
+    table_end = 6 + count * 6
     if not count or table_end > len(data):
         raise ValueError("invalid .ALL resource count")
     keys = struct.unpack_from(f"<{count}H", data, 2)
-    offsets = (*struct.unpack_from(f"<{count}I", data, 2 + count * 2), len(data))
-    if (offsets[0] < table_end or any(a >= b for a, b in zip(offsets, offsets[1:]))
+    offsets = struct.unpack_from(f"<{count + 1}I", data, 2 + count * 2)
+    if (offsets[0] != table_end or offsets[-1] > len(data)
+            or any(a > b for a, b in zip(offsets, offsets[1:]))
             or any(a >= b for a, b in zip(keys, keys[1:]))):
         raise ValueError("invalid .ALL resource directory")
 

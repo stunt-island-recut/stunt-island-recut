@@ -303,6 +303,22 @@ SAM launcher waits in the plaza, and helicopters and an F-15 circle
 overhead. Cameras 1–3 watch it from the plaza, the plaza's edge, and the
 bay. Cameras 4–6 ride the monster, the Black Hawk, and the F-15.
 
+### Playing MAKEONE films
+
+With an extracted film collection, pass the film itself to the player.
+
+```sh
+nix run .#film-player -- Films/NewPLAY/Vault/AIRSHOW.FLM
+```
+
+Without an explicit game directory, a matching `.ALL` beside the film
+supplies its models, sprites and palette. Keep `PLAYONE.EXE` and
+`PFONT.BIN` alongside the pair, one or two levels up, or in a sibling
+`Playone` directory for multipart films. The player reads the island
+from the executable as data and the title font from the BIN file.
+Without them the island or titles may be missing. A film without a
+pack still needs the game resources for its models.
+
 ### Custom films
 
 `tools/make-film.py GAME_DIRECTORY FILM.json -o OUTPUT.FLM` builds a

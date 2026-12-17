@@ -17,9 +17,15 @@ Container
 Offset  Size        Field
 0       2           count N
 2       2×N         keys, sorted ascending, no duplicates
-2+2N    4×N         absolute file offsets of each resource
+2+2N    4×(N+1)     absolute file offsets, including the end offset
                     resource i occupies [offset i, offset i+1)
-                    the last resource runs to the end of the file
+
+The first offset is 6+6N. Equal adjacent offsets denote an empty
+resource. The last offset is the expected file size. In the 2026
+archive 285 of 286 packs end there. MultiFLM/UFOAct2/BRIEFING.ALL
+is truncated in the last member. All 286 include the 240-color
+palette at key 0x8042. PLAYONE.EXE supplies the static island tree
+and PFONT.BIN supplies title glyphs, both outside the pack.
 
 A key is the same u16 the film and the set use for a shape or a sound.
 See film.txt. HIGHWAYD's keys include the plane 0x7F19 (PLANES.RES

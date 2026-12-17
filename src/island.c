@@ -385,20 +385,8 @@ int island_load_exe(const char *exe_path)
     return result;
 }
 
-int island_load_image(const uint8_t *image, size_t size, uint16_t ss)
+void island_reset(void)
 {
-    size_t world = find_world(image, size, ss);
-    size_t vertex_base = find_vertex_base(image, size);
-    if (world == (size_t)-1 || vertex_base == (size_t)-1 ||
-        world + 2 > size || vertex_base >= size ||
-        u16_at(image + world) != 0x0004) {
-        return 1;
-    }
-    size_t span = size - world;
-    uint8_t *seen = calloc(span, 1);
-    if (!seen) {
-        return 1;
-    }
     free(selected);
     selected = NULL;
     selected_count = 0;
@@ -418,6 +406,23 @@ int island_load_image(const uint8_t *image, size_t size, uint16_t ss)
     terrain_cap = visible_cap = 0;
     patches = NULL;
     patch_count = patch_cap = 0;
+}
+
+int island_load_image(const uint8_t *image, size_t size, uint16_t ss)
+{
+    size_t world = find_world(image, size, ss);
+    size_t vertex_base = find_vertex_base(image, size);
+    if (world == (size_t)-1 || vertex_base == (size_t)-1 ||
+        world + 2 > size || vertex_base >= size ||
+        u16_at(image + world) != 0x0004) {
+        return 1;
+    }
+    size_t span = size - world;
+    uint8_t *seen = calloc(span, 1);
+    if (!seen) {
+        return 1;
+    }
+    island_reset();
     Walk walk_state = {
         .base = image + world,
         .size = span,

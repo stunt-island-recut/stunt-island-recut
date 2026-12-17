@@ -3,6 +3,7 @@
 #ifndef STUNT_MESH_H
 #define STUNT_MESH_H
 
+#include "film-pack.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -125,6 +126,8 @@ typedef struct {
 /* res_dir is the directory that contains PLANES.RES. Missing files are
  * skipped. Returns 0 when the directory was opened. */
 int mesh_load(const char *res_dir);
+/* Discard decoded meshes before replacing the current film pack. */
+void mesh_set_pack(const FilmPack *pack);
 const Mesh *mesh_shape(unsigned shape);
 
 typedef struct {

@@ -107,10 +107,10 @@ HELP
             runtimeInputs = [ pkgs.coreutils pkgs.unzip ];
             text = builtins.readFile ./tools/patch3.sh;
           };
-          stunt-map = mkNative "stunt-map" "island-map.c island.c mesh.c mz.c signature.c" [ ] "";
+          stunt-map = mkNative "stunt-map" "island-map.c island.c mesh.c film-pack.c mz.c signature.c" [ ] "";
           frame-viewer = mkNative "stunt-frame-viewer" "frame-viewer.c video.c"
             [ pkgs.sdl3 ] "sdl3";
-          renderSources = "user-dirs.c cockpit.c film-player.c film-audio.c mesh.c island.c mz.c signature.c vr.c video.c";
+          renderSources = "user-dirs.c cockpit.c film-player.c film-audio.c mesh.c film-pack.c island.c mz.c signature.c vr.c video.c";
           renderLibraries = [ pkgs.sdl3 pkgs.libglvnd pkgs.unicorn pkgs.fluidsynth pkgs.openxr-loader ];
           renderModules = "sdl3 glesv2 unicorn fluidsynth openxr";
           # SteamVR loads these libraries by name. vr.c preloads them

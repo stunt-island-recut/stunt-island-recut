@@ -43,6 +43,7 @@ typedef struct {
 
 static Archive archives[24];
 static int archive_count;
+static const FilmPack *film_pack;
 static float palette[256][3];
 static int have_palette;
 static Cache cache[MESH_CACHE];
@@ -1768,6 +1769,43 @@ static int parse_rs(Archive *arc, uint8_t *data, size_t size)
     return 1;
 }
 
+static void set_palette(const uint8_t *rgb)
+{
+    for (int c = 0; c < 240; c++)
+        for (int i = 0; i < 3; i++)
+            palette[c][i] = rgb[c * 3 + i] / 255.f;
+    have_palette = 1;
+}
+
+static void free_mesh(Mesh *mesh)
+{
+    free(mesh->xyzrgb);
+    free(mesh->line_xyzrgb);
+    free(mesh->strokes);
+    free(mesh->billboards);
+    free(mesh->circles);
+    free(mesh->light);
+    free(mesh->facing);
+}
+
+void mesh_set_pack(const FilmPack *pack)
+{
+    for (int i = 0; i < cache_count; i++) {
+        free_mesh(&cache[i].mesh);
+        free_mesh(&cache[i].animated);
+        cache[i] = (Cache){0};
+    }
+    cache_count = 0;
+    film_pack = pack;
+    have_palette = 0;
+    if (pack) {
+        size_t size;
+        const uint8_t *data = film_pack_get(pack, 0x8042, &size);
+        if (size == 722 && word_at(data, size, 0) == 720)
+            set_palette(data + 2);
+    }
+}
+
 static void load_palette(const uint8_t *data, size_t size)
 {
     if (size < 8 || data[0] != 'R' || data[1] != 'S')
@@ -1787,12 +1825,7 @@ static void load_palette(const uint8_t *data, size_t size)
             continue;
         if (data[a] != 0xd0 || data[a + 1] != 0x02)
             continue;
-        for (int c = 0; c < 240; c++) {
-            palette[c][0] = data[a + 2 + c * 3] / 255.f;
-            palette[c][1] = data[a + 3 + c * 3] / 255.f;
-            palette[c][2] = data[a + 4 + c * 3] / 255.f;
-        }
-        have_palette = 1;
+        set_palette(data + a + 2);
         return;
     }
 }
@@ -1875,6 +1908,8 @@ int mesh_load(const char *res_dir)
 static const uint8_t *shape_bytes(unsigned shape, size_t *size)
 {
     *size = 0;
+    if (film_pack)
+        return shape <= UINT16_MAX ? film_pack_get(film_pack, shape, size) : NULL;
     unsigned id = shape >> 8;
     unsigned index = shape & 0xff;
     if (index < 1)
@@ -1958,13 +1993,7 @@ const Mesh *mesh_shape_at(unsigned shape, MeshRuntime runtime)
         unsigned dependencies = 0;
         if (!bytes || !decode(bytes, size, &runtime, &dependencies, &mesh))
             return mesh_has_geometry(&slot->mesh) ? &slot->mesh : NULL;
-        free(slot->animated.xyzrgb);
-        free(slot->animated.line_xyzrgb);
-        free(slot->animated.strokes);
-        free(slot->animated.billboards);
-        free(slot->animated.circles);
-        free(slot->animated.light);
-        free(slot->animated.facing);
+        free_mesh(&slot->animated);
         slot->animated = mesh;
         slot->animated_dependencies = dependencies;
         slot->runtime = runtime;
@@ -1976,6 +2005,17 @@ const Mesh *mesh_shape_at(unsigned shape, MeshRuntime runtime)
 int mesh_shape_ids(unsigned *ids, int cap)
 {
     int n = 0;
+    if (film_pack) {
+        for (int i = 0; i < film_pack_count(film_pack); i++) {
+            unsigned key = film_pack_key(film_pack, i);
+            if (key >= 0x8000 || key >> 8 == FASTSPR_ARCHIVE)
+                continue;
+            if (n < cap)
+                ids[n] = key;
+            n++;
+        }
+        return n;
+    }
     for (int a = 0; a < archive_count; a++)
         for (int index = 2; index <= archives[a].count + 1; index++) {
             if (n < cap)
