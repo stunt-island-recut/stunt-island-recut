@@ -25,6 +25,10 @@
     button { font-size: .9rem }
   }
   #screen { background: #05080c; aspect-ratio: 16/9; display: grid; place-items: center; margin: 1rem 0 }
+  @supports not (aspect-ratio: 16/9) {
+    #screen::before { content: ""; width: 100%; padding-top: 56.25% }
+    #screen::before, #screen > * { grid-area: 1 / 1 }
+  }
   #screen.immersive { position: relative }
   #screen.immersive::after { content: "Playing in headset"; position: absolute; inset: 0;
     display: grid; place-items: center; background: #05080c }

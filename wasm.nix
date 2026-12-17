@@ -39,15 +39,18 @@ let
     pname = "stunt-film-wasm";
     version = "0.1.0";
     src = ./src;
-    nativeBuildInputs = [ pkgs.emscripten pkgs.python3 ];
+    nativeBuildInputs = [ pkgs.emscripten pkgs.esbuild pkgs.python3 ];
     buildPhase = ''
       ${setup}
+      # Daydream Chrome cannot pass i64 arguments between Wasm and JS
+      # or parse logical assignments in emcc's generated JavaScript.
       emcc -std=c17 -O3 -Wall -Wextra -I${sdl}/include -isystem ${tsf} \
         film-main.c webxr.c ${sources} ${sdl}/lib/libSDL3.a -lm \
-        -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH \
+        -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH -sWASM_BIGINT=0 \
         -sSTACK_SIZE=4MB -sASYNCIFY -sASYNCIFY_STACK_SIZE=65536 \
         -sASYNCIFY_IMPORTS=wait_for_frame \
         -sEXPORTED_RUNTIME_METHODS=FS -sEXIT_RUNTIME -o player.js
+      esbuild player.js --target=chrome80 --minify-whitespace --outfile=browser/player.js
     '';
     doCheck = true;
     checkPhase = ''
@@ -57,7 +60,7 @@ let
       # Use the Nix output hash for the whole player. Emscripten resolves
       # player.wasm relative to player.js and drops any query string.
       assets="assets-$(basename "$out" | cut -d- -f1)"
-      install -Dm644 player.js player.wasm ${./web}/{player.html,*.js} ${zip}/dist/zip.min.js \
+      install -Dm644 browser/player.js player.wasm ${./web}/{player.html,*.js} ${zip}/dist/zip.min.js \
         ${pkgs.soundfont-generaluser-gs}/share/soundfonts/GeneralUser-GS.sf2 -t "$out/$assets"
       substitute ${./web}/index.html "$out/index.html" --replace-fail '@assets@' "$assets"
       install -m644 ${zip}/LICENSE "$out/zip.js-LICENSE"

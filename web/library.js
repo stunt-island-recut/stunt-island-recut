@@ -58,7 +58,7 @@ function listFilms() {
   const names = playable.filter(name => name.includes(query));
   names.sort(new Intl.Collator("en", {numeric: true}).compare);
   const current = ui.film.value;
-  ui.film.replaceChildren();
+  ui.film.options.length = 0;
   for (const name of names)
     ui.film.add(new Option(available.get(name).name, name));
   if (names.includes(current)) ui.film.value = current;
@@ -136,9 +136,16 @@ async function openLibrary(files) {
   for (const file of files) {
     if (/\.zip$/i.test(file.name)) {
       if (next) throw new Error("Open one ZIP at a time.");
-      next = new zip.ZipReader(new zip.BlobReader(file));
+      // Early DecompressionStream implementations lack ZIP's raw DEFLATE.
+      let useCompressionStream = true;
+      try {
+        new DecompressionStream("deflate-raw");
+      } catch {
+        useCompressionStream = false;
+      }
+      next = new zip.ZipReader(new zip.BlobReader(file), {useCompressionStream});
       for (const entry of await next.getEntries()) {
-        const name = entry.filename.replaceAll("\\", "/");
+        const name = entry.filename.replace(/\\/g, "/");
         if (entry.directory || !/\.(flm|tke|all|set|exe|bin)$/i.test(name)) continue;
         entries.set(name.toUpperCase(), {name, read: async () => {
           if (entry.uncompressedSize > 32 * 1024 * 1024)
