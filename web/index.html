@@ -1,0 +1,75 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stunt Island · Film player</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; font: 16px/1.5 system-ui, sans-serif; background: #10161e; color: #eef4fa }
+  body { max-width: 1080px; margin: 3vh auto; padding: 0 4vw }
+  header, nav, footer { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap }
+  header { justify-content: space-between; margin-bottom: 1.2rem }
+  h1 { margin: 0; font-size: clamp(20px, 3vw, 29px); letter-spacing: -.03em }
+  h1 span { color: #9cabbc; font-weight: 400; margin-left: .4rem }
+  button, select, input { font: inherit; background: #222f3e; border: 1px solid #405065; color: inherit;
+    border-radius: .4rem; padding: .5rem .85rem; cursor: pointer }
+  button:hover, select:hover { border-color: #afc7df }
+  button:disabled, select:disabled { opacity: .5; cursor: default }
+  #play { color: #10161e; background: #ffcb63; font-weight: bold; border-color: transparent; padding-inline: 1.5rem }
+  select { min-width: min(100%, 14rem); flex: 1 }
+  input[type=search] { cursor: text; width: 10rem }
+  @media (max-width: 640px) {
+    input[type=search], select { width: 100%; flex: auto }
+    header, nav { gap: .5rem }
+    button { font-size: .9rem }
+  }
+  #screen { background: #05080c; aspect-ratio: 16/9; display: grid; place-items: center; margin: 1rem 0 }
+  iframe { border: none; width: 100%; height: 100%; display: block }
+  #screen:fullscreen iframe { height: min(100vh, 56.25vw); width: min(100vw, 177.778vh) }
+  #empty { text-align: center; margin: 2rem; max-width: 30rem }
+  #empty strong { color: #ffcb63; font-size: 1.25rem }
+  footer, p, #status { color: #b0bfce }
+  #status { flex: 1; overflow-wrap: anywhere }
+  kbd { font: bold .9em monospace; color: #f0f4fa }
+  footer { margin: 1rem 0; font-size: .9rem; gap: 1.2rem }
+  a { color: inherit }
+</style>
+<header>
+  <h1>Stunt Island <span>Film player</span></h1>
+  <nav>
+    <button id="open">Open ZIP or files</button>
+    <input hidden id="files" type="file" multiple accept=".zip,.flm,.tke,.all,.exe,.bin,.set">
+    <button id="folder">Add game folder</button>
+    <input hidden id="game" type="file" webkitdirectory multiple>
+  </nav>
+</header>
+<nav>
+  <input id="filter" type="search" aria-label="Filter films" placeholder="Find a film" disabled>
+  <select id="film" aria-label="Film" disabled><option>Choose a collection</option></select>
+  <button id="play" disabled>Play</button>
+  <button id="stop" disabled>Stop</button>
+</nav>
+<main id="screen">
+  <div id="empty">
+    <strong>Open the Stunt Island Archive ZIP</strong>
+    <p>Or select a film and its matching .ALL together. Include PLAYONE.EXE for the island and PFONT.BIN for titles.</p>
+    <p>For films and takes without a pack, add your extracted game folder.</p>
+  </div>
+</main>
+<nav>
+  <span id="status" role="status">Your files stay in this browser.</span>
+  <button id="full" disabled>Full screen</button>
+</nav>
+<footer>
+  <span><kbd>Space</kbd> Pause</span>
+  <span><kbd>← →</kbd> Seek</span>
+  <span><kbd>, .</kbd> Step</span>
+  <span><kbd>C</kbd> Camera</span>
+  <span><kbd>Tab</kbd> Target</span>
+  <span><kbd>M</kbd> Menu</span>
+  <span><kbd>Esc</kbd> Exit</span>
+</footer>
+<script src="zip.min.js"></script>
+<script src="library.js"></script>
+</html>

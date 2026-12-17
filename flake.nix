@@ -5,6 +5,11 @@
 
   outputs = { self, nixpkgs }:
     let
+      filmSources = "user-dirs.c cockpit.c film-player.c film-audio.c film-pcm.c film-synth.c mesh.c film-pack.c island.c mz.c video.c";
+      wasmFor = system: import ./wasm.nix {
+        pkgs = nixpkgs.legacyPackages.${system};
+        sources = filmSources;
+      };
       forLinux = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
     in {
       packages = forLinux (system:
@@ -110,7 +115,8 @@ HELP
           stunt-map = mkNative "stunt-map" "island-map.c island.c mesh.c film-pack.c mz.c signature.c" [ ] "";
           frame-viewer = mkNative "stunt-frame-viewer" "frame-viewer.c video.c"
             [ pkgs.sdl3 ] "sdl3";
-          renderSources = "user-dirs.c cockpit.c film-player.c film-audio.c film-pcm.c film-synth.c mesh.c film-pack.c island.c mz.c signature.c vr.c video.c";
+          renderSources = "${filmSources} signature.c vr.c";
+          wasm = wasmFor system;
           renderLibraries = [ pkgs.sdl3 pkgs.libglvnd pkgs.unicorn pkgs.fluidsynth pkgs.openxr-loader ];
           renderModules = "sdl3 glesv2 unicorn fluidsynth openxr";
           # SteamVR loads these libraries by name. vr.c preloads them
@@ -172,6 +178,8 @@ HELP
           };
         in {
           inherit stunt playone makeone stunt-editor stunt-editor-sdl3 capture-reference frame-viewer film-player stunt-sdl3 patch3 stunt-extract stunt-map;
+          film-player-wasm = wasm.site;
+          sdl3-wasm = wasm.sdl;
           startup-probe = stunt-sdl3;
           default = pkgs.symlinkJoin {
             name = "stunt-island-reference";
@@ -195,6 +203,7 @@ HELP
           };
         in packages // {
           default = packages.stunt;
+          film-player-wasm = (wasmFor system).serve;
           stunt-editor = {
             type = "app";
             program = nixpkgs.lib.getExe self.packages.${system}.stunt-editor;

@@ -1,0 +1,30 @@
+<!doctype html>
+<!-- SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> -->
+<html lang="en">
+<meta charset="utf-8">
+<title>Stunt Island film</title>
+<style>
+  body { margin: 0; background: black }
+  canvas { display: block; width: 100vw !important; height: 100vh !important; outline: none }
+</style>
+<canvas id="canvas" tabindex="0" oncontextmenu="return false"></canvas>
+<script>
+const screenCanvas = document.querySelector("canvas");
+var Module = {
+  canvas: screenCanvas,
+  arguments: parent.playback.args,
+  preRun: [mod => {
+    for (const [path, data] of parent.playback.files) {
+      mod.FS.mkdirTree(path.slice(0, path.lastIndexOf("/")));
+      mod.FS.writeFile(path, data);
+    }
+    parent.playback.files.clear();
+    screenCanvas.focus();
+  }],
+  printErr: message => parent.report(message),
+  onAbort: error => parent.report("Playback failed. " + error),
+  onExit: code => parent.finished(code)
+};
+</script>
+<script src="player.js"></script>
+</html>

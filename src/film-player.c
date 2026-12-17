@@ -1,5 +1,5 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
 
 /* Play a Stunt Island .FLM or .TKE. The file is a list of timed poses,
  * documented in docs/formats/film.txt. This draws each shape's mesh
@@ -33,7 +33,11 @@
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#else
 #include <spawn.h>
+#endif
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -2313,11 +2317,22 @@ static int browse_read(Browser *b, const char *dir, const char *focus_name)
     return 1;
 }
 
+#ifdef __EMSCRIPTEN__
+EM_JS(void, choose_film, (), { parent.chooseFilm(); });
+#endif
+
 /* Opens on the folder of the current film, else the game's VAULT,
  * else the saved takes, else the working directory. A second open
  * keeps the folder of the first. */
 static void browse_open(Browser *b, SDL_Window *window, const char *film_path)
 {
+#ifdef __EMSCRIPTEN__
+    /* Only the selected film is mounted. The page owns the collection. */
+    (void)b;
+    (void)film_path;
+    SDL_SetWindowRelativeMouseMode(window, false);
+    choose_film();
+#else
     b->open = 1;
     b->stick_y = 0;
     b->chosen[0] = 0;
@@ -2345,6 +2360,7 @@ static void browse_open(Browser *b, SDL_Window *window, const char *film_path)
     if (dir[0] && browse_read(b, dir, NULL))
         return;
     browse_read(b, ".", NULL);
+#endif
 }
 
 static void browse_parent(Browser *b)
@@ -2603,6 +2619,7 @@ static void browse_event(Browser *b, SDL_Window *window, const SDL_Event *event)
     }
 }
 
+#ifndef __EMSCRIPTEN__
 static int mkdir_parents(char *path)
 {
     for (char *slash = path + 1; *slash; slash++) {
@@ -2701,6 +2718,7 @@ static char *extract_gog_app(const char *installer)
     }
     return strdup(app);
 }
+#endif
 
 static int res_has_planes(const char *dir)
 {
@@ -2723,11 +2741,13 @@ static int resolve_game(const char *game, char **res_dir)
     char *extracted = NULL;
     if (S_ISDIR(info.st_mode)) {
         snprintf(root, sizeof root, "%s", game);
+#ifndef __EMSCRIPTEN__
     } else if (is_inno_setup(game)) {
         extracted = extract_gog_app(game);
         if (!extracted)
             return 1;
         snprintf(root, sizeof root, "%s", extracted);
+#endif
     } else {
         fprintf(stderr, "stunt-film: '%s' is not a game directory or a GOG installer\n", game);
         return 1;
@@ -3175,6 +3195,25 @@ static int clip_half(const SkyPt *in, int n, SkyPt *out, float nx, float ny,
     return m;
 }
 
+/* WebGL has no client arrays. Stream each interleaved batch once, even
+ * when several draws use subranges of it. Native GLES accepts the
+ * pointers directly. The second attribute is either RGB or UV. */
+static void bind_vertices(const float *vertices, int count, int components)
+{
+    GLsizei stride = (3 + components) * sizeof(float);
+#ifdef __EMSCRIPTEN__
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)count * stride, vertices, GL_STREAM_DRAW);
+    const void *position = NULL;
+    const void *attribute = (const void *)(3 * sizeof(float));
+#else
+    (void)count;
+    const void *position = vertices;
+    const void *attribute = vertices + 3;
+#endif
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride, position);
+    glVertexAttribPointer(1, components, GL_FLOAT, GL_FALSE, stride, attribute);
+}
+
 static void draw_fan(const SkyPt *p, int n, float r, float g, float b)
 {
     if (n < 3)
@@ -3190,8 +3229,7 @@ static void draw_fan(const SkyPt *p, int n, float r, float g, float b)
         v[i * 6 + 4] = g;
         v[i * 6 + 5] = b;
     }
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), v);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), v + 3);
+    bind_vertices(v, n, 3);
     glDrawArrays(GL_TRIANGLE_FAN, 0, n);
 }
 
@@ -3754,22 +3792,14 @@ static void draw_billboards(const MeshBillboard *sprites, int count,
                     v[3] = v[4] = v[5] = 1.f;
                 }
             }
-            glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof edge[0], edge[0]);
-            glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof edge[0], edge[0] + 3);
+            bind_vertices(edge[0], 8, 3);
             glDrawArrays(GL_LINES, 0, 8);
             continue;
         }
         glBindTexture(GL_TEXTURE_2D, texture);
-        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof quad[0], quad[0]);
-        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof quad[0], quad[0] + 3);
+        bind_vertices(quad[0], 4, 2);
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
-}
-
-static void bind_colored(const float *xyzrgb)
-{
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), xyzrgb);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), xyzrgb + 3);
 }
 
 /* Opcode 28. The ring lies in the view plane through the center, which
@@ -3893,13 +3923,14 @@ static void draw_circles(const MeshCircle *circles, int count, const float view[
             n += (sides - 2) * 3;
         }
     }
-    if (!n && !points)
-        return;
-    bind_colored(buf);
-    if (n)
+    if (n) {
+        bind_vertices(buf, n, 3);
         glDrawArrays(wire ? GL_LINES : GL_TRIANGLES, 0, n);
-    if (points)
-        glDrawArrays(GL_POINTS, need - points, points);
+    }
+    if (points) {
+        bind_vertices(buf + (size_t)(need - points) * 6, points, 3);
+        glDrawArrays(GL_POINTS, 0, points);
+    }
 }
 
 /* One 24-bit window step, as a subtraction from NDC z. Lines are not
@@ -3928,7 +3959,7 @@ static void draw_colored(const float *xyzrgb, int count, int wire)
     if (count <= 0 || !xyzrgb)
         return;
     if (!wire) {
-        bind_colored(xyzrgb);
+        bind_vertices(xyzrgb, count, 3);
         glDrawArrays(GL_TRIANGLES, 0, count);
         return;
     }
@@ -3957,7 +3988,7 @@ static void draw_colored(const float *xyzrgb, int count, int wire)
             out += 2;
         }
     }
-    bind_colored(edges);
+    bind_vertices(edges, out, 3);
     glDrawArrays(GL_LINES, 0, out);
 }
 
@@ -4031,7 +4062,7 @@ static void draw_wide_lines(const float *tris, int count)
         return;
     GLboolean offset = glIsEnabled(GL_POLYGON_OFFSET_FILL);
     glDisable(GL_POLYGON_OFFSET_FILL);
-    bind_colored(tris);
+    bind_vertices(tris, count, 3);
     glDrawArrays(GL_TRIANGLES, 0, count);
     if (offset)
         glEnable(GL_POLYGON_OFFSET_FILL);
@@ -4132,7 +4163,7 @@ static int same_plane(const float *r, const float *t)
 static void draw_stacked(const float *xyzrgb, int count)
 {
     int tris = count / 3;
-    bind_colored(xyzrgb);
+    bind_vertices(xyzrgb, count, 3);
     for (int start = 0; start < tris;) {
         const float *ref = xyzrgb + start * 18;
         int end = start + 1;
@@ -4214,7 +4245,7 @@ static void draw_layered(const float *xyzrgb, int count, int steps, int stacked,
         if (stacked) {
             draw_stacked(facing[side], n[side]);
         } else {
-            bind_colored(facing[side]);
+            bind_vertices(facing[side], n[side], 3);
             glDrawArrays(GL_TRIANGLES, 0, n[side]);
         }
     }
@@ -4516,6 +4547,9 @@ static void append_shadow(float **buffer, int *count, int *capacity,
 typedef struct {
     SDL_Window *window;
     SDL_GLContext context;
+#ifdef __EMSCRIPTEN__
+    GLuint vertex_buffer;
+#endif
     GLuint program;
     GLint mvp, cut, eye, bias, sat, bri, glow_bri, time_colors, textured;
     GLint haze_mode, haze_unit, haze_density, haze_eye, haze_color, sky_ray;
@@ -4551,6 +4585,10 @@ static void ungraded(const Gl *gl)
 static int gl_open(Gl *gl, const char *title, int capturing, int desktop, bool embedded)
 {
     memset(gl, 0, sizeof *gl);
+#ifdef __EMSCRIPTEN__
+    SDL_SetHint(SDL_HINT_EMSCRIPTEN_ASYNCIFY, "0");
+    SDL_SetHint(SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT, "#canvas");
+#endif
     if (!embedded && !SDL_Init(SDL_INIT_VIDEO)) {
         fprintf(stderr, "%s\n", SDL_GetError());
         return 3;
@@ -4613,6 +4651,10 @@ static int gl_open(Gl *gl, const char *title, int capturing, int desktop, bool e
     }
     gl->window = window;
     gl->context = context;
+#ifdef __EMSCRIPTEN__
+    glGenBuffers(1, &gl->vertex_buffer);
+    glBindBuffer(GL_ARRAY_BUFFER, gl->vertex_buffer);
+#endif
     gl->program = program;
     gl->mvp = glGetUniformLocation(program, "u_mvp");
     gl->cut = glGetUniformLocation(program, "u_cut");
@@ -4645,6 +4687,9 @@ static int gl_open(Gl *gl, const char *title, int capturing, int desktop, bool e
 
 static void gl_close(Gl *gl)
 {
+#ifdef __EMSCRIPTEN__
+    glDeleteBuffers(1, &gl->vertex_buffer);
+#endif
     SDL_GL_DestroyContext(gl->context);
     SDL_DestroyWindow(gl->window);
     SDL_Quit();
@@ -5143,8 +5188,7 @@ static void draw_tris(const float *verts, int n)
 {
     if (n <= 0)
         return;
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), verts);
-    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), verts + 3);
+    bind_vertices(verts, n, 3);
     glDrawArrays(GL_TRIANGLES, 0, n);
 }
 
@@ -5711,6 +5755,20 @@ static void render_menus(Menu *menu, RenderMenus *m, int *aspect43, int *game_pi
     menu_submenu(menu, "Debug...", &m->debug);
 }
 
+#ifdef __EMSCRIPTEN__
+EM_ASYNC_JS(void, next_frame, (), {
+    await new Promise(resolve => requestAnimationFrame(resolve));
+});
+#endif
+
+static void present_window(SDL_Window *window)
+{
+    SDL_GL_SwapWindow(window);
+#ifdef __EMSCRIPTEN__
+    next_frame();
+#endif
+}
+
 /* Plays film in the window of glp. Returns 0 on quit, 1 on an error,
  * or APP_FILM with the film picked in the browser in next. The 3D
  * settings carry over to the next film. */
@@ -6217,7 +6275,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         draw_tris(hud, build_hud(hud, 4096, film, film_time, label, (float)w));
         draw_tris(title_verts, build_menu(&menu, w, h));
         draw_tris(title_verts, build_browser(&browser, w, h));
-        SDL_GL_SwapWindow(window);
+        present_window(window);
     }
     vr_save_settings(&headset);
     film_audio_close(audio);
@@ -6598,8 +6656,10 @@ static void cabin_beam(float x, float width, float y, float z,
         0,1,5, 0,5,4, 2,3,7, 2,7,6, 0,2,6, 0,6,4,
         1,3,7, 1,7,5, 0,1,3, 0,3,2, 4,5,7, 4,7,6
     };
-    bind_colored(&p[0][0]);
-    glDrawElements(GL_TRIANGLES, SDL_arraysize(faces), GL_UNSIGNED_BYTE, faces);
+    float triangles[SDL_arraysize(faces)][6];
+    for (size_t i = 0; i < SDL_arraysize(faces); i++)
+        memcpy(triangles[i], p[faces[i]], sizeof p[0]);
+    draw_tris(triangles[0], SDL_arraysize(faces));
 }
 
 static void draw_cabin(const PilotSeat *seat)
@@ -6939,7 +6999,7 @@ static void draw_overview(const Gl *gl, ModelBuffers *mb, const ModelList *list,
     n = push_text(hud, n, hud_cap, 12, (float)h - 26.f, header0);
     n = push_text(hud, n, hud_cap, 12, (float)h - 46.f, header1);
     if (n) {
-        bind_colored(hud);
+        bind_vertices(hud, n, 3);
         glDrawArrays(GL_TRIANGLES, 0, n);
     }
 }
@@ -7492,7 +7552,7 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
             }
             draw_tris(title_verts, build_menu(&menu, win_w, win_h));
             draw_tris(title_verts, build_browser(&browser, win_w, win_h));
-            SDL_GL_SwapWindow(gl.window);
+            present_window(gl.window);
             continue;
         }
         /* The model origin in world feet when placed, else 0. */
@@ -7610,7 +7670,7 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
             nlines = push_box(&lines, nlines, &line_cap, lo, hi, seat ? center : eye);
         }
         if (nlines) {
-            bind_colored(lines);
+            bind_vertices(lines, nlines, 3);
             glDrawArrays(GL_LINES, 0, nlines);
         }
         glDisable(GL_DEPTH_TEST);
@@ -7657,12 +7717,12 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
         for (int row = 0; row < 5; row++)
             nhud = push_text(hud, nhud, HUD_CAP, 12, (float)h - 26.f - 20.f * row, text[row]);
         if (nhud) {
-            bind_colored(hud);
+            bind_vertices(hud, nhud, 3);
             glDrawArrays(GL_TRIANGLES, 0, nhud);
         }
         draw_tris(title_verts, build_menu(&menu, w, h));
         draw_tris(title_verts, build_browser(&browser, w, h));
-        SDL_GL_SwapWindow(gl.window);
+        present_window(gl.window);
     }
     free_set(gl.window, &cam, 0);
     if (pad)
@@ -7850,6 +7910,7 @@ static void print_help_input(void)
          "  V, Escape               X, B                Back to the single view");
 }
 
+#ifndef __EMSCRIPTEN__
 static void use_software_mesa(void)
 {
     const char *drivers = getenv("STUNT_MESA_DRIVERS");
@@ -7884,6 +7945,7 @@ static int relaunch_xvfb(int argc, char **argv)
     free(args);
     return 1;
 }
+#endif
 
 int film_main(int argc, char **argv)
 {
@@ -8123,7 +8185,12 @@ int film_main(int argc, char **argv)
         browse = 1;
     } else if (path && !game && !models && !list && !dump && !capture_n) {
         struct stat info;
-        if (stat(path, &info) == 0 && (S_ISDIR(info.st_mode) || is_inno_setup(path))) {
+        bool directory = stat(path, &info) == 0 && S_ISDIR(info.st_mode);
+#ifndef __EMSCRIPTEN__
+        if (!directory && is_inno_setup(path))
+            directory = true;
+#endif
+        if (directory) {
             game = path;
             path = NULL;
             models = 1;
@@ -8180,6 +8247,7 @@ int film_main(int argc, char **argv)
         }
     }
     int capturing = capture_n > 0 || shot;
+#ifndef __EMSCRIPTEN__
     int fallback = 0;
     if (capturing && !getenv("STUNT_FILM_UNDER_XVFB")) {
         const char *display = getenv("DISPLAY");
@@ -8198,17 +8266,21 @@ int film_main(int argc, char **argv)
         if (!driver || !driver[0])
             SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11");
     }
+#endif
     /* One window serves the films and the model viewer. OpenXR
      * runtimes take desktop OpenGL, not GLES. */
     Gl gl;
     int status = gl_open(&gl, "stunt-film", capturing, v3d.vr != 0, false);
     if (status) {
         free_film(&film);
+#ifndef __EMSCRIPTEN__
         if (status == 3 && fallback)
             return relaunch_xvfb(argc, argv);
+#endif
         return status;
     }
     Vr *vr = NULL;
+#ifndef __EMSCRIPTEN__
     if (v3d.vr) {
         vr = vr_open("stunt-film", v3d.vr == 2);
         if (!vr) {
@@ -8221,6 +8293,7 @@ int film_main(int argc, char **argv)
         if (!capturing)
             SDL_GL_SetSwapInterval(0);
     }
+#endif
     int have_film = !models;
     for (;;) {
         Film next;
@@ -8243,7 +8316,9 @@ int film_main(int argc, char **argv)
     }
     if (have_film)
         free_film(&film);
+#ifndef __EMSCRIPTEN__
     vr_close(vr);
+#endif
     gl_close(&gl);
     return status;
 }

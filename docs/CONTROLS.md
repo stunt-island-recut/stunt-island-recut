@@ -172,6 +172,11 @@ to return to the game without sending Enter.
 `stunt-film --help-input` prints these tables. Alt+Enter toggles
 fullscreen in the film and in the model viewer.
 
+In the WebAssembly player, click the canvas to give it keyboard focus.
+O or **Open film** focuses the page's search field. Pick a film from the
+list and press **Play**. The page also has **Stop** and **Full screen**
+buttons. Browsers can reserve keys such as Escape and the function keys.
+
 ### Film
 
 | Keyboard, mouse | Gamepad | Action |
