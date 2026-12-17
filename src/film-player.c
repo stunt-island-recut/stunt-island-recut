@@ -3803,6 +3803,42 @@ static void draw_billboards(const MeshBillboard *sprites, int count,
     }
 }
 
+typedef struct {
+    float plane[5][4];
+} Frustum;
+
+static void frustum_planes(Frustum *fr, const float mvp[16])
+{
+    /* The side planes and the near plane of the frustum, each
+     * normalized so that it gives the distance in feet. Row r of the
+     * column-major mvp is mvp[r], mvp[4 + r], mvp[8 + r], mvp[12 + r]. */
+    float (*plane)[4] = fr->plane;
+    static const int rows[5][2] = {{0, 1}, {0, -1}, {1, 1}, {1, -1}, {2, 1}};
+    for (int p = 0; p < 5; p++) {
+        int r = rows[p][0];
+        float sign = (float)rows[p][1];
+        float len = 0.f;
+        for (int k = 0; k < 4; k++) {
+            plane[p][k] = mvp[k * 4 + 3] + sign * mvp[k * 4 + r];
+            if (k < 3)
+                len += plane[p][k] * plane[p][k];
+        }
+        len = sqrtf(len);
+        for (int k = 0; k < 4; k++)
+            plane[p][k] = len > 0.f ? plane[p][k] / len : 0.f;
+    }
+}
+
+static bool sphere_visible(const Frustum *fr, float x, float y, float z, float radius)
+{
+    for (int p = 0; p < 5; p++) {
+        const float *n = fr->plane[p];
+        if (n[0] * x + n[1] * y + n[2] * z + n[3] < -radius)
+            return false;
+    }
+    return true;
+}
+
 /* Opcode 28. The ring lies in the view plane through the center, which
  * is how the game projects that one radius. Row 0 of view is right and
  * row 1 is up, in the same space as the center. */
@@ -3843,24 +3879,8 @@ static void draw_circles(const MeshCircle *circles, int count, const float view[
         buf = grown;
         cap = next;
     }
-    /* The side planes and the near plane of the frustum, each
-     * normalized so that it gives the distance in feet. Row r of the
-     * column-major mvp is mvp[r], mvp[4 + r], mvp[8 + r], mvp[12 + r]. */
-    float plane[5][4];
-    static const int rows[5][2] = {{0, 1}, {0, -1}, {1, 1}, {1, -1}, {2, 1}};
-    for (int p = 0; p < 5; p++) {
-        int r = rows[p][0];
-        float sign = (float)rows[p][1];
-        float len = 0.f;
-        for (int k = 0; k < 4; k++) {
-            plane[p][k] = mvp[k * 4 + 3] + sign * mvp[k * 4 + r];
-            if (k < 3)
-                len += plane[p][k] * plane[p][k];
-        }
-        len = sqrtf(len);
-        for (int k = 0; k < 4; k++)
-            plane[p][k] = len > 0.f ? plane[p][k] / len : 0.f;
-    }
+    Frustum fr;
+    frustum_planes(&fr, mvp);
     /* Pixels per foot at unit depth, from row 1. */
     float row1 = sqrtf(mvp[1] * mvp[1] + mvp[5] * mvp[5] + mvp[9] * mvp[9]);
     float px_scale = row1 * 0.5f * (float)viewport_h;
@@ -3871,11 +3891,7 @@ static void draw_circles(const MeshCircle *circles, int count, const float view[
     for (int i = 0; i < count; i++) {
         const MeshCircle *circle = &circles[i];
         float cx = circle->x - eye[0], cy = circle->y - eye[1], cz = circle->z - eye[2];
-        int outside = 0;
-        for (int p = 0; p < 5 && !outside; p++)
-            outside = plane[p][0] * cx + plane[p][1] * cy + plane[p][2] * cz + plane[p][3] <
-                      -circle->radius;
-        if (outside)
+        if (!sphere_visible(&fr, cx, cy, cz, circle->radius))
             continue;
         if (!circle->radius) {
             float *v = buf + (size_t)(need - ++points) * 6;
@@ -4726,7 +4742,7 @@ static struct {
 
 /* Selection is cached over short movements. Facing and stroke widths
  * depend on the current camera, so prepare them once per frame. */
-static void prepare_scenery(const float eye[3], float pixel)
+static void prepare_scenery(const float eye[3], float pixel, const Frustum *views, int eyes)
 {
     static float *lines;
     static int line_cap;
@@ -4742,6 +4758,21 @@ static void prepare_scenery(const float eye[3], float pixel)
         x -= eye[0];
         y -= eye[1];
         z -= eye[2];
+        /* Circles and sprites are collected separately by island_select.
+         * Keep a placement if either eye can see the expanded geometry.
+         * Stroke ends extend by a half width along both axes, with up to
+         * fourfold widening at grazing angles. */
+        float cx = x + mesh->center[0], cy = y + mesh->center[1], cz = z + mesh->center[2];
+        float radius = mesh->radius;
+        if (mesh->line_verts || mesh->stroke_count) {
+            float far = sqrtf(cx * cx + cy * cy + cz * cz) + radius;
+            radius += 2.f * fmaxf(line_half_width(mesh), 2.f * pixel * far);
+        }
+        int e = 0;
+        while (e < eyes && !sphere_visible(&views[e], cx, cy, cz, radius))
+            e++;
+        if (e == eyes)
+            continue;
         if (mesh->verts || mesh->stroke_count)
             append_surfaces(decal ? &scenery.decals : scenery.verts,
                             decal ? &scenery.decal_count : scenery.count,
@@ -4958,6 +4989,7 @@ typedef struct {
     float haze; /* feet, 0 for none; see HAZE_DEFAULT */
     float speckles; /* feet, 0 for none; see SPECKLE_DEFAULT */
     float eye_w[3];
+    float pixel;
     float *const *obj_verts;
     const int *obj_count;
     const float *line_tris;
@@ -4971,12 +5003,17 @@ typedef struct {
     GLuint *textures;
 } Scene;
 
-static void draw_geometry(const Gl *gl, const Scene *sc, const float *view, Fov fov, int h)
+typedef struct {
+    float view[16], mvp[16];
+    Fov fov;
+    int x, y, w, h;
+} SceneView;
+
+static void draw_geometry(const Gl *gl, const Scene *sc, const SceneView *v)
 {
     const int model_steps = island_terrain_ranks();
-    float proj[16], mvp[16];
-    frustum(proj, fov, 1.f, 800000.f);
-    multiply(mvp, proj, view);
+    const float *view = v->view, *mvp = v->mvp;
+    int h = v->h;
     glUniformMatrix4fv(gl->mvp, 1, GL_FALSE, mvp);
     if (sc->wire)
         glDisable(GL_POLYGON_OFFSET_FILL);
@@ -5009,9 +5046,10 @@ static void draw_geometry(const Gl *gl, const Scene *sc, const float *view, Fov 
 
 /* One scratch target shared by successive eyes. Keep the original
  * framebuffer (possibly OpenXR), viewport and anaglyph mask intact. */
-static void prepare_occlusion(Gl *gl, const Scene *sc, const float *view, Fov fov,
-                              int x, int y, int w, int h)
+static void prepare_occlusion(Gl *gl, const Scene *sc, const SceneView *v)
 {
+    int x = v->x, y = v->y, w = v->w, h = v->h;
+    Fov fov = v->fov;
     if (gl->ao < 0) {
         fprintf(stderr, "stunt-film: ambient occlusion needs high precision and derivatives\n");
         ao_on = 0;
@@ -5078,7 +5116,7 @@ static void prepare_occlusion(Gl *gl, const Scene *sc, const float *view, Fov fo
         glClearColor(1, 1, 1, i == 0 ? 1 : 0);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glUniform1i(gl->ao, i + 1);
-        draw_geometry(gl, &solids, view, fov, h);
+        draw_geometry(gl, &solids, v);
         glActiveTexture(GL_TEXTURE1 + i);
         glBindTexture(GL_TEXTURE_2D, gl->ao_texture[i]);
         glActiveTexture(GL_TEXTURE0);
@@ -5096,9 +5134,11 @@ static void prepare_occlusion(Gl *gl, const Scene *sc, const float *view, Fov fo
 
 /* The ocean, the sky, the island, and the objects, seen through view
  * on the rectangle (x, y, w, h) of the bound framebuffer. */
-static void draw_scene(Gl *gl, const Scene *sc, const float *view, Fov fov,
-                       int x, int y, int w, int h)
+static void draw_scene(Gl *gl, const Scene *sc, const SceneView *v)
 {
+    int x = v->x, y = v->y, w = v->w, h = v->h;
+    Fov fov = v->fov;
+    const float *view = v->view;
     glViewport(x, y, w, h);
     glScissor(x, y, w, h);
     glEnable(GL_SCISSOR_TEST);
@@ -5172,8 +5212,8 @@ static void draw_scene(Gl *gl, const Scene *sc, const float *view, Fov fov,
      * a coplanar marking flicker. */
     glDepthFunc(GL_LEQUAL);
     if (ao_on && !sc->wire && w > 0 && h > 0)
-        prepare_occlusion(gl, sc, view, fov, x, y, w, h);
-    draw_geometry(gl, sc, view, fov, h);
+        prepare_occlusion(gl, sc, v);
+    draw_geometry(gl, sc, v);
     glUniform1i(gl->ao, 0);
     glDisable(GL_POLYGON_OFFSET_FILL);
     glDisable(GL_DEPTH_TEST);
@@ -5297,18 +5337,32 @@ static void fit43(int aspect43, int *x, int *y, int *w, int *h)
         *h = 1;
 }
 
-static void draw_xr_eye(Gl *gl, Vr *vr, int index, const VrEye *xr, const Scene *scene,
-                        const float *view, float scale)
+static void xr_view(SceneView *out, const VrEye *xr, const float *view, float scale)
 {
     StereoEye se;
     memcpy(se.rot, xr->rot, sizeof se.rot);
     for (int k = 0; k < 3; k++)
         se.pos[k] = xr->pos[k] * FEET_PER_METRE / scale;
-    se.fov = (Fov){xr->tan_left, xr->tan_right, xr->tan_down, xr->tan_up};
-    float ev[16];
-    eye_view(ev, &se, view);
-    vr_bind_eye(vr, index);
-    draw_scene(gl, scene, ev, se.fov, xr->x, xr->y, xr->width, xr->height);
+    out->fov = (Fov){xr->tan_left, xr->tan_right, xr->tan_down, xr->tan_up};
+    eye_view(out->view, &se, view);
+    out->x = xr->x;
+    out->y = xr->y;
+    out->w = xr->width;
+    out->h = xr->height;
+}
+
+/* Use the exact same projection for culling and every pass of each eye. */
+static void prepare_views(const Scene *scene, SceneView *views, int eyes)
+{
+    Frustum bounds[2];
+    for (int e = 0; e < eyes; e++) {
+        float proj[16];
+        frustum(proj, views[e].fov, 1.f, 800000.f);
+        multiply(views[e].mvp, proj, views[e].view);
+        frustum_planes(&bounds[e], views[e].mvp);
+    }
+    if (scene->island)
+        prepare_scenery(scene->eye_w, scene->pixel, bounds, eyes);
 }
 
 /* Keep all panel geometry in metres, including the controller hit test. */
@@ -5741,6 +5795,7 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
         .haze = haze_on ? haze_feet : 0.f,
         .speckles = speckles_on ? speckle_feet : 0.f,
         .eye_w = {world_x, world_y, world_z},
+        .pixel = pixel,
         .obj_verts = obj_verts,
         .obj_count = obj_count,
         .line_tris = line_tris,
@@ -5753,8 +5808,6 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
         .circle_count = circle_count,
         .textures = textures,
     };
-    if (scene.island)
-        prepare_scenery(scene.eye_w, pixel);
 
     return scene;
 }
@@ -6216,6 +6269,31 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                                   mesh_runtime_at(film, tick), world_x, world_y, world_z,
                                   pixel, &grade, wire, hero.has_pos || cam.on, textures);
 
+        int eyes = vr_live ? view_count : (stereo == STEREO_OFF ? 1 : 2);
+        SceneView views[2];
+        for (int e = 0; e < eyes; e++) {
+            SceneView *v = &views[e];
+            if (vr_live) {
+                xr_view(v, &xr[e], view, headset.scale);
+                continue;
+            }
+            stereo_region(stereo, e, w, h, &v->x, &v->y, &v->w, &v->h);
+            fit43(v3d.aspect43, &v->x, &v->y, &v->w, &v->h);
+            v->fov = symmetric_fov(fovy, (float)v->w / (float)v->h * stretch);
+            if (eyes == 1) {
+                memcpy(v->view, view, sizeof v->view);
+            } else {
+                /* Shift the frusta so the eyes meet at convergence. */
+                StereoEye se = {.rot = {1, 0, 0, 0, 1, 0, 0, 0, 1}};
+                se.pos[0] = (e == 0 ? -0.5f : 0.5f) * v3d.eye_distance;
+                float shift = se.pos[0] / v3d.convergence;
+                v->fov.left -= shift;
+                v->fov.right -= shift;
+                eye_view(v->view, &se, view);
+            }
+        }
+        prepare_views(&scene, views, eyes);
+
         char label[96];
         if (show_timeline) {
             if (cam.on)
@@ -6248,7 +6326,8 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                 headset.msaa = 0;
 #endif
             for (int e = 0; e < view_count; e++) {
-                draw_xr_eye(&gl, vr, e, &xr[e], &scene, view, headset.scale);
+                vr_bind_eye(vr, e);
+                draw_scene(&gl, &scene, &views[e]);
                 /* The titles, and the HUD and the menu while they are
                  * wanted, on a panel ahead of the seat. */
                 float pm[16];
@@ -6278,33 +6357,14 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                 glClearColor(0.f, 0.f, 0.f, 1.f);
                 glClear(GL_COLOR_BUFFER_BIT);
             }
-            int eyes = stereo == STEREO_OFF ? 1 : 2;
             for (int e = 0; e < eyes; e++) {
-                int rx, ry, rw, rh;
-                stereo_region(stereo, e, w, h, &rx, &ry, &rw, &rh);
-                fit43(v3d.aspect43, &rx, &ry, &rw, &rh);
-                StereoEye se = {.rot = {1, 0, 0, 0, 1, 0, 0, 0, 1}};
-                se.fov = symmetric_fov(fovy, (float)rw / (float)rh * stretch);
-                float ev[16];
-                memcpy(ev, view, sizeof ev);
-                if (eyes == 2) {
-                    /* The left eye looks a little to the right and the
-                     * right eye to the left, so that both see the
-                     * convergence distance in the same place. */
-                    float side = e == 0 ? -1.f : 1.f;
-                    float shift = 0.5f * v3d.eye_distance / v3d.convergence;
-                    se.pos[0] = side * 0.5f * v3d.eye_distance;
-                    se.fov.left -= side * shift;
-                    se.fov.right -= side * shift;
-                    eye_view(ev, &se, view);
-                }
                 if (stereo == STEREO_ANAGLYPH) {
                     if (e == 0)
                         glColorMask(GL_TRUE, GL_FALSE, GL_FALSE, GL_TRUE);
                     else
                         glColorMask(GL_FALSE, GL_TRUE, GL_TRUE, GL_TRUE);
                 }
-                draw_scene(&gl, &scene, ev, se.fov, rx, ry, rw, rh);
+                draw_scene(&gl, &scene, &views[e]);
                 glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
                 if (stereo == STEREO_SIDE_BY_SIDE || stereo == STEREO_CROSS) {
                     int tx, ty, tw, th;
@@ -7704,7 +7764,9 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
             draw_airframe(&gl, &mb, mesh, seat, view, mvp, fovy, h, wire, textures,
                           cut, cull, cabin);
         } else if (list.place >= 0) {
-            prepare_scenery(eye, 2.f * tanf(fovy * 0.5f) / h);
+            Frustum fr;
+            frustum_planes(&fr, mvp);
+            prepare_scenery(eye, 2.f * tanf(fovy * 0.5f) / h, &fr, 1);
             draw_island(&gl, view, mvp, h, eye[0], eye[1], eye[2], wire, textures, NULL, 0);
             glUniform3f(gl.eye, 0.f, 0.f, 0.f);
         } else {
@@ -9034,11 +9096,17 @@ static bool draw_headset(FilmRenderer *r, const uint8_t *panel, const FlightDeck
             *pointer = current;
         }
         update_panel(r, panel);
+        SceneView views[2];
+        if (scene) {
+            for (int e = 0; e < 2; ++e)
+                xr_view(&views[e], &xr[e], view, r->headset.scale);
+            prepare_views(scene, views, 2);
+        }
         for (int e = 0; e < 2; ++e) {
+            vr_bind_eye(r->vr, e);
             if (scene) {
-                draw_xr_eye(&r->gl, r->vr, e, &xr[e], scene, view, r->headset.scale);
+                draw_scene(&r->gl, scene, &views[e]);
             } else {
-                vr_bind_eye(r->vr, e);
                 glDisable(GL_SCISSOR_TEST);
                 glDisable(GL_DEPTH_TEST);
                 glClearColor(0, 0, 0, 1);
@@ -9135,7 +9203,10 @@ bool film_renderer_draw(FilmRenderer *r, LiveView *v, const uint8_t *panel,
                (v->cy - v->bottom - 1) / fy, (v->cy - v->top) / fy};
     if (!bind_desktop(r, w, h, true))
         return false;
-    draw_scene(&r->gl, &scene, view, fov, 0, 0, w, h);
+    SceneView desktop = {.fov = fov, .w = w, .h = h};
+    memcpy(desktop.view, view, sizeof desktop.view);
+    prepare_views(&scene, &desktop, 1);
+    draw_scene(&r->gl, &scene, &desktop);
     glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     return glGetError() == GL_NO_ERROR;

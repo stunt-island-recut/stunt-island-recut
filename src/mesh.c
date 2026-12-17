@@ -1647,7 +1647,7 @@ static void grow_box(float lo[3], float hi[3], const float p[3])
     }
 }
 
-static float mesh_radius(const Mesh *mesh, const float *xyzrgb, int verts)
+static float mesh_radius(Mesh *mesh, const float *xyzrgb, int verts)
 {
     float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
     for (int i = 0; i < verts; i++)
@@ -1660,6 +1660,8 @@ static float mesh_radius(const Mesh *mesh, const float *xyzrgb, int verts)
     }
     if (lo[0] > hi[0])
         return 1.f;
+    for (int k = 0; k < 3; k++)
+        mesh->center[k] = (lo[k] + hi[k]) * 0.5f;
     float dx = hi[0] - lo[0], dy = hi[1] - lo[1], dz = hi[2] - lo[2];
     return fmaxf(1.f, 0.5f * sqrtf(dx * dx + dy * dy + dz * dz));
 }
