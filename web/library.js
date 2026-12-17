@@ -25,10 +25,13 @@ function controls() {
   ui.full.disabled = !frame || ui.screen.classList.contains("immersive");
 }
 
-function vrControls(source, available, active, pending) {
+function vrControls(source, {enabled, active, pending, reason}) {
   if (source !== frame?.contentWindow) return;
   if (pending) report(frame.title);
-  ui.vr.hidden = !available && !active && !pending;
+  ui.vr.hidden = (!enabled || !!reason) && !active && !pending;
+  ui.vrHelp.hidden = enabled && ui.vr.hidden;
+  ui.vrStatus.hidden = !ui.vrHelp.hidden;
+  ui.vrStatus.textContent = reason;
   ui.vr.textContent = pending ? "Starting VR…" : active ? "Exit VR" : "Enter VR";
   ui.vr.disabled = pending;
   ui.screen.classList.toggle("immersive", active);
@@ -38,6 +41,8 @@ function vrControls(source, available, active, pending) {
 function finished(code) {
   frame?.contentWindow.filmXR?.exit();
   ui.vr.hidden = true;
+  ui.vrHelp.hidden = false;
+  ui.vrStatus.hidden = true;
   ui.screen.classList.remove("immersive");
   frame?.remove();
   frame = null;

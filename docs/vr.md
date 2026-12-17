@@ -21,6 +21,14 @@ For another device, see [HTTPS and USB forwarding](../README.md#play-from-anothe
 When embedding the player, allow `xr-spatial-tracking` in the iframe
 and the site's [permissions policy](https://www.w3.org/TR/webxr/#permissions-policy).
 
+If **Enter VR** is missing during playback, check the message below the
+keyboard shortcuts. A film can play in 2D over plain HTTP on a LAN
+while Chrome withholds WebXR. The local launcher serves HTTP unless
+you pass `--cert`. On a secure page, compare the result with the
+[Immersive VR Session sample](https://immersive-web.github.io/webxr-samples/immersive-vr-session.html)
+in the same browser. On the Mirage Solo, Daydream-era Chrome used
+[Google VR for WebXR](https://m-blix.github.io/immersiveweb.dev/chrome-support.html).
+
 On Linux with a working OpenXR runtime, try
 `chromium --enable-features=OpenXR http://127.0.0.1:8000/` with
 [Chromium 157 or newer](https://github.com/utzcoz/chromium-webxr-linux#run-upstream-chromium-no-patches).

@@ -6,14 +6,20 @@
 class FilmXR {
   constructor() {
     this.enabled = false;
-    this.supported = false;
+    this.reason = "Checking for immersive VR…";
     this.session = null;
     this.layer = null;
     this.pending = null;
     this.request = null;
     this.selected = false;
     this.frame = this.frame.bind(this);
-    if (navigator.xr && window.XRWebGLLayer) {
+    if (!window.isSecureContext) {
+      this.reason = "WebXR needs a secure connection. Open the player over HTTPS or on localhost.";
+    } else if (!navigator.xr?.isSessionSupported || !navigator.xr.requestSession) {
+      this.reason = "This browser does not expose the WebXR session API.";
+    } else if (!window.XRWebGLLayer) {
+      this.reason = "This browser lacks WebXR graphics support (XRWebGLLayer).";
+    } else {
       navigator.xr.addEventListener("devicechange", () => this.check());
       this.check();
     }
@@ -21,16 +27,21 @@ class FilmXR {
 
   async check() {
     try {
-      this.supported = await navigator.xr.isSessionSupported("immersive-vr");
-    } catch {
-      this.supported = false;
+      const supported = await navigator.xr.isSessionSupported("immersive-vr");
+      this.reason = supported ? "" : "WebXR is available, but the browser reports no immersive VR support.";
+    } catch (error) {
+      this.reason = "WebXR could not check for immersive VR. " + error.message;
     }
     this.update();
   }
 
   update() {
-    const available = this.enabled && this.supported && this.gl.makeXRCompatible;
-    parent.vrControls(window, !!available, !!this.layer, !!this.request);
+    let reason = this.reason;
+    if (this.enabled && !reason && !this.gl.makeXRCompatible)
+      reason = "This WebGL context lacks WebXR support (makeXRCompatible).";
+    parent.vrControls(window, {
+      enabled: this.enabled, active: !!this.layer, pending: !!this.request, reason
+    });
   }
 
   enable(enabled, gl) {

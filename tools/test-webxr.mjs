@@ -3,6 +3,7 @@
 // Run the iframe's scheduler with two independent, manually paced clocks.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { setImmediate } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 
 class Clock extends EventTarget {
@@ -41,19 +42,59 @@ class Session extends Clock {
   }
 }
 
-const window = new Clock();
-const xr = new EventTarget();
-xr.isSessionSupported = async () => true;
-let error;
-const parent = {vrControls() {}, report(message) { error = message; }};
 class XRWebGLLayer { framebuffer = {}; }
-window.XRWebGLLayer = XRWebGLLayer;
 const file = process.argv[2] || new URL("../web/webxr.js", import.meta.url);
-runInNewContext(readFileSync(file, "utf8"), {
-  window, navigator: {xr}, parent, XRWebGLLayer, XRRigidTransform: class {}
-});
+const source = readFileSync(file, "utf8");
+function load(xr, secure = true, layer = XRWebGLLayer) {
+  const window = new Clock();
+  window.isSecureContext = secure;
+  window.XRWebGLLayer = layer;
+  const parent = {
+    vrControls(source, state) {
+      assert.equal(source, window);
+      window.controls = state;
+    },
+    report(message) { window.error = message; }
+  };
+  runInNewContext(source, {window, navigator: {xr}, parent, XRWebGLLayer, XRRigidTransform: class {}});
+  return window;
+}
+
+const gl = {canvas: {focus() {}}, async makeXRCompatible() {}};
+const xr = new EventTarget();
+xr.isSessionSupported = async mode => {
+  assert.equal(mode, "immersive-vr");
+  return true;
+};
+xr.requestSession = async () => { throw new Error("denied"); };
+
+// Missing APIs and insecure origins should explain the absent button.
+for (const [page, message] of [
+  [load(undefined, false), /HTTPS or on localhost/],
+  [load(undefined), /WebXR session API/],
+  [load(xr, true, null), /XRWebGLLayer/]
+]) {
+  page.filmXR.enable(true, gl);
+  assert.match(page.controls.reason, message);
+}
+
+const window = load(xr);
 const player = window.filmXR;
-player.enable(true, {canvas: {focus() {}}, async makeXRCompatible() {}});
+player.enable(true, {});
+await setImmediate();
+assert.match(window.controls.reason, /makeXRCompatible/);
+player.enable(true, gl);
+assert.equal(window.controls.reason, "");
+for (const [probe, message] of [
+  [async () => false, /no immersive VR support/],
+  [async () => { throw new Error("blocked"); }, /blocked/],
+  [async () => true, /^$/]
+]) {
+  xr.isSessionSupported = probe;
+  xr.dispatchEvent(new Event("devicechange"));
+  await setImmediate();
+  assert.match(window.controls.reason, message);
+}
 const draws = [];
 function draw(target) {
   draws.push(target);
@@ -61,9 +102,8 @@ function draw(target) {
 }
 
 player.next(draw);
-xr.requestSession = async () => { throw new Error("denied"); };
 await player.enter();
-assert.match(error, /denied/);
+assert.match(window.error, /denied/);
 window.tick();
 assert.deepEqual(draws, [null]);
 
