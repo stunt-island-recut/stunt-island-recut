@@ -26,13 +26,13 @@
   }
   #screen { background: #05080c; aspect-ratio: 16/9; display: grid; place-items: center; margin: 1rem 0 }
   iframe { border: none; width: 100%; height: 100%; display: block }
-  #screen:fullscreen iframe { height: min(100vh, 56.25vw); width: min(100vw, 177.778vh) }
   #empty { text-align: center; margin: 2rem; max-width: 30rem }
   #empty strong { color: #ffcb63; font-size: 1.25rem }
   footer, p, #status { color: #b0bfce }
   #status { flex: 1; overflow-wrap: anywhere }
   kbd { font: bold .9em monospace; color: #f0f4fa }
-  footer { margin: 1rem 0; font-size: .9rem; gap: 1.2rem }
+  footer { margin: 1rem 0; font-size: .9rem; gap: .5rem 1.2rem }
+  footer p { flex-basis: 100%; margin: 0 }
   a { color: inherit }
 </style>
 <header>
@@ -66,10 +66,13 @@
   <span><kbd>Space</kbd> Pause</span>
   <span><kbd>← →</kbd> Seek</span>
   <span><kbd>, .</kbd> Step</span>
+  <span><kbd>W</kbd> 4:3 (default) / fill window in film view</span>
   <span><kbd>C</kbd> Camera</span>
   <span><kbd>Tab</kbd> Target</span>
   <span><kbd>M</kbd> Menu</span>
   <span><kbd>Esc</kbd> Exit</span>
+  <p>Hover along the bottom to see elapsed and total time and frame counts. Click to seek.
+    The timeline hides after one second and reappears when you seek or step.</p>
 </footer>
 <script src="zip.min.js"></script>
 <script src="library.js"></script>

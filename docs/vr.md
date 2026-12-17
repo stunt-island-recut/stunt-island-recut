@@ -93,9 +93,10 @@ and the headset's field of view replaces the shot's zoom.
 | H | Let the film's camera pitch and roll the view. It is level by default, which is easier on the stomach. |
 | PageUp, PageDown | Grow and shrink the world. At 1 the island is life size; smaller makes it a model on a table with more depth. |
 
-Title cards show on the adjustable panel, and the HUD and the
-menu join them while the film is paused or the menu is open.
-The window still takes the mouse and the keyboard.
+Title cards, the timeline and the menu appear on the adjustable panel.
+The timeline shows for one second at the start and after a seek or
+frame step. Hover along the bottom of the desktop window to keep it
+visible. The window still takes the mouse and keyboard.
 
 ### NixOS and SteamVR
 

@@ -4872,6 +4872,7 @@ static const char *const stereo_name[STEREO_MODES] = {"off", "anaglyph", "sbs", 
 
 typedef struct {
     int stereo;
+    int aspect43;       /* fit the game's screen inside each eye */
     float eye_distance; /* feet */
     float convergence;  /* feet */
     int vr;             /* 1 for a headset, 2 for the simulated one */
@@ -5192,33 +5193,64 @@ static void draw_tris(const float *verts, int n)
     glDrawArrays(GL_TRIANGLES, 0, n);
 }
 
-/* The timeline with its shot marks and the label, laid out for a w
- * pixel wide window from the bottom. */
+enum { TIMELINE_MARGIN = 12, TIMELINE_HEIGHT = 44, TIMELINE_MS = 1000 };
+
+/* Hover and click share the same strip, even when the bar is hidden.
+ * SDL mouse positions are in window coordinates, the HUD uses pixels. */
+static float timeline_position(SDL_Window *window, float x, float y)
+{
+    int ww, wh, pw, ph;
+    if (!SDL_GetWindowSize(window, &ww, &wh) || !SDL_GetWindowSizeInPixels(window, &pw, &ph) ||
+        x < 0 || x >= ww || y < 0 || y >= wh || (wh - y) * ph / wh > TIMELINE_HEIGHT)
+        return -1.f;
+    float span = fmaxf(1.f, pw - 2 * TIMELINE_MARGIN);
+    return SDL_clamp((x * pw / ww - TIMELINE_MARGIN) / span, 0.f, 1.f);
+}
+
+/* Lay out time, frames and camera details above the bar. Wrap whole
+ * fields on narrow windows so the frame count stays visible. */
 static int build_hud(float *hud, int cap, const Film *film, double film_time, const char *label,
                      float w)
 {
+    int frame = (int)film_time;
+    int elapsed = frame / TICK_HZ, total = film->frames / TICK_HZ;
+    char time[40], frames[40];
+    snprintf(time, sizeof time, "%02d:%02d / %02d:%02d",
+             elapsed / 60, elapsed % 60, total / 60, total % 60);
+    snprintf(frames, sizeof frames, "FRAME %d / %d", frame, film->frames);
+    const char *fields[] = {time, frames, label};
     int nhud = 0;
-    float bar_w = w - 24.f;
-    if (bar_w < 1.f)
-        bar_w = 1.f;
-    nhud = push_quad(hud, nhud, cap, 12, 10, bar_w, 8, 0.08f, 0.08f, 0.08f);
+    float x = TIMELINE_MARGIN, y = 26;
+    for (size_t i = 0; i < SDL_arraysize(fields); i++) {
+        float width = 12.f * strlen(fields[i]);
+        if (i && x + width > w - TIMELINE_MARGIN) {
+            x = TIMELINE_MARGIN;
+            y += 20;
+        }
+        nhud = push_quad(hud, nhud, cap, x - 4, y - 3, width + 6, 20, 0.08f, 0.08f, 0.08f);
+        nhud = push_text(hud, nhud, cap, x, y, fields[i]);
+        x += width + 24;
+    }
+
+    float bar_w = fmaxf(1.f, w - 2 * TIMELINE_MARGIN);
+    nhud = push_quad(hud, nhud, cap, TIMELINE_MARGIN, 10, bar_w, 8, 0.08f, 0.08f, 0.08f);
     float played = film->frames > 0 ? (float)(film_time / film->frames) : 0;
     if (played < 0)
         played = 0;
     if (played > 1)
         played = 1;
-    nhud = push_quad(hud, nhud, cap, 12, 10, bar_w * played, 8, 0.95f, 0.85f, 0.35f);
+    nhud = push_quad(hud, nhud, cap, TIMELINE_MARGIN, 10, bar_w * played, 8, 0.95f, 0.85f, 0.35f);
     int mark = -2;
     for (int s = 0; s < film->shot_count; s++) {
         if (film->shots[s].camera == mark)
             continue;
         mark = film->shots[s].camera;
-        float x = 12.f;
+        float x = TIMELINE_MARGIN;
         if (film->frames > 0)
             x += bar_w * ((float)film->shots[s].time / (float)film->frames);
         nhud = push_quad(hud, nhud, cap, x, 8, 2, 12, 1.f, 1.f, 1.f);
     }
-    return push_text(hud, nhud, cap, 12, 26, label);
+    return nhud;
 }
 
 /* The title card on the rectangle (x, y, w, h) of the window. */
@@ -5800,12 +5832,11 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
     int pad_step = 0;
     double pad_step_until = 0;
     int wire = 0;
-    int aspect43 = 0;
     int full_bright = 0;
     int fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
     Menu menu = {.title = "MENU"};
     RenderMenus settings;
-    render_menus(&menu, &settings, &aspect43, &v3d.game_pixels, &fullscreen,
+    render_menus(&menu, &settings, &v3d.aspect43, &v3d.game_pixels, &fullscreen,
                  &wire, &full_bright, NULL);
     VrSettings headset = {0};
     if (vr)
@@ -5822,6 +5853,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         audio = film_audio_open(world_pack, world_res_dir, getenv("STUNT_SOUNDFONT"), film->cues,
                                 film->cue_count, TICK_HZ);
     Uint64 last = SDL_GetTicks();
+    Uint64 timeline_until = last + TIMELINE_MS;
     int running = 1;
     double dt = 0;
     while (running) {
@@ -5832,6 +5864,8 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
             if (film->frames > 0 && film_time > film->frames)
                 film_time = film->frames;
         }
+        bool seeking = false;
+        bool show_timeline = false;
         SDL_Event event;
         while (!capturing && SDL_PollEvent(&event)) {
             if (event.type == SDL_EVENT_QUIT)
@@ -5902,14 +5936,18 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                     running = 0;
                 if (event.key.key == SDLK_SPACE)
                     paused = !paused;
-                if (event.key.key == SDLK_RIGHT)
-                    film_time += TICK_HZ * 2;
-                if (event.key.key == SDLK_LEFT)
-                    film_time -= TICK_HZ * 2;
-                if (event.key.key == SDLK_PERIOD)
-                    step_frame(&film_time, 1, &paused);
-                if (event.key.key == SDLK_COMMA)
-                    step_frame(&film_time, -1, &paused);
+                if (event.key.key == SDLK_RIGHT || event.key.key == SDLK_LEFT) {
+                    film_time += (event.key.key == SDLK_RIGHT ? 2 : -2) * TICK_HZ;
+                    seeking = true;
+                }
+                if (event.key.key == SDLK_PERIOD || event.key.key == SDLK_COMMA) {
+                    step_frame(&film_time, event.key.key == SDLK_PERIOD ? 1 : -1, &paused);
+                    seeking = true;
+                }
+                /* W moves the free camera and orbits an external camera. */
+                if (event.key.key == SDLK_W && !event.key.repeat && !cam.on &&
+                    external.mode == CAM_FILM && !vr)
+                    v3d.aspect43 = !v3d.aspect43;
                 if (event.key.key == SDLK_F && !event.key.repeat)
                     free_set(window, &cam, !cam.on);
                 if (!event.key.repeat) {
@@ -6004,19 +6042,10 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
             }
             if (!cam.on && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
                 event.button.button == SDL_BUTTON_LEFT && film->frames > 0) {
-                int ww = 1, wh = 1, pw = 1, ph = 1;
-                SDL_GetWindowSize(window, &ww, &wh);
-                SDL_GetWindowSizeInPixels(window, &pw, &ph);
-                float mx = ww ? event.button.x * (float)pw / (float)ww : 0;
-                float my = wh ? event.button.y * (float)ph / (float)wh : 0;
-                if (ph - my < 36.f) {
-                    float span = (float)pw - 24.f;
-                    float t = span > 1.f ? (mx - 12.f) / span : 0;
-                    if (t < 0)
-                        t = 0;
-                    if (t > 1)
-                        t = 1;
+                float t = timeline_position(window, event.button.x, event.button.y);
+                if (t >= 0) {
                     film_time = t * (double)film->frames;
+                    seeking = true;
                 }
             }
         }
@@ -6049,6 +6078,15 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
             SDL_Gamepad *play_pad = menu.open || browser.open ? NULL : pad;
             seek_pad(play_pad, &film_time, pad_dt, &pad_seek, &pad_seek_until);
             step_pad(play_pad, &film_time, pad_dt, &pad_step, &pad_step_until, &paused);
+            bool hovering = false;
+            if (!cam.on && !menu.open && !browser.open && SDL_GetMouseFocus() == window) {
+                float x, y;
+                SDL_GetMouseState(&x, &y);
+                hovering = timeline_position(window, x, y) >= 0;
+            }
+            if (seeking || pad_seek || pad_step || hovering)
+                timeline_until = now + TIMELINE_MS;
+            show_timeline = now < timeline_until;
             if (!paused)
                 film_time += dt * TICK_HZ;
             if (film_time < 0)
@@ -6089,7 +6127,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         int stereo = vr ? STEREO_OFF : v3d.stereo;
         int vx, vy, vw, vh;
         stereo_region(stereo, 0, w, h, &vx, &vy, &vw, &vh);
-        fit43(aspect43, &vx, &vy, &vw, &vh);
+        fit43(v3d.aspect43, &vx, &vy, &vw, &vh);
         int sat = PALETTE_GRADE_UNITY, bri = PALETTE_GRADE_UNITY, sun = 0;
         grade_at(film, film_time, &sat, &bri, &sun);
         /* B holds channel 14 at full. That covers the title plate and
@@ -6158,36 +6196,31 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                                   mesh_runtime_at(film, tick), world_x, world_y, world_z,
                                   pixel, &grade, wire, hero.has_pos || cam.on, textures);
 
-        int frame = (int)film_time;
-        if (frame < 0)
-            frame = 0;
-        if (film->frames > 0 && frame > film->frames)
-            frame = film->frames;
         char label[96];
-        if (cam.on)
-            snprintf(label, sizeof label, "FRAME %d / %d  FREE",
-                     frame, film->frames);
-        else if (external.mode != CAM_FILM && chase < 0)
-            snprintf(label, sizeof label, "FRAME %d / %d  NO TARGET", frame, film->frames);
-        else if (external.mode == CAM_FILM && shot.camera > 0)
-            snprintf(label, sizeof label, "FRAME %d / %d  CAM %d",
-                     frame, film->frames, shot.camera);
-        else if (external.mode == CAM_FILM)
-            snprintf(label, sizeof label, "FRAME %d / %d  COCKPIT",
-                     frame, film->frames);
-        else
-            snprintf(label, sizeof label, "FRAME %d / %d  %s %d  %.1fX",
-                     frame, film->frames, camera_names[external.mode], chase, external.zoom);
-        if (wire) {
-            size_t used = strlen(label);
-            snprintf(label + used, sizeof label - used, "  WIRE");
+        if (show_timeline) {
+            if (cam.on)
+                snprintf(label, sizeof label, "FREE");
+            else if (external.mode != CAM_FILM && chase < 0)
+                snprintf(label, sizeof label, "NO TARGET");
+            else if (external.mode == CAM_FILM && shot.camera > 0)
+                snprintf(label, sizeof label, "CAM %d", shot.camera);
+            else if (external.mode == CAM_FILM)
+                snprintf(label, sizeof label, "COCKPIT");
+            else
+                snprintf(label, sizeof label, "%s %d  %.1fX",
+                         camera_names[external.mode], chase, external.zoom);
+            if (wire) {
+                size_t used = strlen(label);
+                snprintf(label + used, sizeof label - used, "  WIRE");
+            }
+            if (full_bright) {
+                size_t used = strlen(label);
+                snprintf(label + used, sizeof label - used, "  BRIGHT");
+            }
+            stereo_label(label, sizeof label, &v3d, vr_live, headset.scale, headset.level);
         }
-        if (full_bright) {
-            size_t used = strlen(label);
-            snprintf(label + used, sizeof label - used, "  BRIGHT");
-        }
-        stereo_label(label, sizeof label, &v3d, vr_live, headset.scale, headset.level);
-        static float hud[4096 * 6];
+        enum { HUD_CAP = 16384 };
+        static float hud[HUD_CAP * 6];
 
         if (vr_live) {
             if (!vr_set_samples(vr, headset.samples[headset.msaa]))
@@ -6202,8 +6235,8 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                 glUniformMatrix4fv(mvp_loc, 1, GL_FALSE, pm);
                 if (!cam.on && external.mode == CAM_FILM)
                     draw_tris(title_verts, build_title(film, film_time, PANEL_W, PANEL_H));
-                if (paused || menu.open || browser.open)
-                    draw_tris(hud, build_hud(hud, 4096, film, film_time, label, PANEL_W));
+                if (show_timeline)
+                    draw_tris(hud, build_hud(hud, HUD_CAP, film, film_time, label, PANEL_W));
                 draw_tris(title_verts, build_menu(&menu, PANEL_W, PANEL_H));
                 draw_tris(title_verts, build_browser(&browser, PANEL_W, PANEL_H));
                 vr_finish_eye(vr, e);
@@ -6211,7 +6244,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
             vr_end_frame(vr);
             vr_mirror(vr, w, h, headset.eyes, headset.crop, false, NULL);
         } else {
-            if (aspect43 || stereo == STEREO_SIDE_BY_SIDE || stereo == STEREO_CROSS) {
+            if (v3d.aspect43 || stereo == STEREO_SIDE_BY_SIDE || stereo == STEREO_CROSS) {
                 glViewport(0, 0, w, h);
                 glClearColor(0.f, 0.f, 0.f, 1.f);
                 glClear(GL_COLOR_BUFFER_BIT);
@@ -6220,7 +6253,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
             for (int e = 0; e < eyes; e++) {
                 int rx, ry, rw, rh;
                 stereo_region(stereo, e, w, h, &rx, &ry, &rw, &rh);
-                fit43(aspect43, &rx, &ry, &rw, &rh);
+                fit43(v3d.aspect43, &rx, &ry, &rw, &rh);
                 StereoEye se = {.rot = {1, 0, 0, 0, 1, 0, 0, 0, 1}};
                 se.fov = symmetric_fov(fovy, (float)rw / (float)rh * stretch);
                 float ev[16];
@@ -6263,7 +6296,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                 break;
             }
             fprintf(stderr, "frame %d camera %d zoom %d -> %s\n",
-                    frame, shot.camera, shot.zoom, capture_path[capture_i]);
+                    tick, shot.camera, shot.zoom, capture_path[capture_i]);
             if (++capture_i >= capture_n)
                 break;
             continue;
@@ -6272,7 +6305,8 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         float hud_m[16];
         ortho(hud_m, (float)w, (float)h);
         glUniformMatrix4fv(mvp_loc, 1, GL_FALSE, hud_m);
-        draw_tris(hud, build_hud(hud, 4096, film, film_time, label, (float)w));
+        if (show_timeline)
+            draw_tris(hud, build_hud(hud, HUD_CAP, film, film_time, label, (float)w));
         draw_tris(title_verts, build_menu(&menu, w, h));
         draw_tris(title_verts, build_browser(&browser, w, h));
         present_window(window);
@@ -7830,7 +7864,9 @@ static void print_help_input(void)
          "  Space                   A                   Pause and resume\n"
          "  Left, Right             D-pad               Seek two seconds\n"
          "  Comma, Period           LB, RB              Step one frame and pause\n"
+         "  Hover at bottom                             Show time and frames (also for 1s after seeking)\n"
          "  Click the timeline                          Seek (not with the free camera)\n"
+         "  W                                           Toggle 4:3 / full window in film view\n"
          "  C                                           Toggle film / last external view\n"
          "  F1 to F5                Click right stick   Film, chase, orbit, lock, flyby (stick cycles)\n"
          "  Tab, Shift+Tab          Click left stick    Next / previous target (stick advances)\n"
@@ -7966,6 +8002,7 @@ int film_main(int argc, char **argv)
     const char *capture_path[MAX_CAPTURES];
     View3d v3d = {
         .stereo = STEREO_OFF,
+        .aspect43 = 1,
         .eye_distance = EYE_DISTANCE_DEFAULT,
         .convergence = CONVERGENCE_DEFAULT,
     };

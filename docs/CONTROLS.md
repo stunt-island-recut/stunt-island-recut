@@ -184,7 +184,9 @@ buttons. Browsers can reserve keys such as Escape and the function keys.
 | Space | A | Pause and resume |
 | Left, Right | D-pad | Seek two seconds |
 | Comma, Period | LB, RB | Step one frame and pause |
+| Hover at the bottom |  | Show elapsed and total time and frame counts |
 | Click the timeline |  | Seek (not with the free camera) |
+| W |  | Toggle 4:3 and full window in film view |
 | C |  | Toggle film / last external view |
 | F1 to F5 | Click right stick | Film, chase, orbit, lock, flyby (stick cycles) |
 | Tab, Shift+Tab | Click left stick | Next / previous target (stick advances) |
@@ -198,6 +200,10 @@ buttons. Browsers can reserve keys such as Escape and the function keys.
 | O |  | Open a film |
 | M, right button | Start | Menu |
 | Escape |  | Quit |
+
+The timeline appears for one second when a film starts or you seek
+or step. Hover along the bottom to keep it visible, even when paused.
+It hides one second after the pointer leaves.
 
 ### External cameras
 
@@ -254,8 +260,10 @@ model viewer, and the film browser. Display holds Aspect ratio, Pixel
 shape, and Fullscreen; Effects holds Haze and Speckles; Debug holds
 Wireframe, Brightness, Camera models, and Shadows.
 
-Aspect ratio Full fills the window, and 4:3 keeps the game's screen
-shape with black bars. Pixel shape Square draws the scene
+Films start in 4:3 with black bars as needed. **W** switches between
+4:3 and Full, which follows the window's aspect ratio. In external
+and free camera views, W controls movement, so use **Display → Aspect
+ratio** to switch. Pixel shape Square draws the scene
 undistorted, and Game stretches it up by 1.2 like the game, which
 projects as if its 320x200 pixels were square (`--pixels`). Camera
 models Shown draws the camera props, which the game leaves out of a
