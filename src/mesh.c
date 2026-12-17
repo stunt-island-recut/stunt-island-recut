@@ -390,7 +390,7 @@ static int boxes_touch(const PainterPoly *a, const PainterPoly *b)
 
 static void painter_prepare(Walk *w)
 {
-    w->ranks = calloc((size_t)w->cap, 1);
+    w->ranks = malloc((size_t)w->cap);
 }
 
 static void painter_free(Walk *w)
@@ -1677,15 +1677,18 @@ static int decode(const uint8_t *data, size_t size, const MeshRuntime *runtime,
     w.unit = mesh_unit((unsigned)data[6]);
     w.runtime = runtime;
     w.slots = calloc(SLOT_MAX, sizeof(Slot));
-    w.seen = calloc(SEEN_MAX, sizeof(Seen));
+    /* Animated models run this decoder every tick. Only clear validity
+     * flags and slots. The walk writes each entry before advancing
+     * seen_n or verts, even when it uses very little of the capacity. */
+    w.seen = malloc(SEEN_MAX * sizeof *w.seen);
     w.cap = 120000;
     w.out = malloc((size_t)w.cap * 6 * sizeof(float));
-    w.light = calloc((size_t)w.cap, sizeof(MeshLight));
-    w.normal_x = calloc(NORMAL_SLOTS, sizeof(int16_t));
-    w.normal_y = calloc(NORMAL_SLOTS, sizeof(int16_t));
-    w.normal_z = calloc(NORMAL_SLOTS, sizeof(int16_t));
+    w.light = malloc((size_t)w.cap * sizeof *w.light);
+    w.normal_x = malloc(NORMAL_SLOTS * sizeof(int16_t));
+    w.normal_y = malloc(NORMAL_SLOTS * sizeof(int16_t));
+    w.normal_z = malloc(NORMAL_SLOTS * sizeof(int16_t));
     w.normal_set = calloc(NORMAL_SLOTS, 1);
-    w.flag_pts = calloc(FACING_FLAGS, sizeof *w.flag_pts);
+    w.flag_pts = malloc(FACING_FLAGS * sizeof *w.flag_pts);
     w.flag_set = calloc(FACING_FLAGS, 1);
     if (!w.slots || !w.seen || !w.out || !w.light || !w.normal_x || !w.normal_y ||
         !w.normal_z || !w.normal_set || !w.flag_pts || !w.flag_set) {
