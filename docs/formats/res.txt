@@ -238,6 +238,15 @@ Scenery and the glTF exporter use static meshes. Other selectors,
 live points from opcode 62, and drawing live objects via opcode 11
 kind 4 are still unsupported by the mesh walk.
 
+For models driven only by propeller angle and speed tests, stunt-film
+shares the stationary mesh between the 256 recorded angles. It walks
+each new angle once per speed range and keeps just the runs of mesh
+records that differ from a reference angle. The split happens after
+polygon ranking because rounded blade positions can change the paint
+order of later faces. Different rank counts need separate references.
+The cache has an 8 MiB payload budget across all shapes. Other inputs
+and poses that do not fit use the last-pose cache.
+
 The C mesh walk bakes an opcode 30 disc that has an axis into the
 object's plane, and keeps a view-plane circle separate so the film
 player can face it at the camera. Squares still use the exporter's

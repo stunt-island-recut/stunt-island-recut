@@ -32,7 +32,12 @@ typedef struct {
 } Archive;
 
 typedef struct {
+    uint16_t lo, hi;
+} SpeedRange;
+
+typedef struct {
     unsigned shape;
+    struct Airframe *airframes;
     Mesh mesh;
     unsigned runtime_dependencies;
     Mesh animated;
@@ -198,6 +203,7 @@ typedef struct {
     int facing;
     int facing_cap;
     const MeshRuntime *runtime;
+    SpeedRange speed;
     unsigned runtime_dependencies;
     float unit;
     float *out;
@@ -1519,6 +1525,8 @@ static Xform walk_body(Walk *w, int ip, int bx, int dx, int bp, Xform xf,
                     return xf;
                 uint16_t phase = 0;
                 model_parameter(w, selector, &phase);
+                if (selector == MODEL_PARAM_PROPELLER_SPEED)
+                    w->speed = (SpeedRange){phase, phase};
                 if (count > 0) {
                     unsigned frame = ((uint32_t)phase * (unsigned)count) >> 16;
                     int sprite = word_at(w->data, w->size, ip + 8 + (int)frame * 2);
@@ -1611,6 +1619,15 @@ static Xform walk_body(Walk *w, int ip, int bx, int dx, int bp, Xform xf,
                 if (model_parameter(w, selector, &value) && w->runtime) {
                     int branch = opcode == MODEL_BRANCH_PARAM_LE ?
                                  value <= threshold : value >= threshold;
+                    /* Speeds taking the same branches share geometry.
+                     * Intersect the bounds from every executed test. */
+                    if (selector == MODEL_PARAM_PROPELLER_SPEED) {
+                        int cut = threshold + (opcode == MODEL_BRANCH_PARAM_LE);
+                        if (value < cut && w->speed.hi >= cut)
+                            w->speed.hi = (uint16_t)(cut - 1);
+                        if (value >= cut && w->speed.lo < cut)
+                            w->speed.lo = (uint16_t)cut;
+                    }
                     ip = branch ? taken : other;
                     continue;
                 }
@@ -1664,8 +1681,11 @@ static Xform walk_body(Walk *w, int ip, int bx, int dx, int bp, Xform xf,
             if (selector < 0)
                 return xf;
             uint16_t angle;
-            if (model_parameter(w, selector, &angle) && w->runtime)
+            if (model_parameter(w, selector, &angle) && w->runtime) {
+                if (selector == MODEL_PARAM_PROPELLER_SPEED)
+                    w->speed = (SpeedRange){angle, angle};
                 rotate_matrix(&xf.rotation, opcode, angle);
+            }
             ip += 2;
             continue;
         }
@@ -1742,7 +1762,7 @@ static float mesh_radius(Mesh *mesh, const float *xyzrgb, int verts)
 }
 
 static int decode(const uint8_t *data, size_t size, const MeshRuntime *runtime,
-                  unsigned *dependencies, Mesh *mesh)
+                  unsigned *dependencies, SpeedRange *speed, Mesh *mesh)
 {
     if (size < 16 || word_at(data, size, 0) != 0x000c)
         return 1;
@@ -1751,8 +1771,9 @@ static int decode(const uint8_t *data, size_t size, const MeshRuntime *runtime,
     w.size = size;
     w.unit = mesh_unit((unsigned)data[6]);
     w.runtime = runtime;
+    w.speed = (SpeedRange){0, UINT16_MAX};
     w.slots = calloc(SLOT_MAX, sizeof(Slot));
-    /* Animated models run this decoder every tick. Only clear validity
+    /* Animated models can run this decoder every tick. Only clear validity
      * flags and slots. The walk writes each entry before advancing
      * seen_n or verts, even when it uses very little of the capacity. */
     w.seen = malloc(sizeof *w.seen);
@@ -1793,6 +1814,8 @@ static int decode(const uint8_t *data, size_t size, const MeshRuntime *runtime,
     free(w.normal_z);
     free(w.normal_set);
     *dependencies = w.runtime_dependencies;
+    if (speed)
+        *speed = w.speed;
     *mesh = w.effects;
     mesh->radius = mesh_radius(mesh, w.out, w.verts);
     if (!w.verts) {
@@ -1870,13 +1893,228 @@ static void free_mesh(Mesh *mesh)
     free(mesh->facing);
 }
 
+/* Propeller programs draw moving parts amid stationary ones. The
+ * rounded blade coordinates can even change the painter ranks of
+ * later faces. Split the final, ranked mesh on demand, so none of
+ * these dependencies need to be inferred from matrix pushes/pops.
+ * Each layout holds one shared airframe. Only runs of records that
+ * differ from its reference phase are stored for the other phases. */
+enum { PROPELLER_PHASES = 256, ANIMATION_BUDGET = 8 * 1024 * 1024 };
+static size_t animation_bytes;
+
+typedef struct MovingPart {
+    struct MovingPart *next;
+    unsigned char *target;
+    size_t bytes;
+    unsigned char data[];
+} MovingPart;
+
+typedef struct Airframe {
+    struct Airframe *next;
+    SpeedRange speed;
+    Mesh mesh;
+    int reference, active;
+    MovingPart *phases[PROPELLER_PHASES];
+    uint8_t known[PROPELLER_PHASES];
+} Airframe;
+
+static void free_parts(MovingPart *part)
+{
+    while (part) {
+        MovingPart *next = part->next;
+        free(part);
+        part = next;
+    }
+}
+
+static void free_airframes(Airframe *body)
+{
+    while (body) {
+        Airframe *next = body->next;
+        for (int i = 0; i < PROPELLER_PHASES; i++)
+            free_parts(body->phases[i]);
+        free_mesh(&body->mesh);
+        free(body);
+        body = next;
+    }
+}
+
+/* Swapping the active phase out restores the reference geometry.
+ * This keeps the static records in place and needs no second copy
+ * of the airframe. The returned mesh is borrowed until the next
+ * lookup of this shape. */
+static void swap_parts(MovingPart *part)
+{
+    for (; part; part = part->next) {
+        unsigned char *target = part->target;
+        unsigned char *data = part->data;
+        size_t left = part->bytes;
+        while (left) {
+            unsigned char tmp[256];
+            size_t n = left < sizeof tmp ? left : sizeof tmp;
+            memcpy(tmp, target, n);
+            memcpy(target, data, n);
+            memcpy(data, tmp, n);
+            target += n;
+            data += n;
+            left -= n;
+        }
+    }
+}
+
+static const Mesh *select_phase(Airframe *body, int phase)
+{
+    if (phase != body->active) {
+        swap_parts(body->phases[body->active]);
+        swap_parts(body->phases[phase]);
+        body->active = phase;
+    }
+    return &body->mesh;
+}
+
+static const Mesh *cached_propeller(Cache *slot, MeshRuntime runtime)
+{
+    int phase = runtime.propeller_angle >> 8;
+    for (Airframe *body = slot->airframes; body; body = body->next) {
+        if (body->known[phase] && runtime.propeller_speed >= body->speed.lo &&
+            runtime.propeller_speed <= body->speed.hi)
+            return select_phase(body, phase);
+    }
+    return NULL;
+}
+
+typedef struct {
+    unsigned char *base, *pose;
+    int count;
+    size_t stride, fields;
+} MeshRecords;
+
+/* Compare only the fields of each record, excluding trailing padding. */
+static int save_parts(MeshRecords a, MovingPart **parts, size_t *available)
+{
+    size_t end = a.count * a.stride;
+    for (size_t pos = 0; pos < end; ) {
+        /* Most vertices and lights are stationary. Skip long equal
+         * stretches a word at a time, stopping at a record boundary. */
+        if (a.fields == a.stride) {
+            size_t i = pos;
+            while (end - i >= sizeof(uint64_t)) {
+                uint64_t x, y;
+                memcpy(&x, a.base + i, sizeof x);
+                memcpy(&y, a.pose + i, sizeof y);
+                if (x != y)
+                    break;
+                i += sizeof x;
+            }
+            pos = i - i % a.stride;
+            if (pos == end)
+                break;
+        }
+        if (!memcmp(a.base + pos, a.pose + pos, a.fields)) {
+            pos += a.stride;
+            continue;
+        }
+        size_t start = pos;
+        do {
+            pos += a.stride;
+        } while (pos < end && memcmp(a.base + pos, a.pose + pos, a.fields));
+        size_t bytes = pos - start;
+        if (sizeof(MovingPart) + bytes > *available)
+            return 0;
+        MovingPart *part = malloc(sizeof *part + bytes);
+        if (!part)
+            return 0;
+        *available -= sizeof *part + bytes;
+        part->next = *parts;
+        part->target = a.base + start;
+        part->bytes = bytes;
+        memcpy(part->data, a.pose + start, bytes);
+        *parts = part;
+    }
+    return 1;
+}
+
+/* Take ownership on success. A full cache leaves the decoded mesh
+ * intact for the caller's single-pose cache. */
+static const Mesh *cache_propeller(Cache *slot, SpeedRange speed, int phase, Mesh *mesh)
+{
+    size_t available = ANIMATION_BUDGET - animation_bytes;
+    if (available < sizeof(MovingPart))
+        return NULL;
+    Airframe *body = slot->airframes;
+    for (; body; body = body->next) {
+        const Mesh *m = &body->mesh;
+        if (body->speed.lo == speed.lo && body->speed.hi == speed.hi &&
+            !memcmp(m->rank_verts, mesh->rank_verts, sizeof m->rank_verts) &&
+            m->verts == mesh->verts && !!m->light == !!mesh->light &&
+            m->line_verts == mesh->line_verts && m->stroke_count == mesh->stroke_count &&
+            m->circle_count == mesh->circle_count && m->billboard_count == mesh->billboard_count &&
+            m->facing_count == mesh->facing_count)
+            break;
+    }
+    Mesh *base = body ? &body->mesh : mesh;
+#define RECORDS(field, count, size) \
+    {(unsigned char *)base->field, (unsigned char *)mesh->field, count, size, size}
+#define PADDED(field, count, type, last) \
+    {(unsigned char *)base->field, (unsigned char *)mesh->field, count, sizeof(type), \
+     offsetof(type, last) + sizeof(mesh->field->last)}
+    MeshRecords arrays[] = {
+        RECORDS(xyzrgb, mesh->verts, 6 * sizeof(float)),
+        RECORDS(light, mesh->light ? mesh->verts : 0, sizeof(MeshLight)),
+        RECORDS(line_xyzrgb, mesh->line_verts, 6 * sizeof(float)),
+        PADDED(strokes, mesh->stroke_count, MeshStroke, rank),
+        PADDED(facing, mesh->facing_count, MeshFacing, front),
+        RECORDS(circles, mesh->circle_count, sizeof(MeshCircle)),
+        PADDED(billboards, mesh->billboard_count, MeshBillboard, sprite),
+        RECORDS(center, 1, sizeof mesh->center),
+        {(unsigned char *)&base->radius, (unsigned char *)&mesh->radius,
+         1, sizeof(float), sizeof(float)},
+    };
+#undef PADDED
+#undef RECORDS
+    if (!body) {
+        size_t bytes = sizeof *body;
+        for (size_t i = 0; i < sizeof arrays / sizeof *arrays; i++)
+            bytes += arrays[i].count * arrays[i].stride;
+        if (bytes > available)
+            return NULL;
+        body = calloc(1, sizeof *body);
+        if (!body)
+            return NULL;
+        animation_bytes += bytes;
+        body->speed = speed;
+        body->reference = body->active = phase;
+        body->known[phase] = 1;
+        body->mesh = *mesh;
+        body->next = slot->airframes;
+        slot->airframes = body;
+        return &body->mesh;
+    }
+
+    select_phase(body, body->reference);
+    MovingPart *parts = NULL;
+    for (size_t i = 0; i < sizeof arrays / sizeof *arrays; i++) {
+        if (!save_parts(arrays[i], &parts, &available)) {
+            free_parts(parts);
+            return NULL;
+        }
+    }
+    animation_bytes = ANIMATION_BUDGET - available;
+    body->phases[phase] = parts;
+    body->known[phase] = 1;
+    free_mesh(mesh);
+    return select_phase(body, phase);
+}
+
 void mesh_set_pack(const FilmPack *pack)
 {
     for (int i = 0; i < cache_count; i++) {
         free_mesh(&cache[i].mesh);
         free_mesh(&cache[i].animated);
+        free_airframes(cache[i].airframes);
         cache[i] = (Cache){0};
     }
+    animation_bytes = 0;
     cache_count = 0;
     film_pack = pack;
     have_palette = 0;
@@ -2043,7 +2281,7 @@ static Cache *mesh_cache(unsigned shape)
     size_t size = 0;
     const uint8_t *bytes = shape_bytes(shape, &size);
     Cache *slot = &cache[cache_count];
-    if (bytes && !decode(bytes, size, NULL, &slot->runtime_dependencies, &slot->mesh))
+    if (bytes && !decode(bytes, size, NULL, &slot->runtime_dependencies, NULL, &slot->mesh))
         return NULL;
     cache_count++;
     slot->shape = shape;
@@ -2061,6 +2299,14 @@ const Mesh *mesh_shape_at(unsigned shape, MeshRuntime runtime)
     Cache *slot = mesh_cache(shape);
     if (!slot || !slot->runtime_dependencies)
         return slot && mesh_has_geometry(&slot->mesh) ? &slot->mesh : NULL;
+    /* Film and live playback both supply an eight-bit phase in the
+     * high byte. Never alias a finer angle with a recorded phase. */
+    int recorded_phase = !(runtime.propeller_angle & 255);
+    if (recorded_phase) {
+        const Mesh *pose = cached_propeller(slot, runtime);
+        if (pose)
+            return pose;
+    }
     unsigned used = slot->animated_dependencies;
     MeshRuntime previous = slot->runtime;
     if (!slot->animated_valid ||
@@ -2073,8 +2319,18 @@ const Mesh *mesh_shape_at(unsigned shape, MeshRuntime runtime)
         const uint8_t *bytes = shape_bytes(shape, &size);
         Mesh mesh = {0};
         unsigned dependencies = 0;
-        if (!bytes || !decode(bytes, size, &runtime, &dependencies, &mesh))
+        SpeedRange speed = {0};
+        if (!bytes || !decode(bytes, size, &runtime, &dependencies, &speed, &mesh))
             return mesh_has_geometry(&slot->mesh) ? &slot->mesh : NULL;
+        /* Only the phase and the selected speed interval may affect
+         * these meshes. Keep the single-pose path for other programs. */
+        if (recorded_phase && speed.lo < speed.hi && (dependencies & USE_PROPELLER_ANGLE) &&
+            !(dependencies & ~(USE_PROPELLER_ANGLE | USE_PROPELLER_SPEED)) &&
+            mesh_has_geometry(&mesh)) {
+            const Mesh *pose = cache_propeller(slot, speed, runtime.propeller_angle >> 8, &mesh);
+            if (pose)
+                return pose;
+        }
         free_mesh(&slot->animated);
         slot->animated = mesh;
         slot->animated_dependencies = dependencies;
