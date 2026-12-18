@@ -3773,10 +3773,50 @@ static GLuint billboard_texture(GLuint textures[256], unsigned sprite)
     return *texture;
 }
 
+/* Desktop sprites lie in the view plane. In XR both eyes see the same
+ * plane facing the midpoint between them, independent of head rotation.
+ * The head is relative to the scene origin, in world axes. */
+typedef struct {
+    float pos[3];
+    float side;
+    float px_scale;
+} Head;
+
+typedef struct {
+    const float *plane;
+    const Head *head;
+} SpriteView;
+
+typedef struct {
+    float right[3], up[3];
+    float distance;
+} SpriteAxes;
+
+static SpriteAxes sprite_axes(SpriteView sprites, float x, float y, float z)
+{
+    const float *m = sprites.plane;
+    if (!sprites.head)
+        return (SpriteAxes){{m[0], m[4], m[8]}, {m[1], m[5], m[9]}, 0.f};
+
+    x -= sprites.head->pos[0];
+    y -= sprites.head->pos[1];
+    z -= sprites.head->pos[2];
+    float horizontal = sqrtf(x * x + z * z);
+    float distance = sqrtf(horizontal * horizontal + y * y);
+    /* Project world up into the plane. At the poles pick a fixed
+     * meridian so even an overhead sprite is independent of gaze. */
+    float dx = horizontal > 0.f ? x / horizontal : 0.f;
+    float dz = horizontal > 0.f ? z / horizontal : 1.f;
+    float pitch = distance > 0.f ? y / distance : 0.f;
+    float level = distance > 0.f ? horizontal / distance : 1.f;
+    return (SpriteAxes){{sprites.head->side * dz, 0.f, -sprites.head->side * dx},
+                        {-pitch * dx, level, -pitch * dz}, distance};
+}
+
 /* Strip corners are (0,0), (0,1), (1,0), (1,1). The border walks the
  * silhouette, which is not the strip order. */
 static void draw_billboards(const MeshBillboard *sprites, int count,
-                            const float view[16], GLuint textures[256], int wire)
+                            SpriteView view, const float eye[3], GLuint textures[256], int wire)
 {
     static const float uv[4][2] = {{0, 0}, {0, 1}, {1, 0}, {1, 1}};
     static const int border[4][2] = {{0, 2}, {2, 3}, {3, 1}, {1, 0}};
@@ -3789,13 +3829,15 @@ static void draw_billboards(const MeshBillboard *sprites, int count,
                 continue;
         }
         float center[3] = {sprite->x, sprite->y, sprite->z};
+        SpriteAxes axes = sprite_axes(view, center[0] - eye[0], center[1] - eye[1],
+                                      center[2] - eye[2]);
         float quad[4][5];
         for (int corner = 0; corner < 4; corner++) {
             float right = (uv[corner][0] - 0.5f) * sprite->side;
             float up = (0.5f - uv[corner][1]) * sprite->side;
             for (int axis = 0; axis < 3; axis++)
-                quad[corner][axis] = center[axis] + right * view[axis * 4] +
-                                     up * view[axis * 4 + 1];
+                quad[corner][axis] = center[axis] + right * axes.right[axis] +
+                                     up * axes.up[axis];
             quad[corner][3] = uv[corner][0];
             quad[corner][4] = uv[corner][1];
         }
@@ -3857,10 +3899,9 @@ static bool sphere_visible(const Frustum *fr, float x, float y, float z, float r
     return true;
 }
 
-/* Opcode 28. The ring lies in the view plane through the center, which
- * is how the game projects that one radius. Row 0 of view is right and
- * row 1 is up, in the same space as the center. */
-static void draw_circles(const MeshCircle *circles, int count, const float view[16],
+/* Opcode 28 projects one radius. Keep the ring in the same plane
+ * as a bitmap at that center. */
+static void draw_circles(const MeshCircle *circles, int count, SpriteView view,
                          const float mvp[16], const float eye[3], int viewport_h, int wire)
 {
     /* All of them in one draw: the island alone keeps tens of
@@ -3901,9 +3942,8 @@ static void draw_circles(const MeshCircle *circles, int count, const float view[
     frustum_planes(&fr, mvp);
     /* Pixels per foot at unit depth, from row 1. */
     float row1 = sqrtf(mvp[1] * mvp[1] + mvp[5] * mvp[5] + mvp[9] * mvp[9]);
-    float px_scale = row1 * 0.5f * (float)viewport_h;
-    const float rx = view[0], ry = view[4], rz = view[8];
-    const float ux = view[1], uy = view[5], uz = view[9];
+    /* Both eyes must pick the same ring, even with asymmetric frusta. */
+    float px_scale = view.head ? view.head->px_scale : row1 * 0.5f * (float)viewport_h;
     /* Pack one-pixel markers from the far end of the same buffer. */
     int n = 0, points = 0;
     for (int i = 0; i < count; i++) {
@@ -3921,7 +3961,9 @@ static void draw_circles(const MeshCircle *circles, int count, const float view[
             v[5] = circle->b;
             continue;
         }
-        float w = mvp[3] * cx + mvp[7] * cy + mvp[11] * cz + mvp[15];
+        SpriteAxes axes = sprite_axes(view, cx, cy, cz);
+        float w = view.head ? axes.distance :
+                  mvp[3] * cx + mvp[7] * cy + mvp[11] * cz + mvp[15];
         int stride = 1;
         if (w > circle->radius) {
             float px = circle->radius * px_scale / w;
@@ -3933,9 +3975,9 @@ static void draw_circles(const MeshCircle *circles, int count, const float view[
             float c = unit[k * stride][0] * circle->radius;
             float s = unit[k * stride][1] * circle->radius;
             float *v = ring[k];
-            v[0] = circle->x + c * rx + s * ux;
-            v[1] = circle->y + c * ry + s * uy;
-            v[2] = circle->z + c * rz + s * uz;
+            v[0] = circle->x + c * axes.right[0] + s * axes.up[0];
+            v[1] = circle->y + c * axes.right[1] + s * axes.up[1];
+            v[2] = circle->z + c * axes.right[2] + s * axes.up[2];
             v[3] = circle->r;
             v[4] = circle->g;
             v[5] = circle->b;
@@ -4687,9 +4729,7 @@ typedef struct {
     SDL_GLContext context;
     /* Ground decals, then all scenery ranks except the stacked one. */
     Layer layers[MESH_PAINTER_RANKS];
-#ifdef __EMSCRIPTEN__
-    GLuint vertex_buffer;
-#endif
+    GLuint vertex_buffer, sky_dome;
     GLuint program;
     GLint mvp, cut, eye, bias, sat, bri, glow_bri, time_colors, textured;
     GLint haze_mode, haze_unit, haze_density, haze_eye, haze_color, sky_ray;
@@ -4929,7 +4969,7 @@ static void prepare_scenery(Gl *gl, const float eye[3], float pixel,
  * on the camera. The eye is absolute feet; this leaves u_eye there.
  * The caller picks the scenery around the eye with prepare_scenery
  * first, once for all the eyes of a frame. */
-static void draw_island(Gl *gl, const float *view, const float *mvp, int viewport_h,
+static void draw_island(Gl *gl, SpriteView view, const float *mvp, int viewport_h,
                         float eye_x, float eye_y, float eye_z, int wire,
                         GLuint textures[256], const float *shadow, int shadow_count)
 {
@@ -4987,11 +5027,11 @@ static void draw_island(Gl *gl, const float *view, const float *mvp, int viewpor
     if (!wire)
         painter_offset(model_steps);
     glUniform1i(gl->textured, wire ? 0 : 1);
-    draw_billboards(sprites, sprite_count, view, textures, wire);
+    const float eye[3] = {eye_x, eye_y, eye_z};
+    draw_billboards(sprites, sprite_count, view, eye, textures, wire);
     glUniform1i(gl->textured, 0);
     int island_circles_n = 0;
     const MeshCircle *island_circ = island_circles(&island_circles_n);
-    const float eye[3] = {eye_x, eye_y, eye_z};
     draw_circles(island_circ, island_circles_n, view, mvp, eye, viewport_h, wire);
 }
 
@@ -5080,6 +5120,18 @@ static void eye_view(float *out, const StereoEye *e, const float *camera)
     multiply(out, m, camera);
 }
 
+/* Right dot (up cross forward) is positive for the game's mirrored
+ * camera basis and negative for a conventional look() camera. */
+static float view_side(const float *view)
+{
+    float r[3] = {view[0], view[4], view[8]};
+    float u[3] = {view[1], view[5], view[9]};
+    float f[3] = {-view[2], -view[6], -view[10]};
+    float det = r[0] * (u[1] * f[2] - u[2] * f[1]) - r[1] * (u[0] * f[2] - u[2] * f[0]) +
+                r[2] * (u[0] * f[1] - u[1] * f[0]);
+    return det > 0.f ? 1.f : -1.f;
+}
+
 /* The camera turned about the vertical only, at the same place. A
  * headset turns the view with the head, and a roll or pitch of the
  * film's camera on top of that tilts the horizon in front of the eyes. */
@@ -5102,15 +5154,9 @@ static void level_view(float *view)
     }
     if (dx * dx + dz * dz < 1e-12f)
         dz = -1.f;
-    /* The film's cameras see the game's left-handed world through a
-     * mirrored basis, and look() makes a proper one. Keep the side the
-     * view had. */
-    float r[3] = {view[0], view[4], view[8]};
-    float det = r[0] * (u[1] * f[2] - u[2] * f[1]) - r[1] * (u[0] * f[2] - u[2] * f[0]) +
-                r[2] * (u[0] * f[1] - u[1] * f[0]);
+    float side = view_side(view);
     look(view, c[0], c[1], c[2], c[0] + dx, c[1], c[2] + dz);
-    /* det is right . (up x forward). A proper view has it -1. */
-    if (det > 0.f) {
+    if (side > 0.f) {
         view[0] = -view[0];
         view[4] = -view[4];
         view[8] = -view[8];
@@ -5139,7 +5185,8 @@ typedef struct {
 } Scene;
 
 typedef struct {
-    float view[16], mvp[16];
+    float view[16], mvp[16], sky_mvp[16];
+    const Head *head;
     Fov fov;
     int x, y, w, h;
 } SceneView;
@@ -5147,7 +5194,8 @@ typedef struct {
 static void draw_geometry(Gl *gl, const Scene *sc, const SceneView *v)
 {
     const int model_steps = island_terrain_ranks();
-    const float *view = v->view, *mvp = v->mvp;
+    SpriteView view = {v->view, v->head};
+    const float *mvp = v->mvp;
     int h = v->h;
     glUniformMatrix4fv(gl->mvp, 1, GL_FALSE, mvp);
     if (sc->wire)
@@ -5172,7 +5220,7 @@ static void draw_geometry(Gl *gl, const Scene *sc, const SceneView *v)
     const float origin[3] = {0.f, 0.f, 0.f};
     draw_circles(sc->circles, sc->circle_count, view, mvp, origin, h, sc->wire);
     glUniform1i(gl->textured, sc->wire ? 0 : 1);
-    draw_billboards(sc->billboards, sc->billboard_count, view, sc->textures, sc->wire);
+    draw_billboards(sc->billboards, sc->billboard_count, view, origin, sc->textures, sc->wire);
     glUniform1i(gl->textured, 0);
 }
 
@@ -5264,6 +5312,46 @@ static void prepare_occlusion(Gl *gl, const Scene *sc, const SceneView *v)
     glUniform1i(gl->ao, 3);
 }
 
+/* In a headset each edge has a fixed elevation all around the viewer.
+ * Sweep the game's profile (1024 out, 128 down per step) around world
+ * Y and extend the last band to the sea. Closing each strip at the
+ * same azimuth joins adjacent strips with degenerate triangles. */
+static void draw_sky_dome(Gl *gl, const SceneView *v)
+{
+    enum { SEGMENTS = 192, VERTICES = SKY_BAND_COUNT * (SEGMENTS + 1) * 2 };
+    if (!gl->sky_dome) {
+        float dome[VERTICES][6];
+        for (int i = 0; i <= SEGMENTS; i++) {
+            float angle = 6.2831853f * (i % SEGMENTS) / SEGMENTS;
+            float dx = 1024.f * cosf(angle), dz = 1024.f * sinf(angle);
+            for (int band = 0; band < SKY_BAND_COUNT; band++) {
+                for (int j = 0; j < 2; j++) {
+                    int step = band + j;
+                    float *p = dome[2 * (band * (SEGMENTS + 1) + i) + j];
+                    p[0] = step * dx;
+                    p[1] = step == SKY_BAND_COUNT ? 0.f :
+                           -SKY_INITIAL_HEIGHT - step * SKY_BAND_HEIGHT_STEP;
+                    p[2] = step * dz;
+                    mesh_vertex_color(SKY_ZENITH_COLOR + band, p + 3);
+                }
+            }
+        }
+        glGenBuffers(1, &gl->sky_dome);
+        glBindBuffer(GL_ARRAY_BUFFER, gl->sky_dome);
+        glBufferData(GL_ARRAY_BUFFER, sizeof dome, dome, GL_STATIC_DRAW);
+    } else {
+        glBindBuffer(GL_ARRAY_BUFFER, gl->sky_dome);
+    }
+
+    /* Without eye translation the last column of projection * view
+     * is just the projection's last column. */
+    glUniformMatrix4fv(gl->mvp, 1, GL_FALSE, v->sky_mvp);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), NULL);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void *)(3 * sizeof(float)));
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, VERTICES);
+    glBindBuffer(GL_ARRAY_BUFFER, gl->vertex_buffer);
+}
+
 /* The ocean, the sky, the island, and the objects, seen through view
  * on the rectangle (x, y, w, h) of the bound framebuffer. */
 static void draw_scene(Gl *gl, const Scene *sc, const SceneView *v)
@@ -5316,11 +5404,11 @@ static void draw_scene(Gl *gl, const Scene *sc, const SceneView *v)
         glUniform1f(gl->spk_reach, sc->speckles);
         speckle_mode = gl->speckle;
     }
-    if (haze || speckles) {
+    float ray[9];
+    if (v->head || haze || speckles) {
         /* NDC (sx, sy, 1) to the world direction of its ray: right
          * and up scaled by the frustum's half extent, plus forward
          * and the frustum's off-center shift. */
-        float ray[9];
         float hx = (fov.right - fov.left) * 0.5f, cx = (fov.right + fov.left) * 0.5f;
         float hy = (fov.up - fov.down) * 0.5f, cy = (fov.up + fov.down) * 0.5f;
         for (int k = 0; k < 3; k++) {
@@ -5332,7 +5420,13 @@ static void draw_scene(Gl *gl, const Scene *sc, const SceneView *v)
         glUniformMatrix3fv(gl->sky_ray, 1, GL_FALSE, ray);
     }
     glUniform1i(gl->dither, dither_on && !sc->wire);
-    draw_sky(view, fov);
+    if (v->head) {
+        /* Only downward rays meet the sea. */
+        draw_span(ray[1], ray[4], -1e8f, -ray[7], OCEAN_COLOR);
+        draw_sky_dome(gl, v);
+    } else {
+        draw_sky(view, fov);
+    }
     sea_haze_mode = -1;
     if (haze)
         glUniform1f(gl->haze_mode, 1.f);
@@ -5476,8 +5570,28 @@ static void fit43(int aspect43, int *x, int *y, int *w, int *h)
         *h = 1;
 }
 
-static void xr_view(SceneView *out, const VrEye *xr, const float *view, float scale)
+/* Average in seat space before applying the inverse camera transform.
+ * This also handles a translated pilot seat and single-view WebXR. */
+static Head xr_head(const VrEye *xr, int eyes, const float *view, float scale)
 {
+    Head head = {.side = view_side(view)};
+    for (int e = 0; e < eyes; e++)
+        head.px_scale = fmaxf(head.px_scale, xr[e].height / (xr[e].tan_up - xr[e].tan_down));
+    for (int j = 0; j < 3; j++) {
+        float center = 0.f;
+        for (int e = 0; e < eyes; e++)
+            center += xr[e].pos[j];
+        center = center * FEET_PER_METRE / (eyes * scale) - view[12 + j];
+        for (int k = 0; k < 3; k++)
+            head.pos[k] += view[k * 4 + j] * center;
+    }
+    return head;
+}
+
+static void xr_view(SceneView *out, const VrEye *xr, const float *view, float scale,
+                    const Head *head)
+{
+    out->head = head;
     StereoEye se;
     memcpy(se.rot, xr->rot, sizeof se.rot);
     for (int k = 0; k < 3; k++)
@@ -5498,6 +5612,11 @@ static void prepare_views(Gl *gl, const Scene *scene, SceneView *views, int eyes
         float proj[16];
         frustum(proj, views[e].fov, 1.f, 800000.f);
         multiply(views[e].mvp, proj, views[e].view);
+        if (views[e].head) {
+            /* The sky at infinity follows eye rotation alone. */
+            memcpy(views[e].sky_mvp, views[e].mvp, 12 * sizeof(float));
+            memcpy(views[e].sky_mvp + 12, proj + 12, 4 * sizeof(float));
+        }
         frustum_planes(&bounds[e], views[e].mvp);
     }
     if (scene->island)
@@ -6410,11 +6529,14 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                                   pixel, &grade, wire, hero.has_pos || cam.on, textures);
 
         int eyes = vr_live ? view_count : (stereo == STEREO_OFF ? 1 : 2);
-        SceneView views[2];
+        SceneView views[2] = {0};
+        Head head;
+        if (vr_live)
+            head = xr_head(xr, eyes, view, headset.scale);
         for (int e = 0; e < eyes; e++) {
             SceneView *v = &views[e];
             if (vr_live) {
-                xr_view(v, &xr[e], view, headset.scale);
+                xr_view(v, &xr[e], view, headset.scale, &head);
                 continue;
             }
             stereo_region(stereo, e, w, h, &v->x, &v->y, &v->w, &v->h);
@@ -6548,6 +6670,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
     film_audio_close(audio);
     if (pad)
         SDL_CloseGamepad(pad);
+    glDeleteBuffers(1, &gl.sky_dome);
     glDeleteTextures(2, gl.ao_texture);
     glDeleteRenderbuffers(1, &gl.ao_buffer);
     glDeleteFramebuffers(1, &gl.ao_frame);
@@ -6772,7 +6895,7 @@ static void model_buffers_free(ModelBuffers *mb)
  * set. viewport_h is the height of the viewport in pixels, for the
  * width of lines and circles. */
 static void draw_model_alone(const Gl *gl, ModelBuffers *mb, const Mesh *mesh,
-                             const float view[16], const float mvp[16], float fovy,
+                             SpriteView view, const float mvp[16], float fovy,
                              int viewport_h, const float rel[3], int wire, GLuint textures[256])
 {
     const int model_steps = island_terrain_ranks();
@@ -6820,7 +6943,7 @@ static void draw_model_alone(const Gl *gl, ModelBuffers *mb, const Mesh *mesh,
         const float origin[3] = {0.f, 0.f, 0.f};
         draw_circles(mb->circles, mesh->circle_count, view, mvp, origin, viewport_h, wire);
         glUniform1i(gl->textured, wire ? 0 : 1);
-        draw_billboards(mb->sprites, mesh->billboard_count, view, textures, wire);
+        draw_billboards(mb->sprites, mesh->billboard_count, view, origin, textures, wire);
         glUniform1i(gl->textured, 0);
     }
 }
@@ -6962,7 +7085,7 @@ static void draw_cabin(const PilotSeat *seat)
 }
 
 static void draw_airframe(const Gl *gl, ModelBuffers *mb, const Mesh *mesh,
-                          const PilotSeat *seat, const float *view, const float *mvp,
+                          const PilotSeat *seat, SpriteView view, const float *mvp,
                           float fovy, int h, int wire, GLuint *textures,
                           bool cut, bool cull, bool cabin)
 {
@@ -7217,7 +7340,8 @@ static void draw_overview(const Gl *gl, ModelBuffers *mb, const ModelList *list,
             multiply(mvp, proj, view);
             glUniformMatrix4fv(gl->mvp, 1, GL_FALSE, mvp);
             float rel[3] = {-eye[0], -eye[1], -eye[2]};
-            draw_model_alone(gl, mb, mesh, view, mvp, fovy, mh, rel, wire, textures);
+            draw_model_alone(gl, mb, mesh, (SpriteView){view, NULL}, mvp, fovy, mh,
+                             rel, wire, textures);
             glDisable(GL_POLYGON_OFFSET_FILL);
             glDisable(GL_DEPTH_TEST);
         }
@@ -7898,14 +8022,16 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
         glUniformMatrix4fv(gl.mvp, 1, GL_FALSE, mvp);
         int nlines = 0;
         float rel[3] = {-eye[0], -eye[1], -eye[2]};
+        SpriteView sprites = {view, NULL};
         if (seat) {
-            draw_airframe(&gl, &mb, mesh, seat, view, mvp, fovy, h, wire, textures,
+            draw_airframe(&gl, &mb, mesh, seat, sprites, mvp, fovy, h, wire, textures,
                           cut, cull, cabin);
         } else if (list.place >= 0) {
             Frustum fr;
             frustum_planes(&fr, mvp);
             prepare_scenery(&gl, eye, 2.f * tanf(fovy * 0.5f) / h, &fr, 1, wire);
-            draw_island(&gl, view, mvp, h, eye[0], eye[1], eye[2], wire, textures, NULL, 0);
+            draw_island(&gl, sprites, mvp, h, eye[0], eye[1], eye[2],
+                        wire, textures, NULL, 0);
             glUniform3f(gl.eye, 0.f, 0.f, 0.f);
         } else {
             /* A grid on the model's y = 0 plane, ten lines each way. */
@@ -7924,7 +8050,7 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
                 float e[3] = {half * step + rel[0], rel[1], i * step + rel[2]};
                 nlines = push_line(&lines, nlines, &line_cap, d, e, c, c, c);
             }
-            draw_model_alone(&gl, &mb, mesh, view, mvp, fovy, h, rel, wire, textures);
+            draw_model_alone(&gl, &mb, mesh, sprites, mvp, fovy, h, rel, wire, textures);
         }
         glDisable(GL_POLYGON_OFFSET_FILL);
         if (box) {
@@ -9149,9 +9275,10 @@ static void draw_flight_deck(FilmRenderer *r, const VrEye *xr, const FlightDeck 
     glClear(GL_DEPTH_BUFFER_BIT);
     glEnable(GL_DEPTH_TEST);
     float fovy = atanf(e.fov.up) - atanf(e.fov.down);
-    draw_airframe(&r->gl, &r->airframe, deck->mesh, deck->seat, view, mvp, fovy,
-                  xr->height, r->wire, r->textures, r->headset.cut, r->headset.cull,
-                  r->headset.cabin);
+    Head head = xr_head(r->eyes, 2, basis, r->headset.scale);
+    draw_airframe(&r->gl, &r->airframe, deck->mesh, deck->seat, (SpriteView){view, &head},
+                  mvp, fovy, xr->height, r->wire, r->textures, r->headset.cut,
+                  r->headset.cull, r->headset.cabin);
 
     if (!r->headset.cabin || deck->seat->panel == COCKPIT_NONE) {
         glDisable(GL_DEPTH_TEST);
@@ -9235,9 +9362,11 @@ static bool draw_headset(FilmRenderer *r, const uint8_t *panel, const FlightDeck
         }
         update_panel(r, panel);
         SceneView views[2];
+        Head head;
         if (scene) {
+            head = xr_head(xr, 2, view, r->headset.scale);
             for (int e = 0; e < 2; ++e)
-                xr_view(&views[e], &xr[e], view, r->headset.scale);
+                xr_view(&views[e], &xr[e], view, r->headset.scale, &head);
             prepare_views(&r->gl, scene, views, 2);
         }
         for (int e = 0; e < 2; ++e) {

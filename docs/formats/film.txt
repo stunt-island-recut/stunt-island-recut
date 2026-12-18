@@ -212,17 +212,21 @@ position and orientation of its own film slot. Explosions draw
 camera-facing FASTSPR bitmaps selected by the extra keyframe word.
 The sprites are depth tested and receive the scene palette grade.
 Opcode 28 circles, such as a tree crown, are also depth tested.
-Each one is a ring in the view plane at its center, so it stays
-round as the camera moves. Opcode 30 discs that have an axis stay
-in the object's plane, so a wheel becomes an ellipse.
+On the desktop, each ring and bitmap lies in the view plane at
+its center. In VR they face the midpoint between the eyes, with
+world up projected onto the plane. Both eyes see the same geometry
+as the viewer turns or tilts their head. Opcode 30 discs that have
+an axis stay in the object's plane, so a wheel becomes an ellipse.
 The eye is the camera slot from 0x90–0x97. The horizontal field of
 view is the game's: focal pixels are 256 times that camera's channel
 over 0x2000, across the 320-wide view, shown at 4:3.
 The sky is the game's 15 horizon bands. Colors 0xE0 through 0xEE run
 from overhead to the horizon, and the fill past the horizon is 0xD0,
-the ocean blue. The band edges are the level rays of this same view,
-so they stay on the island through a roll. A view with no horizon is
-flat 0xD0 when it looks down and flat 0xE0 when it looks up.
+the ocean blue. On the desktop the band edges run parallel to the
+horizon. A view with no horizon is flat 0xD0 when it looks down
+and flat 0xE0 when it looks up. In VR the bands wrap around a dome
+at fixed elevations. Each eye uses its own projection and rotation
+without translation, so the sky has no parallax.
 The ramp colors, the night dimming, the lamp colors 0xD5 and 0xD6,
 and the light direction follow channel 13 as 6599 and 6f33 compute
 them. The sun disc (0xEF) is not drawn. Shaded polygons (opcodes 40
