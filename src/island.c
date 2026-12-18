@@ -54,11 +54,12 @@ static int instance_count, instance_cap;
 
 typedef struct {
     float distance; /* Squared, from the eye. */
-    int index, cost;
+    int cost;
     Instance *item;
 } Candidate;
 
 static Candidate *selected;
+static int *selection_order;
 static int selected_count;
 
 /* A sphere can stand in for a whole run of placements, including
@@ -449,6 +450,8 @@ void island_reset(void)
     free(lods);
     lods = NULL;
     lod_count = lod_cap = 0;
+    free(selection_order);
+    selection_order = NULL;
     free(selected);
     selected = NULL;
     selected_count = 0;
@@ -501,18 +504,56 @@ int island_load_image(const uint8_t *image, size_t size, uint16_t ss)
 
 static float select_eye[3], select_pixel;
 
-static int nearer(const void *a, const void *b)
+/* Squared distances are nonnegative, so their IEEE 754 bit patterns
+ * sort in numeric order. Four stable byte passes on indices preserve
+ * tree order at equal distances without moving the candidates. */
+static unsigned distance_byte(int index, int shift)
 {
-    const Candidate *ca = a, *cb = b;
-    if (ca->distance != cb->distance)
-        return ca->distance < cb->distance ? -1 : 1;
-    return (ca->index > cb->index) - (ca->index < cb->index);
+    uint32_t bits;
+    memcpy(&bits, &selected[index].distance, sizeof bits);
+    return (bits >> shift) & 255;
 }
 
-static int tree_order(const void *a, const void *b)
+static void limit_selection(void)
 {
-    int ia = ((const Candidate *)a)->index, ib = ((const Candidate *)b)->index;
-    return (ia > ib) - (ia < ib);
+    int *order = selection_order;
+    int *scratch = order + selected_count;
+    for (int i = 0; i < selected_count; i++)
+        order[i] = i;
+    for (int shift = 0; shift < 32; shift += 8) {
+        int start[256] = {0};
+        for (int i = 0; i < selected_count; i++)
+            start[distance_byte(order[i], shift)]++;
+        int next = 0;
+        for (int i = 0; i < 256; i++) {
+            int n = start[i];
+            start[i] = next;
+            next += n;
+        }
+        for (int i = 0; i < selected_count; i++) {
+            int index = order[i];
+            scratch[start[distance_byte(index, shift)]++] = index;
+        }
+        int *swap = order;
+        order = scratch;
+        scratch = swap;
+    }
+
+    /* A smaller, more distant model can still fit after a rejection.
+     * Mark the rejects, then compact once in original paint order. */
+    int budget = VERT_MAX;
+    for (int i = 0; i < selected_count; i++) {
+        Candidate *c = &selected[order[i]];
+        if (c->cost > budget)
+            c->cost = -1;
+        else
+            budget -= c->cost;
+    }
+    int keep = 0;
+    for (int i = 0; i < selected_count; i++)
+        if (selected[i].cost >= 0)
+            selected[keep++] = selected[i];
+    selected_count = keep;
 }
 
 /* The game inserts an object's shadow into the world tree, so a
@@ -638,8 +679,14 @@ void island_select(float eye_x, float eye_y, float eye_z, float pixel)
     }
     if (!selected && instance_count) {
         selected = malloc((size_t)instance_count * sizeof *selected);
-        if (!selected)
+        selection_order = malloc(2 * (size_t)instance_count * sizeof *selection_order);
+        if (!selected || !selection_order) {
+            free(selected);
+            free(selection_order);
+            selected = NULL;
+            selection_order = NULL;
             return;
+        }
     }
     select_valid = 1;
     select_eye[0] = eye_x;
@@ -679,23 +726,11 @@ void island_select(float eye_x, float eye_y, float eye_z, float pixel)
         int cost = mesh->verts + mesh->line_verts * 3 + mesh->stroke_count * 6;
         for (int j = 0; j < mesh->circle_count; j++)
             cost += mesh->circles[j].radius ? 48 : 1;
-        selected[selected_count++] = (Candidate){d, first, cost, item};
+        selected[selected_count++] = (Candidate){d, cost, item};
         total += cost;
     }
-    /* The candidates are already in paint order. Only sort by distance
-     * and back when we actually need to discard distant placements. */
-    if (total > VERT_MAX) {
-        qsort(selected, (size_t)selected_count, sizeof *selected, nearer);
-        int keep = 0, budget = VERT_MAX;
-        for (int i = 0; i < selected_count; i++) {
-            if (selected[i].cost > budget)
-                continue;
-            budget -= selected[i].cost;
-            selected[keep++] = selected[i];
-        }
-        selected_count = keep;
-        qsort(selected, (size_t)selected_count, sizeof *selected, tree_order);
-    }
+    if (total > VERT_MAX)
+        limit_selection();
     for (int i = 0; i < selected_count; i++)
         expand_model(selected[i].item, selected[i].distance);
 }
