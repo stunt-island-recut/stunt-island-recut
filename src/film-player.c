@@ -3198,12 +3198,14 @@ static int clip_half(const SkyPt *in, int n, SkyPt *out, float nx, float ny,
 
 /* WebGL has no client arrays. Stream each interleaved batch once, even
  * when several draws use subranges of it. Native GLES accepts the
- * pointers directly. The second attribute is either RGB or UV. */
+ * pointers directly. The second attribute is either RGB or UV. A NULL
+ * pointer on WebGL reuses the data in the currently bound buffer. */
 static void bind_vertices(const float *vertices, int count, int components)
 {
     GLsizei stride = (3 + components) * sizeof(float);
 #ifdef __EMSCRIPTEN__
-    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)count * stride, vertices, GL_STREAM_DRAW);
+    if (vertices)
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)count * stride, vertices, GL_STREAM_DRAW);
     const void *position = NULL;
     const void *attribute = (const void *)(3 * sizeof(float));
 #else
@@ -4072,17 +4074,15 @@ static void append_wide_lines(float **buffer, int *count, int *capacity,
 }
 
 /* Draws ribbons from append_wide_lines. The polygon offset is turned
- * off: the caller's u_depth_bias places the lines. */
+ * off. The caller sets u_depth_bias and chooses the next offset
+ * explicitly, so there is no need to query WebGL state here. */
 static void draw_wide_lines(const float *tris, int count)
 {
     if (!count)
         return;
-    GLboolean offset = glIsEnabled(GL_POLYGON_OFFSET_FILL);
     glDisable(GL_POLYGON_OFFSET_FILL);
     bind_vertices(tris, count, 3);
     glDrawArrays(GL_TRIANGLES, 0, count);
-    if (offset)
-        glEnable(GL_POLYGON_OFFSET_FILL);
 }
 
 /* Negative polygon offset pulls toward the camera. One scale of steps
@@ -4200,24 +4200,18 @@ static void draw_stacked(const float *xyzrgb, int count)
     }
 }
 
-/* A wing is two polygons on one plane, with opposite windings. The
- * side whose winding faces the camera keeps the rank offset. The
- * other sits two depth units farther, so it does not show through.
- * Winding, not a cull mode: both orders occur on the Fokker DR.1. ex, ey,
- * ez are the eye subtracted in the vertex shader. stacked marks the
- * last painter rank (draw_stacked). */
-static void draw_layered(const float *xyzrgb, int count, int steps, int stacked,
-                         int wire, float ex, float ey, float ez)
+/* WebGL retains the two winding batches of each scenery layer for
+ * subsequent eyes and occlusion passes. The last, stacked rank still
+ * needs its CPU triangles for the coplanarity tests. */
+typedef struct {
+    GLuint buffer[2], stream;
+    int count[2];
+} Layer;
+
+static bool split_faces(const float *xyzrgb, int count, int steps, float ex, float ey, float ez,
+                        float *facing[2], int n[2])
 {
-    if (count <= 0 || !xyzrgb)
-        return;
-    if (wire) {
-        draw_colored(xyzrgb, count, 1);
-        return;
-    }
-    static float *facing[2];
     static int cap[2];
-    int n[2] = {0, 0};
     int tris = count / 3;
     for (int side = 0; side < 2; side++) {
         if (count > cap[side]) {
@@ -4226,7 +4220,7 @@ static void draw_layered(const float *xyzrgb, int count, int steps, int stacked,
                 next *= 2;
             float *grown = realloc(facing[side], (size_t)next * 6 * sizeof(float));
             if (!grown)
-                return;
+                return false;
             facing[side] = grown;
             cap[side] = next;
         }
@@ -4250,6 +4244,33 @@ static void draw_layered(const float *xyzrgb, int count, int steps, int stacked,
         tint_triangles(facing[0], n[0], steps);
         tint_triangles(facing[1], n[1], steps);
     }
+    return true;
+}
+
+/* A wing is two polygons on one plane, with opposite windings. The
+ * side whose winding faces the camera keeps the rank offset. The
+ * other sits two depth units farther, so it does not show through.
+ * Winding, not a cull mode: both orders occur on the Fokker DR.1. ex, ey,
+ * ez are the eye subtracted in the vertex shader. stacked marks the
+ * last painter rank (draw_stacked). */
+static void draw_layered(const float *xyzrgb, int count, int steps, int stacked,
+                         int wire, float ex, float ey, float ez, Layer *layer)
+{
+    if (count <= 0 || !xyzrgb)
+        return;
+    if (wire) {
+        draw_colored(xyzrgb, count, 1);
+        return;
+    }
+    static float *facing[2];
+    int n[2] = {0, 0};
+    if (layer && !layer->stream)
+        layer = NULL;
+    bool reuse = layer && (layer->count[0] || layer->count[1]);
+    if (reuse)
+        memcpy(n, layer->count, sizeof n);
+    else if (!split_faces(xyzrgb, count, steps, ex, ey, ez, facing, n))
+        return;
     for (int side = 1; side >= 0; side--) {
         if (!n[side])
             continue;
@@ -4262,9 +4283,15 @@ static void draw_layered(const float *xyzrgb, int count, int steps, int stacked,
         if (stacked) {
             draw_stacked(facing[side], n[side]);
         } else {
-            bind_vertices(facing[side], n[side], 3);
+            if (layer)
+                glBindBuffer(GL_ARRAY_BUFFER, layer->buffer[side]);
+            bind_vertices(reuse ? NULL : facing[side], n[side], 3);
             glDrawArrays(GL_TRIANGLES, 0, n[side]);
         }
+    }
+    if (layer) {
+        memcpy(layer->count, n, sizeof n);
+        glBindBuffer(GL_ARRAY_BUFFER, layer->stream);
     }
 }
 
@@ -4564,6 +4591,8 @@ static void append_shadow(float **buffer, int *count, int *capacity,
 typedef struct {
     SDL_Window *window;
     SDL_GLContext context;
+    /* Ground decals, then all scenery ranks except the stacked one. */
+    Layer layers[MESH_PAINTER_RANKS];
 #ifdef __EMSCRIPTEN__
     GLuint vertex_buffer;
 #endif
@@ -4671,6 +4700,8 @@ static int gl_open(Gl *gl, const char *title, int capturing, int desktop, bool e
 #ifdef __EMSCRIPTEN__
     glGenBuffers(1, &gl->vertex_buffer);
     glBindBuffer(GL_ARRAY_BUFFER, gl->vertex_buffer);
+    for (int i = 0; i < MESH_PAINTER_RANKS; i++)
+        glGenBuffers(2, gl->layers[i].buffer);
 #endif
     gl->program = program;
     gl->mvp = glGetUniformLocation(program, "u_mvp");
@@ -4705,6 +4736,8 @@ static int gl_open(Gl *gl, const char *title, int capturing, int desktop, bool e
 static void gl_close(Gl *gl)
 {
 #ifdef __EMSCRIPTEN__
+    for (int i = 0; i < MESH_PAINTER_RANKS; i++)
+        glDeleteBuffers(2, gl->layers[i].buffer);
     glDeleteBuffers(1, &gl->vertex_buffer);
 #endif
     SDL_GL_DestroyContext(gl->context);
@@ -4742,10 +4775,20 @@ static struct {
 
 /* Selection is cached over short movements. Facing and stroke widths
  * depend on the current camera, so prepare them once per frame. */
-static void prepare_scenery(const float eye[3], float pixel, const Frustum *views, int eyes)
+static void prepare_scenery(Gl *gl, const float eye[3], float pixel,
+                            const Frustum *views, int eyes)
 {
     static float *lines;
     static int line_cap;
+#ifdef __EMSCRIPTEN__
+    GLuint stream = eyes > 1 || ao_on ? gl->vertex_buffer : 0;
+    for (int i = 0; i < MESH_PAINTER_RANKS; i++) {
+        gl->layers[i].stream = stream;
+        memset(gl->layers[i].count, 0, sizeof gl->layers[i].count);
+    }
+#else
+    (void)gl;
+#endif
     island_select(eye[0], eye[1], eye[2], pixel);
     memset(scenery.count, 0, sizeof scenery.count);
     scenery.decal_count = scenery.line_count = 0;
@@ -4793,7 +4836,7 @@ static void prepare_scenery(const float eye[3], float pixel, const Frustum *view
  * on the camera. The eye is absolute feet; this leaves u_eye there.
  * The caller picks the scenery around the eye with prepare_scenery
  * first, once for all the eyes of a frame. */
-static void draw_island(const Gl *gl, const float *view, const float *mvp, int viewport_h,
+static void draw_island(Gl *gl, const float *view, const float *mvp, int viewport_h,
                         float eye_x, float eye_y, float eye_z, int wire,
                         GLuint textures[256], const float *shadow, int shadow_count)
 {
@@ -4806,7 +4849,7 @@ static void draw_island(const Gl *gl, const float *view, const float *mvp, int v
         const float *ground = island_terrain(eye_x, eye_y, eye_z, rank, &ground_n);
         if (ground && ground_n > 0)
             draw_layered(ground, ground_n, rank, rank == MESH_PAINTER_RANKS - 1, wire,
-                         eye_x, eye_y, eye_z);
+                         eye_x, eye_y, eye_z, NULL);
     }
     /* The fields and pads lying on the ground come next, in the
      * game's paint order, with no depth writes. A later decal covers an
@@ -4819,7 +4862,8 @@ static void draw_island(const Gl *gl, const float *view, const float *mvp, int v
     if (scenery.decal_count) {
         glUniform3f(gl->eye, 0.f, 0.f, 0.f);
         glDepthMask(wire ? GL_TRUE : GL_FALSE);
-        draw_layered(scenery.decals, scenery.decal_count, model_steps, 0, wire, 0, 0, 0);
+        draw_layered(scenery.decals, scenery.decal_count, model_steps, 0, wire, 0, 0, 0,
+                     &gl->layers[0]);
         glDepthMask(GL_TRUE);
         glUniform3f(gl->eye, eye_x, eye_y, eye_z);
     }
@@ -4837,7 +4881,8 @@ static void draw_island(const Gl *gl, const float *view, const float *mvp, int v
     glUniform3f(gl->eye, 0.f, 0.f, 0.f);
     for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++)
         draw_layered(scenery.verts[rank], scenery.count[rank], model_steps + rank,
-                     rank == MESH_PAINTER_RANKS - 1, wire, 0, 0, 0);
+                     rank == MESH_PAINTER_RANKS - 1, wire, 0, 0, 0,
+                     rank < MESH_PAINTER_RANKS - 1 ? &gl->layers[rank + 1] : NULL);
     if (speckle_mode >= 0)
         glUniform1f(speckle_mode, 0.f);
     if (scenery.line_count) {
@@ -5009,7 +5054,7 @@ typedef struct {
     int x, y, w, h;
 } SceneView;
 
-static void draw_geometry(const Gl *gl, const Scene *sc, const SceneView *v)
+static void draw_geometry(Gl *gl, const Scene *sc, const SceneView *v)
 {
     const int model_steps = island_terrain_ranks();
     const float *view = v->view, *mvp = v->mvp;
@@ -5028,7 +5073,7 @@ static void draw_geometry(const Gl *gl, const Scene *sc, const SceneView *v)
             continue;
         draw_layered(sc->obj_verts[rank], sc->obj_count[rank], model_steps + rank,
                      rank == MESH_PAINTER_RANKS - 1, sc->wire,
-                     0.f, 0.f, 0.f);
+                     0.f, 0.f, 0.f, NULL);
     }
     if (sc->nline_tris) {
         glUniform1f(gl->bias, (float)(model_steps + 1) * DEPTH_STEP);
@@ -5359,7 +5404,7 @@ static void xr_view(SceneView *out, const VrEye *xr, const float *view, float sc
 }
 
 /* Use the exact same projection for culling and every pass of each eye. */
-static void prepare_views(const Scene *scene, SceneView *views, int eyes)
+static void prepare_views(Gl *gl, const Scene *scene, SceneView *views, int eyes)
 {
     Frustum bounds[2];
     for (int e = 0; e < eyes; e++) {
@@ -5369,7 +5414,7 @@ static void prepare_views(const Scene *scene, SceneView *views, int eyes)
         frustum_planes(&bounds[e], views[e].mvp);
     }
     if (scene->island)
-        prepare_scenery(scene->eye_w, scene->pixel, bounds, eyes);
+        prepare_scenery(gl, scene->eye_w, scene->pixel, bounds, eyes);
 }
 
 /* Keep all panel geometry in metres, including the controller hit test. */
@@ -6299,7 +6344,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                 eye_view(v->view, &se, view);
             }
         }
-        prepare_views(&scene, views, eyes);
+        prepare_views(&gl, &scene, views, eyes);
 
         char label[96];
         if (show_timeline) {
@@ -6650,7 +6695,7 @@ static void draw_model_alone(const Gl *gl, ModelBuffers *mb, const Mesh *mesh,
     for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++)
         draw_layered(mb->obj_verts[rank], obj_count[rank], model_steps + rank,
                      rank == MESH_PAINTER_RANKS - 1, wire,
-                     0.f, 0.f, 0.f);
+                     0.f, 0.f, 0.f, NULL);
     int model_lines = 0;
     static float *model_line_buf;
     static int model_line_cap;
@@ -7773,7 +7818,7 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
         } else if (list.place >= 0) {
             Frustum fr;
             frustum_planes(&fr, mvp);
-            prepare_scenery(eye, 2.f * tanf(fovy * 0.5f) / h, &fr, 1);
+            prepare_scenery(&gl, eye, 2.f * tanf(fovy * 0.5f) / h, &fr, 1);
             draw_island(&gl, view, mvp, h, eye[0], eye[1], eye[2], wire, textures, NULL, 0);
             glUniform3f(gl.eye, 0.f, 0.f, 0.f);
         } else {
@@ -9107,7 +9152,7 @@ static bool draw_headset(FilmRenderer *r, const uint8_t *panel, const FlightDeck
         if (scene) {
             for (int e = 0; e < 2; ++e)
                 xr_view(&views[e], &xr[e], view, r->headset.scale);
-            prepare_views(scene, views, 2);
+            prepare_views(&r->gl, scene, views, 2);
         }
         for (int e = 0; e < 2; ++e) {
             vr_bind_eye(r->vr, e);
@@ -9212,7 +9257,7 @@ bool film_renderer_draw(FilmRenderer *r, LiveView *v, const uint8_t *panel,
         return false;
     SceneView desktop = {.fov = fov, .w = w, .h = h};
     memcpy(desktop.view, view, sizeof desktop.view);
-    prepare_views(&scene, &desktop, 1);
+    prepare_views(&r->gl, &scene, &desktop, 1);
     draw_scene(&r->gl, &scene, &desktop);
     glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
