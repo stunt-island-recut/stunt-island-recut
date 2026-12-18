@@ -4221,75 +4221,72 @@ static void draw_stacked(const float *xyzrgb, int count)
  * needs its CPU triangles for the coplanarity tests. */
 typedef struct {
     GLuint buffer[2], stream;
-    int count[2];
+    bool uploaded;
 } Layer;
 
-static bool split_faces(const float *xyzrgb, int count, int steps, float ex, float ey, float ez,
-                        float *facing[2], int n[2])
+/* Keep paint order within each winding. Wireframe uses only the first
+ * batch and retains the original order across windings as well. */
+typedef struct {
+    float *verts[2];
+    int count[2], cap[2];
+    bool tinted;
+} Faces;
+
+static void clear_faces(Faces *faces)
 {
-    static int cap[2];
-    int tris = count / 3;
-    for (int side = 0; side < 2; side++) {
-        if (count > cap[side]) {
-            int next = cap[side] ? cap[side] : 4096;
-            while (count > next)
-                next *= 2;
-            float *grown = realloc(facing[side], (size_t)next * 6 * sizeof(float));
-            if (!grown)
-                return false;
-            facing[side] = grown;
-            cap[side] = next;
-        }
+    faces->count[0] = faces->count[1] = 0;
+    faces->tinted = false;
+}
+
+static float *next_triangle(Faces *faces, int side)
+{
+    int n = faces->count[side];
+    if (n + 3 > faces->cap[side]) {
+        int next = faces->cap[side] ? faces->cap[side] * 2 : 4096;
+        float *grown = realloc(faces->verts[side], (size_t)next * 6 * sizeof(float));
+        if (!grown)
+            return NULL;
+        faces->verts[side] = grown;
+        faces->cap[side] = next;
     }
-    for (int t = 0; t < tris; t++) {
-        const float *tri = xyzrgb + t * 18;
-        float ux = tri[6] - tri[0], uy = tri[7] - tri[1], uz = tri[8] - tri[2];
-        float vx = tri[12] - tri[0], vy = tri[13] - tri[1], vz = tri[14] - tri[2];
-        float nx = uy * vz - uz * vy;
-        float ny = uz * vx - ux * vz;
-        float nz = ux * vy - uy * vx;
-        float cx = (tri[0] + tri[6] + tri[12]) / 3.f - ex;
-        float cy = (tri[1] + tri[7] + tri[13]) / 3.f - ey;
-        float cz = (tri[2] + tri[8] + tri[14]) / 3.f - ez;
-        int away = nx * cx + ny * cy + nz * cz > 0.f;
-        float *dst = facing[away] + n[away] * 6;
-        memcpy(dst, tri, 18 * sizeof(float));
-        n[away] += 3;
-    }
-    if (tint_steps) {
-        tint_triangles(facing[0], n[0], steps);
-        tint_triangles(facing[1], n[1], steps);
-    }
-    return true;
+    faces->count[side] = n + 3;
+    return faces->verts[side] + n * 6;
+}
+
+static int triangle_side(const float *a, const float *b, const float *c,
+                         float ex, float ey, float ez)
+{
+    float ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    float vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    float nx = uy * vz - uz * vy;
+    float ny = uz * vx - ux * vz;
+    float nz = ux * vy - uy * vx;
+    float cx = (a[0] + b[0] + c[0]) / 3.f - ex;
+    float cy = (a[1] + b[1] + c[1]) / 3.f - ey;
+    float cz = (a[2] + b[2] + c[2]) / 3.f - ez;
+    return nx * cx + ny * cy + nz * cz > 0.f;
 }
 
 /* A wing is two polygons on one plane, with opposite windings. The
  * side whose winding faces the camera keeps the rank offset. The
- * other sits two depth units farther, so it does not show through.
- * Winding, not a cull mode: both orders occur on the Fokker DR.1. ex, ey,
- * ez are the eye subtracted in the vertex shader. stacked marks the
- * last painter rank (draw_stacked). */
-static void draw_layered(const float *xyzrgb, int count, int steps, int stacked,
-                         int wire, float ex, float ey, float ez, Layer *layer)
+ * other sits two depth units farther, so it does not show through. */
+static void draw_layered(Faces *faces, int steps, int stacked, int wire, Layer *layer)
 {
-    if (count <= 0 || !xyzrgb)
+    if (!faces->count[0] && !faces->count[1])
         return;
     if (wire) {
-        draw_colored(xyzrgb, count, 1);
+        draw_colored(faces->verts[0], faces->count[0], 1);
         return;
     }
-    static float *facing[2];
-    int n[2] = {0, 0};
     if (layer && !layer->stream)
         layer = NULL;
-    bool reuse = layer && (layer->count[0] || layer->count[1]);
-    if (reuse)
-        memcpy(n, layer->count, sizeof n);
-    else if (!split_faces(xyzrgb, count, steps, ex, ey, ez, facing, n))
-        return;
     for (int side = 1; side >= 0; side--) {
-        if (!n[side])
+        int n = faces->count[side];
+        if (!n)
             continue;
+        float *v = faces->verts[side];
+        if (tint_steps && !faces->tinted)
+            tint_triangles(v, n, steps);
         if (side) {
             glEnable(GL_POLYGON_OFFSET_FILL);
             glPolygonOffset(steps > 0 ? -(float)(steps - 1) : 0.f, -(float)steps + 2.f);
@@ -4297,18 +4294,41 @@ static void draw_layered(const float *xyzrgb, int count, int steps, int stacked,
             painter_offset(steps);
         }
         if (stacked) {
-            draw_stacked(facing[side], n[side]);
+            draw_stacked(v, n);
         } else {
             if (layer)
                 glBindBuffer(GL_ARRAY_BUFFER, layer->buffer[side]);
-            bind_vertices(reuse ? NULL : facing[side], n[side], 3);
-            glDrawArrays(GL_TRIANGLES, 0, n[side]);
+            bind_vertices(layer && layer->uploaded ? NULL : v, n, 3);
+            glDrawArrays(GL_TRIANGLES, 0, n);
         }
     }
+    faces->tinted = tint_steps;
     if (layer) {
-        memcpy(layer->count, n, sizeof n);
+        layer->uploaded = true;
         glBindBuffer(GL_ARRAY_BUFFER, layer->stream);
     }
+}
+
+/* Terrain is already in world coordinates. Its winding uses the same
+ * eye that the vertex shader subtracts. */
+static void draw_ground(const float *ground, int count, int rank, int wire,
+                        float ex, float ey, float ez)
+{
+    if (wire) {
+        draw_colored(ground, count, 1);
+        return;
+    }
+    static Faces faces;
+    clear_faces(&faces);
+    for (int i = 0; i < count; i += 3) {
+        const float *v = ground + i * 6;
+        int side = triangle_side(v, v + 6, v + 12, ex, ey, ez);
+        float *dst = next_triangle(&faces, side);
+        if (!dst)
+            return;
+        memcpy(dst, v, 18 * sizeof(float));
+    }
+    draw_layered(&faces, rank, rank == MESH_PAINTER_RANKS - 1, 0, NULL);
 }
 
 /* Opcode 38 keeps the high word of normal · light, clamps it, and
@@ -4357,52 +4377,66 @@ static int clamp_i16(float value)
     return n;
 }
 
-static void append_object_vertices(float **buffer, int *count, int *capacity,
-                                   const float *source, int vertices,
-                                   const MeshLight *light, const uint8_t *facing,
-                                   const ObjectRotation *rotation,
-                                   float ox, float oy, float oz)
+static void place_point(const ObjectRotation *rotation, const float *s, float *v,
+                        float ox, float oy, float oz)
 {
-    if (!vertices)
-        return;
-    if (*count + vertices > *capacity) {
-        int next = *capacity ? *capacity * 2 : 4096;
-        while (*count + vertices > next)
-            next *= 2;
-        float *grown = realloc(*buffer, (size_t)next * 6 * sizeof(float));
+    rotate_point(rotation, s[0], s[1], s[2], &v[0], &v[1], &v[2]);
+    v[0] += ox;
+    v[1] += oy;
+    v[2] += oz;
+}
+
+static int place_lines(float **buffer, int *capacity, const Mesh *mesh,
+                       const ObjectRotation *rotation, float ox, float oy, float oz)
+{
+    if (mesh->line_verts > *capacity) {
+        float *grown = realloc(*buffer, (size_t)mesh->line_verts * 6 * sizeof(float));
         if (!grown)
-            return;
+            return 0;
         *buffer = grown;
-        *capacity = next;
+        *capacity = mesh->line_verts;
     }
-    int out = *count;
-    /* Unlit runs can also be lines. All runs with lighting or facing
-     * information consist of complete triangles. Reject hidden ones
-     * before transforming their normals or looking up palette colors. */
-    int step = light ? 3 : 1;
-    for (int p = 0; p < vertices; p += step) {
+    for (int i = 0; i < mesh->line_verts; i++) {
+        const float *s = mesh->line_xyzrgb + i * 6;
+        float *v = *buffer + i * 6;
+        place_point(rotation, s, v, ox, oy, oz);
+        memcpy(v + 3, s + 3, 3 * sizeof(float));
+    }
+    return mesh->line_verts;
+}
+
+/* Route triangles straight to their winding batch while their placed
+ * coordinates are still in hand. Both eyes use the same batches. */
+static void append_faces(Faces *faces, int wire, const float *source, int vertices,
+                         const MeshLight *light, const uint8_t *facing,
+                         const ObjectRotation *rotation, float ox, float oy, float oz)
+{
+    for (int p = 0; p < vertices; p += 3) {
         const MeshLight *face = light ? &light[p + 2] : NULL;
         if (face && face->facing && (!facing || !facing[face->facing - 1]))
             continue;
-        float *t = *buffer + out * 6;
-        for (int k = 0; k < step; k++) {
-            const float *s = source + (p + k) * 6;
-            float *v = t + k * 6;
-            rotate_point(rotation, s[0], s[1], s[2], &v[0], &v[1], &v[2]);
-            v[0] += ox;
-            v[1] += oy;
-            v[2] += oz;
-        }
+        const float *s = source + p * 6;
+        float a[3], b[3], c[3];
+        place_point(rotation, s, a, ox, oy, oz);
+        place_point(rotation, s + 6, b, ox, oy, oz);
+        place_point(rotation, s + 12, c, ox, oy, oz);
         if (face && !face->facing && face->sided) {
-            float ux = t[6] - t[0], uy = t[7] - t[1], uz = t[8] - t[2];
-            float wx = t[12] - t[0], wy = t[13] - t[1], wz = t[14] - t[2];
+            float ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+            float wx = c[0] - a[0], wy = c[1] - a[1], wz = c[2] - a[2];
             float nx = uy * wz - uz * wy;
             float ny = uz * wx - ux * wz;
             float nz = ux * wy - uy * wx;
-            if (nx * t[0] + ny * t[1] + nz * t[2] >= 0.f)
+            if (nx * a[0] + ny * a[1] + nz * a[2] >= 0.f)
                 continue;
         }
-        for (int k = 0; k < step; k++) {
+        int side = !wire && triangle_side(a, b, c, 0, 0, 0);
+        float *t = next_triangle(faces, side);
+        if (!t)
+            return;
+        memcpy(t, a, sizeof a);
+        memcpy(t + 6, b, sizeof b);
+        memcpy(t + 12, c, sizeof c);
+        for (int k = 0; k < 3; k++) {
             float *rgb = t + k * 6 + 3;
             const MeshLight *l = light ? &light[p + k] : NULL;
             if (l && l->shift) {
@@ -4417,11 +4451,9 @@ static void append_object_vertices(float **buffer, int *count, int *capacity,
                 if (mesh_vertex_color(shade_index(nx, ny, nz, l->shift, l->base, l->bias), rgb))
                     continue;
             }
-            memcpy(rgb, source + (p + k) * 6 + 3, 3 * sizeof(float));
+            memcpy(rgb, s + k * 6 + 3, 3 * sizeof(float));
         }
-        out += step;
     }
-    *count = out;
 }
 
 /* Runs the mesh's facing tests for one placed instance. Entry i is 1
@@ -4444,13 +4476,9 @@ static const uint8_t *facing_tests(const Mesh *mesh, const ObjectRotation *rotat
     for (int i = 0; i < mesh->facing_count; i++) {
         const MeshFacing *test = &mesh->facing[i];
         float q[9];
-        for (int k = 0; k < 3; k++) {
-            rotate_point(rotation, test->p[k * 3], test->p[k * 3 + 1],
-                         test->p[k * 3 + 2], &q[k * 3], &q[k * 3 + 1], &q[k * 3 + 2]);
-            q[k * 3] += ox;
-            q[k * 3 + 1] += oy;
-            q[k * 3 + 2] += oz;
-        }
+        place_point(rotation, test->p, q, ox, oy, oz);
+        place_point(rotation, test->p + 3, q + 3, ox, oy, oz);
+        place_point(rotation, test->p + 6, q + 6, ox, oy, oz);
         float ux = q[3] - q[0], uy = q[4] - q[1], uz = q[5] - q[2];
         float wx = q[6] - q[0], wy = q[7] - q[1], wz = q[8] - q[2];
         float nx = uy * wz - uz * wy;
@@ -4470,8 +4498,8 @@ static const uint8_t *facing_tests(const Mesh *mesh, const ObjectRotation *rotat
  * triangles to the buffer of the stroke's rank. The strip then gets
  * the same polygon offset as a decal on that rank and is drawn over
  * the decals it outlines. pixel is the height of one pixel at unit
- * distance. The eye is the origin, as in append_object_vertices. */
-static void append_strokes(float **buffers, int *counts, int *capacities,
+ * distance. The eye is the origin, as in append_faces. */
+static void append_strokes(Faces *faces, int wire,
                            const Mesh *mesh, const uint8_t *facing, int decal, float pixel,
                            const ObjectRotation *rotation,
                            float ox, float oy, float oz)
@@ -4532,18 +4560,16 @@ static void append_strokes(float **buffers, int *counts, int *capacities,
         static const int order[2][6] = {{0, 1, 2, 0, 2, 3}, {0, 2, 1, 0, 3, 2}};
         const int *corner = order[wind < 0.f];
         int rank = decal ? 0 : stroke->rank;
-        if (counts[rank] + 6 > capacities[rank]) {
-            int next = capacities[rank] ? capacities[rank] * 2 : 4096;
-            float *grown = realloc(buffers[rank], (size_t)next * 6 * sizeof(float));
-            if (!grown)
-                continue;
-            buffers[rank] = grown;
-            capacities[rank] = next;
-        }
-        for (int k = 0; k < 6; k++) {
-            float *out = buffers[rank] + (size_t)counts[rank]++ * 6;
-            memcpy(out, p[corner[k]], 3 * sizeof(float));
-            memcpy(out + 3, stroke->rgb, 3 * sizeof(float));
+        for (int k = 0; k < 6; k += 3) {
+            int side = !wire && triangle_side(p[corner[k]], p[corner[k + 1]],
+                                              p[corner[k + 2]], 0, 0, 0);
+            float *out = next_triangle(&faces[rank], side);
+            if (!out)
+                return;
+            for (int j = 0; j < 3; j++) {
+                memcpy(out + j * 6, p[corner[k + j]], 3 * sizeof(float));
+                memcpy(out + j * 6 + 3, stroke->rgb, 3 * sizeof(float));
+            }
         }
     }
 }
@@ -4768,7 +4794,7 @@ static void gl_close(Gl *gl)
 
 /* Ground decals share one buffer so later placements cover earlier
  * ones, including their strokes. Other surfaces keep their depth ranks. */
-static void append_surfaces(float **verts, int *counts, int *caps, const Mesh *mesh,
+static void append_surfaces(Faces *faces, int wire, const Mesh *mesh,
                             int decal, float pixel, const ObjectRotation *rotation,
                             float ox, float oy, float oz)
 {
@@ -4778,26 +4804,25 @@ static void append_surfaces(float **verts, int *counts, int *caps, const Mesh *m
         int n = mesh->rank_verts[rank];
         int slot = decal ? 0 : rank;
         if (n)
-            append_object_vertices(&verts[slot], &counts[slot], &caps[slot],
-                                   mesh->xyzrgb + begin * 6, n,
-                                   mesh->light ? mesh->light + begin : NULL,
-                                   facing, rotation, ox, oy, oz);
+            append_faces(&faces[slot], wire, mesh->xyzrgb + begin * 6, n,
+                         mesh->light ? mesh->light + begin : NULL,
+                         facing, rotation, ox, oy, oz);
         begin += n;
     }
-    append_strokes(verts, counts, caps, mesh, facing, decal, pixel,
+    append_strokes(faces, wire, mesh, facing, decal, pixel,
                    rotation, ox, oy, oz);
 }
 
 static struct {
-    float *verts[MESH_PAINTER_RANKS], *decals, *lines;
-    int count[MESH_PAINTER_RANKS], decal_count, line_count;
-    int cap[MESH_PAINTER_RANKS], decal_cap, line_cap;
+    Faces ranks[MESH_PAINTER_RANKS], decals;
+    float *lines;
+    int line_count, line_cap;
 } scenery;
 
 /* Selection is cached over short movements. Facing and stroke widths
  * depend on the current camera, so prepare them once per frame. */
 static void prepare_scenery(Gl *gl, const float eye[3], float pixel,
-                            const Frustum *views, int eyes)
+                            const Frustum *views, int eyes, int wire)
 {
     static float *lines;
     static int line_cap;
@@ -4805,14 +4830,16 @@ static void prepare_scenery(Gl *gl, const float eye[3], float pixel,
     GLuint stream = eyes > 1 || ao_on ? gl->vertex_buffer : 0;
     for (int i = 0; i < MESH_PAINTER_RANKS; i++) {
         gl->layers[i].stream = stream;
-        memset(gl->layers[i].count, 0, sizeof gl->layers[i].count);
+        gl->layers[i].uploaded = false;
     }
 #else
     (void)gl;
 #endif
     island_select(eye[0], eye[1], eye[2], pixel);
-    memset(scenery.count, 0, sizeof scenery.count);
-    scenery.decal_count = scenery.line_count = 0;
+    for (int i = 0; i < MESH_PAINTER_RANKS; i++)
+        clear_faces(&scenery.ranks[i]);
+    clear_faces(&scenery.decals);
+    scenery.line_count = 0;
     for (int i = 0; ; i++) {
         float x, y, z;
         int decal;
@@ -4838,15 +4865,11 @@ static void prepare_scenery(Gl *gl, const float eye[3], float pixel,
         if (e == eyes)
             continue;
         if (mesh->verts || mesh->stroke_count)
-            append_surfaces(decal ? &scenery.decals : scenery.verts,
-                            decal ? &scenery.decal_count : scenery.count,
-                            decal ? &scenery.decal_cap : scenery.cap,
+            append_surfaces(decal ? &scenery.decals : scenery.ranks, wire,
                             mesh, decal, pixel, NULL, x, y, z);
         if (!mesh->line_verts)
             continue;
-        int n = 0;
-        append_object_vertices(&lines, &n, &line_cap, mesh->line_xyzrgb, mesh->line_verts,
-                               NULL, NULL, NULL, x, y, z);
+        int n = place_lines(&lines, &line_cap, mesh, NULL, x, y, z);
         append_wide_lines(&scenery.lines, &scenery.line_count, &scenery.line_cap,
                           lines, n, pixel, line_half_width(mesh));
     }
@@ -4869,8 +4892,7 @@ static void draw_island(Gl *gl, const float *view, const float *mvp, int viewpor
         int ground_n = 0;
         const float *ground = island_terrain(eye_x, eye_y, eye_z, rank, &ground_n);
         if (ground && ground_n > 0)
-            draw_layered(ground, ground_n, rank, rank == MESH_PAINTER_RANKS - 1, wire,
-                         eye_x, eye_y, eye_z, NULL);
+            draw_ground(ground, ground_n, rank, wire, eye_x, eye_y, eye_z);
     }
     /* The fields and pads lying on the ground come next, in the
      * game's paint order, with no depth writes. A later decal covers an
@@ -4880,11 +4902,10 @@ static void draw_island(Gl *gl, const float *view, const float *mvp, int viewpor
      * flat at the ground height under the object, which can be below
      * a sloped patch, so it skips the depth test, and the other
      * scenery and the models still cover it. */
-    if (scenery.decal_count) {
+    if (scenery.decals.count[0] || scenery.decals.count[1]) {
         glUniform3f(gl->eye, 0.f, 0.f, 0.f);
         glDepthMask(wire ? GL_TRUE : GL_FALSE);
-        draw_layered(scenery.decals, scenery.decal_count, model_steps, 0, wire, 0, 0, 0,
-                     &gl->layers[0]);
+        draw_layered(&scenery.decals, model_steps, 0, wire, &gl->layers[0]);
         glDepthMask(GL_TRUE);
         glUniform3f(gl->eye, eye_x, eye_y, eye_z);
     }
@@ -4901,8 +4922,8 @@ static void draw_island(Gl *gl, const float *view, const float *mvp, int viewpor
         glUniform1f(speckle_mode, 3.f);
     glUniform3f(gl->eye, 0.f, 0.f, 0.f);
     for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++)
-        draw_layered(scenery.verts[rank], scenery.count[rank], model_steps + rank,
-                     rank == MESH_PAINTER_RANKS - 1, wire, 0, 0, 0,
+        draw_layered(&scenery.ranks[rank], model_steps + rank,
+                     rank == MESH_PAINTER_RANKS - 1, wire,
                      rank < MESH_PAINTER_RANKS - 1 ? &gl->layers[rank + 1] : NULL);
     if (speckle_mode >= 0)
         glUniform1f(speckle_mode, 0.f);
@@ -5056,8 +5077,7 @@ typedef struct {
     float speckles; /* feet, 0 for none; see SPECKLE_DEFAULT */
     float eye_w[3];
     float pixel;
-    float *const *obj_verts;
-    const int *obj_count;
+    Faces *objects;
     const float *line_tris;
     int nline_tris;
     const float *shadow;
@@ -5090,11 +5110,8 @@ static void draw_geometry(Gl *gl, const Scene *sc, const SceneView *v)
         glUniform3f(gl->eye, 0.f, 0.f, 0.f);
     }
     for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++) {
-        if (!sc->obj_count[rank])
-            continue;
-        draw_layered(sc->obj_verts[rank], sc->obj_count[rank], model_steps + rank,
-                     rank == MESH_PAINTER_RANKS - 1, sc->wire,
-                     0.f, 0.f, 0.f, NULL);
+        draw_layered(&sc->objects[rank], model_steps + rank,
+                     rank == MESH_PAINTER_RANKS - 1, sc->wire, NULL);
     }
     if (sc->nline_tris) {
         glUniform1f(gl->bias, (float)(model_steps + 1) * DEPTH_STEP);
@@ -5435,7 +5452,7 @@ static void prepare_views(Gl *gl, const Scene *scene, SceneView *views, int eyes
         frustum_planes(&bounds[e], views[e].mvp);
     }
     if (scene->island)
-        prepare_scenery(gl, scene->eye_w, scene->pixel, bounds, eyes);
+        prepare_scenery(gl, scene->eye_w, scene->pixel, bounds, eyes, scene->wire);
 }
 
 /* Keep all panel geometry in metres, including the controller hit test. */
@@ -5715,9 +5732,7 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
     static int billboard_cap = 0;
     static MeshCircle *circles = NULL;
     static int circle_cap = 0;
-    static float *obj_verts[MESH_PAINTER_RANKS];
-    static int obj_count[MESH_PAINTER_RANKS];
-    static int obj_cap[MESH_PAINTER_RANKS];
+    static Faces ranks[MESH_PAINTER_RANKS];
     static float *lines;
     static int line_cap;
     int nlines = 0;
@@ -5728,7 +5743,7 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
     static int shadow_cap;
     int shadow_count = 0;
     for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++)
-        obj_count[rank] = 0;
+        clear_faces(&ranks[rank]);
     int billboard_count = 0;
     int circle_count = 0;
     for (int i = 0; i < count; i++) {
@@ -5775,14 +5790,12 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
             }
             if (eye)
                 continue;
-            append_surfaces(obj_verts, obj_count, obj_cap, mesh, 0, pixel,
+            append_surfaces(ranks, wire, mesh, 0, pixel,
                             rotation, ox, oy, oz);
             static float *mesh_lines;
             static int mesh_line_cap;
-            int mesh_line_count = 0;
-            append_object_vertices(&mesh_lines, &mesh_line_count, &mesh_line_cap,
-                                   mesh->line_xyzrgb, mesh->line_verts, NULL, NULL,
-                                   rotation, ox, oy, oz);
+            int mesh_line_count = place_lines(&mesh_lines, &mesh_line_cap, mesh,
+                                              rotation, ox, oy, oz);
             /* A single-pixel tracer easily disappears between frames. */
             float line_pixel = shape == TRACER_SHAPE ? 2.f * pixel : pixel;
             float half = line_half_width(mesh);
@@ -5875,8 +5888,7 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
         .speckles = speckles_on ? speckle_feet : 0.f,
         .eye_w = {world_x, world_y, world_z},
         .pixel = pixel,
-        .obj_verts = obj_verts,
-        .obj_count = obj_count,
+        .objects = ranks,
         .line_tris = line_tris,
         .nline_tris = nline_tris,
         .shadow = shadow_verts,
@@ -6692,8 +6704,7 @@ static int list_models(void)
 
 /* The buffers that draw_model_alone keeps from one draw to the next. */
 typedef struct {
-    float *obj_verts[MESH_PAINTER_RANKS];
-    int obj_cap[MESH_PAINTER_RANKS];
+    Faces ranks[MESH_PAINTER_RANKS];
     MeshCircle *circles;
     MeshBillboard *sprites;
 } ModelBuffers;
@@ -6701,7 +6712,8 @@ typedef struct {
 static void model_buffers_free(ModelBuffers *mb)
 {
     for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++)
-        free(mb->obj_verts[rank]);
+        for (int side = 0; side < 2; side++)
+            free(mb->ranks[rank].verts[side]);
     free(mb->circles);
     free(mb->sprites);
     memset(mb, 0, sizeof *mb);
@@ -6715,20 +6727,18 @@ static void draw_model_alone(const Gl *gl, ModelBuffers *mb, const Mesh *mesh,
                              int viewport_h, const float rel[3], int wire, GLuint textures[256])
 {
     const int model_steps = island_terrain_ranks();
-    int obj_count[MESH_PAINTER_RANKS] = {0};
+    for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++)
+        clear_faces(&mb->ranks[rank]);
     const float pixel = 2.f * tanf(fovy * 0.5f) / (float)(viewport_h > 0 ? viewport_h : 1);
-    append_surfaces(mb->obj_verts, obj_count, mb->obj_cap, mesh, 0, pixel,
+    append_surfaces(mb->ranks, wire, mesh, 0, pixel,
                    NULL, rel[0], rel[1], rel[2]);
     for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++)
-        draw_layered(mb->obj_verts[rank], obj_count[rank], model_steps + rank,
-                     rank == MESH_PAINTER_RANKS - 1, wire,
-                     0.f, 0.f, 0.f, NULL);
-    int model_lines = 0;
+        draw_layered(&mb->ranks[rank], model_steps + rank,
+                     rank == MESH_PAINTER_RANKS - 1, wire, NULL);
     static float *model_line_buf;
     static int model_line_cap;
-    append_object_vertices(&model_line_buf, &model_lines, &model_line_cap,
-                           mesh->line_xyzrgb, mesh->line_verts, NULL, NULL,
-                           NULL, rel[0], rel[1], rel[2]);
+    int model_lines = place_lines(&model_line_buf, &model_line_cap, mesh,
+                                  NULL, rel[0], rel[1], rel[2]);
     static float *model_line_tris;
     static int model_line_tri_cap;
     int model_tris = 0;
@@ -7845,7 +7855,7 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
         } else if (list.place >= 0) {
             Frustum fr;
             frustum_planes(&fr, mvp);
-            prepare_scenery(&gl, eye, 2.f * tanf(fovy * 0.5f) / h, &fr, 1);
+            prepare_scenery(&gl, eye, 2.f * tanf(fovy * 0.5f) / h, &fr, 1, wire);
             draw_island(&gl, view, mvp, h, eye[0], eye[1], eye[2], wire, textures, NULL, 0);
             glUniform3f(gl.eye, 0.f, 0.f, 0.f);
         } else {
