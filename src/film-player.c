@@ -4530,6 +4530,24 @@ SDL_FORCE_INLINE const uint8_t *facing_tests(const Mesh *mesh, const ObjectRotat
     return result;
 }
 
+/* Keep the strip corners at fixed offsets so the compiler can keep
+ * their coordinates in registers through the winding test and copy. */
+SDL_FORCE_INLINE bool stroke_triangle(Faces *faces, int wire, const float *rgb,
+                                      const float *a, const float *b, const float *c)
+{
+    int side = !wire && triangle_side(a, b, c, 0, 0, 0);
+    float *out = next_triangle(faces, side);
+    if (!out)
+        return false;
+    memcpy(out, a, 3 * sizeof(float));
+    memcpy(out + 3, rgb, 3 * sizeof(float));
+    memcpy(out + 6, b, 3 * sizeof(float));
+    memcpy(out + 9, rgb, 3 * sizeof(float));
+    memcpy(out + 12, c, 3 * sizeof(float));
+    memcpy(out + 15, rgb, 3 * sizeof(float));
+    return true;
+}
+
 /* Widens each stroke of a placed mesh into a strip as wide as a model
  * line (see line_half_width) in the plane of the polygon under it, and appends its two
  * triangles to the buffer of the stroke's rank. The strip then gets
@@ -4546,14 +4564,10 @@ static void append_strokes(Faces *faces, int wire,
         if (stroke->facing && (!facing || !facing[stroke->facing - 1]))
             continue;
         float a[3], b[3], n[3];
-        rotate_point(rotation, stroke->a[0], stroke->a[1], stroke->a[2],
-                     &a[0], &a[1], &a[2]);
-        rotate_point(rotation, stroke->b[0], stroke->b[1], stroke->b[2],
-                     &b[0], &b[1], &b[2]);
+        place_point(rotation, stroke->a, a, ox, oy, oz);
+        place_point(rotation, stroke->b, b, ox, oy, oz);
         rotate_point(rotation, stroke->n[0], stroke->n[1], stroke->n[2],
                      &n[0], &n[1], &n[2]);
-        a[0] += ox; a[1] += oy; a[2] += oz;
-        b[0] += ox; b[1] += oy; b[2] += oz;
         /* Seen from behind its polygon, as the far side of a wing. */
         if (n[0] * a[0] + n[1] * a[1] + n[2] * a[2] >= 0.f)
             continue;
@@ -4594,19 +4608,15 @@ static void append_strokes(Faces *faces, int wire,
         float wind = n[0] * (u[1] * v[2] - u[2] * v[1]) +
                      n[1] * (u[2] * v[0] - u[0] * v[2]) +
                      n[2] * (u[0] * v[1] - u[1] * v[0]);
-        static const int order[2][6] = {{0, 1, 2, 0, 2, 3}, {0, 2, 1, 0, 3, 2}};
-        const int *corner = order[wind < 0.f];
-        int rank = decal ? 0 : stroke->rank;
-        for (int k = 0; k < 6; k += 3) {
-            int side = !wire && triangle_side(p[corner[k]], p[corner[k + 1]],
-                                              p[corner[k + 2]], 0, 0, 0);
-            float *out = next_triangle(&faces[rank], side);
-            if (!out)
+        Faces *batch = &faces[decal ? 0 : stroke->rank];
+        if (wind < 0.f) {
+            if (!stroke_triangle(batch, wire, stroke->rgb, p[0], p[2], p[1]) ||
+                !stroke_triangle(batch, wire, stroke->rgb, p[0], p[3], p[2]))
                 return;
-            for (int j = 0; j < 3; j++) {
-                memcpy(out + j * 6, p[corner[k + j]], 3 * sizeof(float));
-                memcpy(out + j * 6 + 3, stroke->rgb, 3 * sizeof(float));
-            }
+        } else {
+            if (!stroke_triangle(batch, wire, stroke->rgb, p[0], p[1], p[2]) ||
+                !stroke_triangle(batch, wire, stroke->rgb, p[0], p[2], p[3]))
+                return;
         }
     }
 }
