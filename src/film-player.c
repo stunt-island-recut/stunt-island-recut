@@ -4238,19 +4238,29 @@ static void clear_faces(Faces *faces)
     faces->tinted = false;
 }
 
+static bool reserve_faces(Faces *faces, int side, int vertices)
+{
+    int need = faces->count[side] + vertices;
+    if (need <= faces->cap[side])
+        return true;
+    int next = faces->cap[side] ? faces->cap[side] * 2 : 4096;
+    if (next < need)
+        next = need;
+    float *grown = realloc(faces->verts[side], (size_t)next * 6 * sizeof(float));
+    if (!grown)
+        return false;
+    faces->verts[side] = grown;
+    faces->cap[side] = next;
+    return true;
+}
+
 SDL_FORCE_INLINE float *next_triangle(Faces *faces, int side)
 {
-    int n = faces->count[side];
-    if (n + 3 > faces->cap[side]) {
-        int next = faces->cap[side] ? faces->cap[side] * 2 : 4096;
-        float *grown = realloc(faces->verts[side], (size_t)next * 6 * sizeof(float));
-        if (!grown)
-            return NULL;
-        faces->verts[side] = grown;
-        faces->cap[side] = next;
-    }
-    faces->count[side] = n + 3;
-    return faces->verts[side] + n * 6;
+    if (!reserve_faces(faces, side, 3))
+        return NULL;
+    float *v = faces->verts[side] + faces->count[side] * 6;
+    faces->count[side] += 3;
+    return v;
 }
 
 SDL_FORCE_INLINE int triangle_side(const float *a, const float *b, const float *c,
@@ -4411,6 +4421,13 @@ SDL_FORCE_INLINE void append_faces(Faces *faces, int wire, const float *source, 
                                    const MeshLight *light, const uint8_t *facing,
                                    const ObjectRotation *rotation, float ox, float oy, float oz)
 {
+    /* Either winding can receive the entire run. Reserve once so
+     * placing a triangle only has to advance its output pointer. */
+    if (!reserve_faces(faces, 0, vertices) ||
+        (!wire && !reserve_faces(faces, 1, vertices)))
+        return;
+    float *front = faces->verts[0] + faces->count[0] * 6;
+    float *back = wire ? NULL : faces->verts[1] + faces->count[1] * 6;
     for (int p = 0; p < vertices; p += 3) {
         const MeshLight *face = light ? &light[p + 2] : NULL;
         if (face && face->facing && (!facing || !facing[face->facing - 1]))
@@ -4429,10 +4446,14 @@ SDL_FORCE_INLINE void append_faces(Faces *faces, int wire, const float *source, 
             if (nx * a[0] + ny * a[1] + nz * a[2] >= 0.f)
                 continue;
         }
-        int side = !wire && triangle_side(a, b, c, 0, 0, 0);
-        float *t = next_triangle(faces, side);
-        if (!t)
-            return;
+        float *t;
+        if (!wire && triangle_side(a, b, c, 0, 0, 0)) {
+            t = back;
+            back += 18;
+        } else {
+            t = front;
+            front += 18;
+        }
         memcpy(t, a, sizeof a);
         memcpy(t + 6, b, sizeof b);
         memcpy(t + 12, c, sizeof c);
@@ -4461,6 +4482,9 @@ SDL_FORCE_INLINE void append_faces(Faces *faces, int wire, const float *source, 
             memcpy(rgb, s + k * 6 + 3, 3 * sizeof(float));
         }
     }
+    faces->count[0] = (int)((front - faces->verts[0]) / 6);
+    if (!wire)
+        faces->count[1] = (int)((back - faces->verts[1]) / 6);
 }
 
 /* Runs the mesh's facing tests for one placed instance. Entry i is 1
@@ -4819,8 +4843,8 @@ SDL_FORCE_INLINE void append_surfaces(Faces *faces, int wire, const Mesh *mesh,
                          facing, rotation, ox, oy, oz);
         begin += n;
     }
-    append_strokes(faces, wire, mesh, facing, decal, pixel,
-                   rotation, ox, oy, oz);
+    if (mesh->stroke_count)
+        append_strokes(faces, wire, mesh, facing, decal, pixel, rotation, ox, oy, oz);
 }
 
 static struct {
