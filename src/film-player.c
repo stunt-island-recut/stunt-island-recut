@@ -4510,6 +4510,11 @@ SDL_FORCE_INLINE const uint8_t *facing_tests(const Mesh *mesh, const ObjectRotat
             result[i] = 0;
             continue;
         }
+        /* Sibling outcomes are complementary only under a visible parent. */
+        if (test->opposite) {
+            result[i] = !result[i - test->opposite];
+            continue;
+        }
         float q[9];
         place_point(rotation, test->p, q, ox, oy, oz);
         place_point(rotation, test->p + 3, q + 3, ox, oy, oz);

@@ -1101,6 +1101,7 @@ static int facing_push(Walk *w, int flag, int front)
     }
     entry->parent = (uint16_t)w->facing;
     entry->front = (uint8_t)(front ? 1 : 0);
+    entry->opposite = 0;
     return mesh->facing_count;
 }
 
@@ -1598,6 +1599,14 @@ static Xform walk_body(Walk *w, int ip, int bx, int dx, int bp, Xform xf,
                 w->flat_shift = flat_shift;
                 w->flat_neg = flat_neg;
                 int back = facing_push(w, flag, 0);
+                /* The first branch can redefine the flag. Only reuse
+                 * its result when the three points still match. */
+                if (back && back - front <= UINT8_MAX) {
+                    MeshFacing *a = &w->effects.facing[front - 1];
+                    MeshFacing *b = &w->effects.facing[back - 1];
+                    if (a->parent == b->parent && !memcmp(a->p, b->p, sizeof a->p))
+                        b->opposite = (uint8_t)(back - front);
+                }
                 if (after >= 0 && done) {
                     join[joins] = after;
                     join_facing[joins++] = outer;
@@ -2063,7 +2072,7 @@ static const Mesh *cache_propeller(Cache *slot, SpeedRange speed, int phase, Mes
         RECORDS(light, mesh->light ? mesh->verts : 0, sizeof(MeshLight)),
         RECORDS(line_xyzrgb, mesh->line_verts, 6 * sizeof(float)),
         PADDED(strokes, mesh->stroke_count, MeshStroke, rank),
-        PADDED(facing, mesh->facing_count, MeshFacing, front),
+        RECORDS(facing, mesh->facing_count, sizeof(MeshFacing)),
         RECORDS(circles, mesh->circle_count, sizeof(MeshCircle)),
         PADDED(billboards, mesh->billboard_count, MeshBillboard, sprite),
         RECORDS(center, 1, sizeof mesh->center),

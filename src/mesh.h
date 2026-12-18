@@ -97,6 +97,8 @@ typedef struct {
     float p[9];
     uint16_t parent;
     uint8_t front;
+    /* Distance to the matching front test, zero if evaluated independently. */
+    uint8_t opposite;
 } MeshFacing;
 
 typedef struct {
