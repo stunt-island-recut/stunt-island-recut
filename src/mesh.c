@@ -226,6 +226,7 @@ typedef struct {
 
 struct PainterPoly {
     int64_t nx, ny, nz, d;
+    double slack;
     int n;
     int rank;
     PainterPoint lo, hi;
@@ -290,6 +291,13 @@ static int orient2(int ax, int ay, int bx, int by, int cx, int cy)
 static int proper_cross(int ax, int ay, int bx, int by,
                         int cx, int cy, int dx, int dy)
 {
+    /* Reject disjoint edges before doing four 64-bit cross products.
+     * Contact at an endpoint is not a proper crossing. */
+    if ((ax <= cx && ax <= dx && bx <= cx && bx <= dx) ||
+        (ax >= cx && ax >= dx && bx >= cx && bx >= dx) ||
+        (ay <= cy && ay <= dy && by <= cy && by <= dy) ||
+        (ay >= cy && ay >= dy && by >= cy && by >= dy))
+        return 0;
     int ab_c = orient2(ax, ay, bx, by, cx, cy);
     int ab_d = orient2(ax, ay, bx, by, dx, dy);
     int cd_a = orient2(cx, cy, dx, dy, ax, ay);
@@ -328,14 +336,10 @@ static int area_overlap(const int *au, const int *av, int na,
 
 static int points_near_plane(const PainterPoly *plane, const PainterPoint *p, int n)
 {
-    double len = sqrt((double)plane->nx * plane->nx + (double)plane->ny * plane->ny +
-                      (double)plane->nz * plane->nz);
-    if (len < 1.0)
-        return 0;
     for (int i = 0; i < n; i++) {
         double side = (double)plane->nx * p[i].x + (double)plane->ny * p[i].y +
                       (double)plane->nz * p[i].z - (double)plane->d;
-        if (fabs(side) > PAINTER_SLACK * len)
+        if (fabs(side) > plane->slack)
             return 0;
     }
     return 1;
@@ -386,13 +390,77 @@ static int plane_of(const int *xyz, int n, int64_t *nx, int64_t *ny, int64_t *nz
     return 1;
 }
 
-/* The same slack as points_near_plane. */
-static int boxes_touch(const PainterPoly *a, const PainterPoly *b)
+/* A Fenwick tree over the paint order. Each entry covers the block
+ * ending at that polygon whose size is the low bit of its one-based
+ * index. A block keeps the union of its boxes and its highest rank.
+ * Neighboring polygons usually belong to the same part of a model.
+ * Build each block once, from the smaller blocks immediately before
+ * it. All links are implicit and appending costs amortized O(1). */
+typedef struct PainterBlock {
+    PainterPoint lo, hi;
+    int rank;
+} PainterBlock;
+
+static void painter_append(MeshPainter *painter, const PainterPoly *poly)
 {
-    const int k = PAINTER_SLACK;
-    return a->lo.x <= b->hi.x + k && b->lo.x <= a->hi.x + k &&
-           a->lo.y <= b->hi.y + k && b->lo.y <= a->hi.y + k &&
-           a->lo.z <= b->hi.z + k && b->lo.z <= a->hi.z + k;
+    painter->polys[painter->count++] = *poly;
+    int end = painter->count;
+    int begin = end & (end - 1);
+    PainterBlock box = {poly->lo, poly->hi, poly->rank};
+    for (int i = end - 1; i > begin; i &= i - 1) {
+        const PainterBlock *prev = &painter->blocks[i - 1];
+        if (prev->lo.x < box.lo.x) box.lo.x = prev->lo.x;
+        if (prev->lo.y < box.lo.y) box.lo.y = prev->lo.y;
+        if (prev->lo.z < box.lo.z) box.lo.z = prev->lo.z;
+        if (prev->hi.x > box.hi.x) box.hi.x = prev->hi.x;
+        if (prev->hi.y > box.hi.y) box.hi.y = prev->hi.y;
+        if (prev->hi.z > box.hi.z) box.hi.z = prev->hi.z;
+        if (prev->rank > box.rank) box.rank = prev->rank;
+    }
+    painter->blocks[end - 1] = box;
+}
+
+static int boxes_separate(PainterPoint a, PainterPoint b, PainterPoint lo, PainterPoint hi,
+                          int k)
+{
+    return a.x > hi.x + k || lo.x > b.x + k ||
+           a.y > hi.y + k || lo.y > b.y + k ||
+           a.z > hi.z + k || lo.z > b.z + k;
+}
+
+/* Rank is a capped maximum, independent of the order of the hits.
+ * Keep the original argument order for the asymmetric plane test.
+ * Strokes use their host's normal and a tighter box around the ends. */
+static int overlap_rank(const MeshPainter *painter, const PainterPoly *face,
+                        PainterPoint lo, PainterPoint hi, const PainterPoint *ends)
+{
+    int rank = 0;
+    int k = ends ? 1 : PAINTER_SLACK;
+    int i = painter->count;
+    while (i > 0) {
+        const PainterBlock *block = &painter->blocks[i - 1];
+        if (block->rank < rank || boxes_separate(block->lo, block->hi, lo, hi, k)) {
+            i &= i - 1;
+            continue;
+        }
+        /* Pop the last polygon, leaving the preceding subblocks for
+         * the next iteration. An even zero-based index is a singleton,
+         * so its block test already checked the polygon itself. */
+        const PainterPoly *old = &painter->polys[--i];
+        if ((i & 1) && (old->rank < rank || boxes_separate(old->lo, old->hi, lo, hi, k)))
+            continue;
+        /* Opposite faces of a thin wing share a plane. Only a
+         * similarly oriented decal should be pulled forward. */
+        if ((double)old->nx * face->nx + (double)old->ny * face->ny +
+                (double)old->nz * face->nz <= 0)
+            continue;
+        if (ends ? points_near_plane(old, ends, 2) : polys_overlap(old, face)) {
+            rank = old->rank + 1;
+            if (rank >= MESH_PAINTER_RANKS - 1)
+                return MESH_PAINTER_RANKS - 1;
+        }
+    }
+    return rank;
 }
 
 static void painter_prepare(Walk *w)
@@ -409,6 +477,7 @@ static void painter_free(Walk *w)
 
 void mesh_painter_clear(MeshPainter *painter)
 {
+    free(painter->blocks);
     free(painter->polys);
     *painter = (MeshPainter){0};
 }
@@ -420,6 +489,8 @@ int mesh_painter_rank(MeshPainter *painter, const int *xyz, int n)
         return 0;
     if (!plane_of(xyz, n, &neu.nx, &neu.ny, &neu.nz, &neu.d))
         return 0;
+    neu.slack = PAINTER_SLACK * sqrt((double)neu.nx * neu.nx + (double)neu.ny * neu.ny +
+                                     (double)neu.nz * neu.nz);
     neu.n = n;
     for (int i = 0; i < n; i++) {
         PainterPoint q = {(int16_t)xyz[i * 3], (int16_t)xyz[i * 3 + 1],
@@ -437,27 +508,13 @@ int mesh_painter_rank(MeshPainter *painter, const int *xyz, int n)
         if (q.y > neu.hi.y) neu.hi.y = q.y;
         if (q.z > neu.hi.z) neu.hi.z = q.z;
     }
-    /* Every earlier polygon whose box touches this one. A plane hash
-     * missed decals: a normal off by a thousandth moves the plane
-     * offset at the origin by several units on a wing far from it. */
-    int rank = 0;
-    for (int i = 0; i < painter->count; i++) {
-        const PainterPoly *old = &painter->polys[i];
-        if (old->rank + 1 <= rank || !boxes_touch(old, &neu))
-            continue;
-        /* Opposite faces of a thin wing share a plane. Pulling the
-         * later one forward would hide the side that faces the camera.
-         * A decal points the same way as the surface it lies on. */
-        if ((double)old->nx * neu.nx + (double)old->ny * neu.ny +
-                (double)old->nz * neu.nz <= 0)
-            continue;
-        if (polys_overlap(old, &neu))
-            rank = old->rank + 1;
-    }
-    if (rank >= MESH_PAINTER_RANKS)
-        rank = MESH_PAINTER_RANKS - 1;
+    int rank = overlap_rank(painter, &neu, neu.lo, neu.hi, NULL);
     if (painter->count == painter->cap) {
-        int next = painter->cap ? painter->cap * 2 : 256;
+        int next = painter->cap ? painter->cap * 2 : 128;
+        PainterBlock *blocks = realloc(painter->blocks, (size_t)next * sizeof *blocks);
+        if (!blocks)
+            return rank;
+        painter->blocks = blocks;
         PainterPoly *grown = realloc(painter->polys, (size_t)next * sizeof *grown);
         if (!grown)
             return rank;
@@ -465,7 +522,7 @@ int mesh_painter_rank(MeshPainter *painter, const int *xyz, int n)
         painter->cap = next;
     }
     neu.rank = rank;
-    painter->polys[painter->count++] = neu;
+    painter_append(painter, &neu);
     return rank;
 }
 
@@ -781,22 +838,7 @@ static int stroke_host(const Walk *w, const int *a, const int *b, MeshStroke *st
     if (ends[1].x > hi.x) hi.x = ends[1].x;
     if (ends[1].y > hi.y) hi.y = ends[1].y;
     if (ends[1].z > hi.z) hi.z = ends[1].z;
-    int rank = 0;
-    for (int i = 0; i < painter->count; i++) {
-        const PainterPoly *poly = &painter->polys[i];
-        if (poly->rank + 1 <= rank ||
-            poly->lo.x > hi.x + 1 || lo.x > poly->hi.x + 1 ||
-            poly->lo.y > hi.y + 1 || lo.y > poly->hi.y + 1 ||
-            poly->lo.z > hi.z + 1 || lo.z > poly->hi.z + 1)
-            continue;
-        if ((double)poly->nx * host->nx + (double)poly->ny * host->ny +
-                (double)poly->nz * host->nz <= 0)
-            continue;
-        if (points_near_plane(poly, ends, 2))
-            rank = poly->rank + 1;
-    }
-    if (rank >= MESH_PAINTER_RANKS)
-        rank = MESH_PAINTER_RANKS - 1;
+    int rank = overlap_rank(painter, host, lo, hi, ends);
     /* Newell's normal in mesh space, where Y points up. */
     double nx = 0, ny = 0, nz = 0;
     for (int k = 0; k < host->n; k++) {

@@ -52,6 +52,7 @@ enum { MESH_PAINTER_RANKS = 4 };
 typedef struct PainterPoly PainterPoly;
 typedef struct {
     PainterPoly *polys;
+    struct PainterBlock *blocks;
     int count;
     int cap;
 } MeshPainter;
