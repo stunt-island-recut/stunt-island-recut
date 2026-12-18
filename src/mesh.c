@@ -148,6 +148,11 @@ typedef struct {
 } Slot;
 
 typedef struct {
+    int index;
+    Slot previous;
+} SlotChange;
+
+typedef struct {
     int tx, ty, tz;
     int depth;
     int stack[16][3];
@@ -161,6 +166,8 @@ typedef struct {
     const uint8_t *data;
     size_t size;
     Slot *slots;
+    SlotChange *changes;
+    int change_count, change_cap, branch_depth;
     Seen *seen;
     int seen_n;
     int steps;
@@ -703,6 +710,17 @@ static void slot_put(Walk *w, int slot, int x, int y, int z)
 {
     if (slot < 0 || slot >= SLOT_MAX)
         return;
+    if (w->branch_depth) {
+        if (w->change_count == w->change_cap) {
+            int next = w->change_cap ? w->change_cap * 2 : 128;
+            SlotChange *grown = realloc(w->changes, (size_t)next * sizeof *grown);
+            if (!grown)
+                return;
+            w->changes = grown;
+            w->change_cap = next;
+        }
+        w->changes[w->change_count++] = (SlotChange){slot, w->slots[slot]};
+    }
     w->slots[slot].used = 1;
     w->slots[slot].x = (int16_t)i16(x);
     w->slots[slot].y = (int16_t)i16(y);
@@ -1046,6 +1064,24 @@ static Xform walk_until(Walk *w, int ip, int bx, int dx, int bp, Xform xf,
     int outer_facing = w->facing;
     xf = walk_body(w, ip, bx, dx, bp, xf, stop, reached);
     w->facing = outer_facing;
+    return xf;
+}
+
+/* A speculative branch contributes geometry but must leave the
+ * caller's vertex slots intact. Most branches write few or no slots.
+ * Undo just those writes, in reverse order for nested and repeated
+ * assignments, instead of copying the entire table for each branch. */
+static Xform walk_branch(Walk *w, int ip, int bx, int dx, int bp, Xform xf,
+                         int stop, int *reached)
+{
+    int mark = w->change_count;
+    w->branch_depth++;
+    xf = walk_until(w, ip, bx, dx, bp, xf, stop, reached);
+    w->branch_depth--;
+    while (w->change_count > mark) {
+        SlotChange *change = &w->changes[--w->change_count];
+        w->slots[change->index] = change->previous;
+    }
     return xf;
 }
 
@@ -1488,19 +1524,13 @@ static Xform walk_body(Walk *w, int ip, int bx, int dx, int bp, Xform xf,
                         after = target;
                     }
                 }
-                Slot *snap = malloc(sizeof(Slot) * SLOT_MAX);
-                if (!snap)
-                    return xf;
-                memcpy(snap, w->slots, sizeof(Slot) * SLOT_MAX);
                 int color = w->color, ink = w->ink, flat_on = w->flat_on;
                 int flat_at = w->flat_at, flat_shift = w->flat_shift, flat_neg = w->flat_neg;
                 int outer = w->facing;
                 int done = 0;
                 w->facing = front;
-                walk_until(w, other, bx, dx, bp, xf, end, &done);
+                walk_branch(w, other, bx, dx, bp, xf, end, &done);
                 w->facing = outer;
-                memcpy(w->slots, snap, sizeof(Slot) * SLOT_MAX);
-                free(snap);
                 w->color = color;
                 w->ink = ink;
                 w->flat_on = flat_on;
@@ -1533,33 +1563,26 @@ static Xform walk_body(Walk *w, int ip, int bx, int dx, int bp, Xform xf,
                     continue;
                 }
             }
-            Slot *snap = malloc(sizeof(Slot) * SLOT_MAX);
             int color = w->color;
             int ink = w->ink;
             int flat_on = w->flat_on;
             int flat_at = w->flat_at;
             int flat_shift = w->flat_shift;
             int flat_neg = w->flat_neg;
-            if (!snap)
-                return xf;
-            memcpy(snap, w->slots, sizeof(Slot) * SLOT_MAX);
-            Xform first = walk_until(w, taken, bx, dx, bp, xf, stop, reached);
-            memcpy(w->slots, snap, sizeof(Slot) * SLOT_MAX);
+            Xform first = walk_branch(w, taken, bx, dx, bp, xf, stop, reached);
             w->color = color;
             w->ink = ink;
             w->flat_on = flat_on;
             w->flat_at = flat_at;
             w->flat_shift = flat_shift;
             w->flat_neg = flat_neg;
-            Xform second = walk_until(w, other, bx, dx, bp, xf, stop, reached);
-            memcpy(w->slots, snap, sizeof(Slot) * SLOT_MAX);
+            Xform second = walk_branch(w, other, bx, dx, bp, xf, stop, reached);
             w->color = color;
             w->ink = ink;
             w->flat_on = flat_on;
             w->flat_at = flat_at;
             w->flat_shift = flat_shift;
             w->flat_neg = flat_neg;
-            free(snap);
             if (second.depth < first.depth ||
                 (second.depth == first.depth && second.matrix_depth < first.matrix_depth))
                 return second;
@@ -1707,6 +1730,7 @@ static int decode(const uint8_t *data, size_t size, const MeshRuntime *runtime,
     painter_prepare(&w);
     Xform xf = {.rotation = identity};
     walk(&w, 0x0a, 0, 0, 0, xf);
+    free(w.changes);
     free(w.flag_pts);
     free(w.flag_set);
     free(w.slots);
