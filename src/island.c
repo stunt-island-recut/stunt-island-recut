@@ -16,6 +16,7 @@
 #include "mesh.h"
 #include "mz.h"
 
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,6 +24,11 @@
 
 #define IMAGE_CAP (512 * 1024)
 #define VERT_MAX 2000000
+#ifdef __EMSCRIPTEN__
+enum { DETAIL_PIXELS = 6 };
+#else
+enum { DETAIL_PIXELS = 0 };
+#endif
 /* Past this distance a model is a speck even at the flight zoom.
  * Nearer models fill the vertex budget first. */
 #define VIEW_RADIUS 40000.f
@@ -44,10 +50,28 @@ typedef struct {
 } Instance;
 
 static Instance *instances;
-static int instance_count;
-static int *selected;
+static int instance_count, instance_cap;
+
+typedef struct {
+    float distance; /* Squared, from the eye. */
+    int index, cost;
+    Instance *item;
+} Candidate;
+
+static Candidate *selected;
 static int selected_count;
-static int instance_cap;
+
+/* A sphere can stand in for a whole run of placements, including
+ * nested spheres. Keep the detailed list intact for the map and model
+ * viewer. The alternatives are in preorder, outermost first. */
+typedef struct {
+    Instance model;
+    int first, end;
+    float radius, detail;
+} Lod;
+
+static Lod *lods;
+static int lod_count, lod_cap;
 
 static float *terrain;
 static int terrain_count;
@@ -201,6 +225,17 @@ static MeshCircle *scenery_circles;
 static int scenery_circle_count;
 static int scenery_circle_cap;
 
+static void place(Instance *item, const Walk *w, unsigned shape, const Mesh *mesh)
+{
+    int64_t world_y = ((int64_t)w->ty * 65536) + mesh_y_bias(shape);
+    item->x = (float)w->tx * 10.f + 100000.f;
+    item->y = -(float)world_y / 6553.6f;
+    item->z = (float)w->tz * 10.f + 100000.f;
+    item->mesh = mesh;
+    item->shape = (uint16_t)shape;
+    item->decal = -1;
+}
+
 static void emit_model(Walk *w, unsigned shape)
 {
     const Mesh *mesh = mesh_shape(shape);
@@ -214,14 +249,40 @@ static void emit_model(Walk *w, unsigned shape)
         instances = grown;
         instance_cap = next;
     }
-    int64_t world_y = ((int64_t)w->ty << 16) + mesh_y_bias(shape);
-    Instance *item = &instances[instance_count++];
-    item->x = (float)w->tx * 10.f + 100000.f;
-    item->y = -(float)world_y / 6553.6f;
-    item->z = (float)w->tz * 10.f + 100000.f;
-    item->mesh = mesh;
-    item->shape = (uint16_t)shape;
-    item->decal = -1;
+    place(&instances[instance_count++], w, shape, mesh);
+}
+
+/* Browser playback uses the island's own lower detail meshes. Keep
+ * polygonal models at the last level instead of reducing a whole
+ * group to a line or dropping it altogether. */
+static void walk_sphere(Walk *w, unsigned off)
+{
+    int child = u16_at(w->base + off + 8);
+    unsigned shape = u16_at(w->base + off + 2);
+    const Mesh *mesh = DETAIL_PIXELS > 0 && shape ? mesh_shape(shape) : NULL;
+    if (mesh && mesh->verts) {
+        if (lod_count == lod_cap) {
+            int next = lod_cap ? lod_cap * 2 : 4096;
+            Lod *grown = realloc(lods, (size_t)next * sizeof *grown);
+            if (!grown) {
+                walk_child(w, child);
+                return;
+            }
+            lods = grown;
+            lod_cap = next;
+        }
+        int index = lod_count++;
+        Lod *lod = &lods[index];
+        place(&lod->model, w, shape, mesh);
+        lod->first = instance_count;
+        lod->radius = 10.f * u16_at(w->base + off + 4);
+        lod->detail = 10.f * u16_at(w->base + off + 6);
+        walk_child(w, child);
+        /* The child may have grown the array. */
+        lods[index].end = instance_count;
+        return;
+    }
+    walk_child(w, child);
 }
 
 static void walk(Walk *w, unsigned off)
@@ -245,10 +306,8 @@ static void walk(Walk *w, unsigned off)
         }
         break;
     case 2:
-        /* LOD sphere. The coarse model id is at +2. Always take the
-         * detailed child so a model is not drawn twice. */
         if (off + 10 <= w->size)
-            walk_child(w, u16_at(w->base + off + 8));
+            walk_sphere(w, off);
         break;
     case 4:
         if (off + 6 <= w->size) {
@@ -387,6 +446,9 @@ int island_load_exe(const char *exe_path)
 
 void island_reset(void)
 {
+    free(lods);
+    lods = NULL;
+    lod_count = lod_cap = 0;
     free(selected);
     selected = NULL;
     selected_count = 0;
@@ -437,12 +499,7 @@ int island_load_image(const uint8_t *image, size_t size, uint16_t ss)
     return (instance_count || terrain_count) ? 0 : 1;
 }
 
-static float select_eye[3];
-
-typedef struct {
-    float distance; /* Squared, from the eye. */
-    int index;
-} Candidate;
+static float select_eye[3], select_pixel;
 
 static int nearer(const void *a, const void *b)
 {
@@ -454,7 +511,7 @@ static int nearer(const void *a, const void *b)
 
 static int tree_order(const void *a, const void *b)
 {
-    int ia = *(const int *)a, ib = *(const int *)b;
+    int ia = ((const Candidate *)a)->index, ib = ((const Candidate *)b)->index;
     return (ia > ib) - (ia < ib);
 }
 
@@ -484,7 +541,37 @@ static int is_decal(const Instance *item, const Mesh *mesh)
     return base - ground <= 2.f;
 }
 
-static void expand_model(Instance *item)
+/* A tree crown is often a cluster of overlapping discs. Packs can
+ * omit the alternate tree models. At a few pixels across, draw one
+ * disc of the mean color. Keep isolated lights and palette tags. */
+static int compact_cluster(const MeshCircle *c, int count, float span, MeshCircle *out)
+{
+    float x0 = c->x, y0 = c->y, z0 = c->z, x1 = x0, y1 = y0, z1 = z0;
+    float r = 0, g = 0, b = 0, largest = 0;
+    for (int i = 0; i < count; ++i) {
+        float a = c[i].radius;
+        if (!a || c[i].r == MESH_TIME_TAG)
+            return 0;
+        x0 = fminf(x0, c[i].x - a);
+        x1 = fmaxf(x1, c[i].x + a);
+        y0 = fminf(y0, c[i].y - a);
+        y1 = fmaxf(y1, c[i].y + a);
+        z0 = fminf(z0, c[i].z - a);
+        z1 = fmaxf(z1, c[i].z + a);
+        largest = fmaxf(largest, a);
+        r += c[i].r;
+        g += c[i].g;
+        b += c[i].b;
+    }
+    float size = fmaxf(x1 - x0, fmaxf(y1 - y0, z1 - z0));
+    if (size > span || size > 6.f * largest)
+        return 0;
+    *out = (MeshCircle){(x0 + x1) * 0.5f, (y0 + y1) * 0.5f, (z0 + z1) * 0.5f, size * 0.5f,
+                        r / count, g / count, b / count};
+    return 1;
+}
+
+static void expand_model(Instance *item, float distance_sq)
 {
     const Mesh *mesh = item->mesh;
     if (!mesh)
@@ -507,16 +594,24 @@ static void expand_model(Instance *item)
         sprite.z += item->z;
         scenery_billboards[scenery_billboard_count++] = sprite;
     }
-    if (scenery_circle_count + mesh->circle_count > scenery_circle_cap) {
-        int next = scenery_circle_cap * 2 + mesh->circle_count;
+    const MeshCircle *circles = mesh->circles;
+    int count = mesh->circle_count;
+    MeshCircle cluster;
+    if (DETAIL_PIXELS > 0 && count >= 8 &&
+        compact_cluster(circles, count, DETAIL_PIXELS * select_pixel * sqrtf(distance_sq), &cluster)) {
+        circles = &cluster;
+        count = 1;
+    }
+    if (scenery_circle_count + count > scenery_circle_cap) {
+        int next = scenery_circle_cap * 2 + count;
         MeshCircle *grown = realloc(scenery_circles, (size_t)next * sizeof *grown);
         if (!grown)
             return;
         scenery_circles = grown;
         scenery_circle_cap = next;
     }
-    for (int i = 0; i < mesh->circle_count; i++) {
-        MeshCircle circle = mesh->circles[i];
+    for (int i = 0; i < count; i++) {
+        MeshCircle circle = circles[i];
         circle.x += item->x;
         circle.y += item->y;
         circle.z += item->z;
@@ -524,73 +619,92 @@ static void expand_model(Instance *item)
     }
 }
 
-void island_select(float eye_x, float eye_y, float eye_z)
+static float distance_squared(const Instance *item)
 {
-    if (select_valid) {
+    float dx = item->x - select_eye[0];
+    float dy = item->y - select_eye[1];
+    float dz = item->z - select_eye[2];
+    return dx * dx + dy * dy + dz * dz;
+}
+
+void island_select(float eye_x, float eye_y, float eye_z, float pixel)
+{
+    if (select_valid && (!DETAIL_PIXELS || pixel == select_pixel)) {
         float dx = eye_x - select_eye[0];
         float dy = eye_y - select_eye[1];
         float dz = eye_z - select_eye[2];
         if (dx * dx + dy * dy + dz * dz < RESELECT_DISTANCE * RESELECT_DISTANCE)
             return;
     }
+    if (!selected && instance_count) {
+        selected = malloc((size_t)instance_count * sizeof *selected);
+        if (!selected)
+            return;
+    }
     select_valid = 1;
     select_eye[0] = eye_x;
     select_eye[1] = eye_y;
     select_eye[2] = eye_z;
+    select_pixel = pixel;
     scenery_billboard_count = 0;
     scenery_circle_count = 0;
     selected_count = 0;
-    if (instance_count <= 0)
-        return;
-    Candidate *near = malloc((size_t)instance_count * sizeof *near);
-    int *order = malloc((size_t)instance_count * sizeof *order);
-    if (!near || !order) {
-        free(near);
-        free(order);
-        return;
-    }
-    int n = 0;
-    float limit = VIEW_RADIUS * VIEW_RADIUS;
-    for (int i = 0; i < instance_count; i++) {
-        float dx = instances[i].x - eye_x;
-        float dy = instances[i].y - eye_y;
-        float dz = instances[i].z - eye_z;
-        float d = dx * dx + dy * dy + dz * dz;
-        if (d > limit)
+    float detail_scale = DETAIL_PIXELS * pixel;
+    int group = 0;
+    int64_t total = 0;
+    for (int i = 0; i < instance_count;) {
+        int first = i++;
+        Instance *item = &instances[first];
+        float d = distance_squared(item);
+        while (group < lod_count && lods[group].first <= first) {
+            Lod *lod = &lods[group++];
+            if (lod->first != first || lod->end <= first || detail_scale <= 0.f)
+                continue;
+            /* Use one level for both eyes. Switch when the node's
+             * detail length spans at most six pixels at its near edge.
+             * A zoom or a higher resolution retains more detail. */
+            float range = lod->radius + lod->detail / detail_scale;
+            float coarse = distance_squared(&lod->model);
+            if (coarse < range * range)
+                continue;
+            item = &lod->model;
+            d = coarse;
+            i = lod->end;
+            break;
+        }
+        if (d > VIEW_RADIUS * VIEW_RADIUS)
             continue;
-        near[n].distance = d;
-        near[n].index = i;
-        n++;
-    }
-    qsort(near, (size_t)n, sizeof *near, nearer);
-    int budget = VERT_MAX;
-    int keep = 0;
-    for (int i = 0; i < n; i++) {
-        const Mesh *mesh = instances[near[i].index].mesh;
+        const Mesh *mesh = item->mesh;
         /* Budget for the strips generated from lines and strokes too. */
-        int verts = mesh->verts + mesh->line_verts * 3 + mesh->stroke_count * 6;
+        int cost = mesh->verts + mesh->line_verts * 3 + mesh->stroke_count * 6;
         for (int j = 0; j < mesh->circle_count; j++)
-            verts += mesh->circles[j].radius ? 48 : 1;
-        if (verts > budget)
-            continue;
-        budget -= verts;
-        order[keep++] = near[i].index;
+            cost += mesh->circles[j].radius ? 48 : 1;
+        selected[selected_count++] = (Candidate){d, first, cost, item};
+        total += cost;
     }
-    free(near);
-    /* Nearness picks the models; the tree orders them. */
-    qsort(order, (size_t)keep, sizeof *order, tree_order);
-    for (int i = 0; i < keep; i++)
-        expand_model(&instances[order[i]]);
-    selected_count = keep;
-    free(selected);
-    selected = order;
+    /* The candidates are already in paint order. Only sort by distance
+     * and back when we actually need to discard distant placements. */
+    if (total > VERT_MAX) {
+        qsort(selected, (size_t)selected_count, sizeof *selected, nearer);
+        int keep = 0, budget = VERT_MAX;
+        for (int i = 0; i < selected_count; i++) {
+            if (selected[i].cost > budget)
+                continue;
+            budget -= selected[i].cost;
+            selected[keep++] = selected[i];
+        }
+        selected_count = keep;
+        qsort(selected, (size_t)selected_count, sizeof *selected, tree_order);
+    }
+    for (int i = 0; i < selected_count; i++)
+        expand_model(selected[i].item, selected[i].distance);
 }
 
 const Mesh *island_selected_model(int index, float *x, float *y, float *z, int *decal)
 {
     if (index < 0 || index >= selected_count)
         return NULL;
-    const Instance *item = &instances[selected[index]];
+    const Instance *item = selected[index].item;
     *x = item->x;
     *y = item->y;
     *z = item->z;

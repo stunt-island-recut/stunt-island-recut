@@ -4746,7 +4746,7 @@ static void prepare_scenery(const float eye[3], float pixel, const Frustum *view
 {
     static float *lines;
     static int line_cap;
-    island_select(eye[0], eye[1], eye[2]);
+    island_select(eye[0], eye[1], eye[2], pixel);
     memset(scenery.count, 0, sizeof scenery.count);
     scenery.decal_count = scenery.line_count = 0;
     for (int i = 0; ; i++) {

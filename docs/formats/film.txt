@@ -233,8 +233,20 @@ The island is the world tree in STUNT.EXE: terrain polygons and the
 scenery models hung on that tree. A subtree hangs off many
 translations, and each one is a copy. The player keeps the copies
 within 40,000 ft of the camera, nearer ones first, until the
-scenery buffer is full.
-Both use the same feet as a film pose. A terrain patch lists near
+scenery buffer is full. It tests each placement against the view
+before expanding its polygons, lines and strokes. In stereo a placement
+stays if either eye can see it.
+
+Browser playback also uses the lower detail meshes in type 1 nodes.
+The node's radius and detail length are in 10-foot units. When the
+detail length at the near edge of the sphere spans about six pixels
+or less, one polygonal model replaces its whole subtree. Missing or
+line-only alternatives leave the child models in use. Dense clusters
+of small discs such as tree crowns can become a single disc of their
+average color at that scale. Both eyes use the same selection. The
+native player keeps the full detail models.
+
+Terrain and scenery use the same feet as a film pose. A patch lists near
 pointers into the renderer's data segment. The int16 at each record's
 +4, +6, and +8, and the tree's translation words, are 10-foot units,
 the high half of a world coordinate. A patch is drawn only when the

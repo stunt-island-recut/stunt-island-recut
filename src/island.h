@@ -18,8 +18,9 @@ int island_load_image(const uint8_t *image, size_t size, uint16_t ss);
 
 /* Choose the scenery instances around this eye. The buffers below
  * stay valid until the next call. Nearer models are kept first. A
- * call near the eye of the last selection keeps that selection. */
-void island_select(float eye_x, float eye_y, float eye_z);
+ * call near the previous eye keeps that selection unless the pixel
+ * height at unit distance changes the browser detail level. */
+void island_select(float eye_x, float eye_y, float eye_z, float pixel);
 
 /* Selected models in tree order, starting at index zero. Returns NULL
  * past the last placement. Ground decals are painted before shadows. */
