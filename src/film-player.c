@@ -5234,6 +5234,13 @@ static void draw_tris(const float *verts, int n)
     glDrawArrays(GL_TRIANGLES, 0, n);
 }
 
+/* The title, menu and browser builders may reallocate title_verts.
+ * Fetch the pointer after the builder has returned its vertex count. */
+static void draw_overlay(int count)
+{
+    draw_tris(title_verts, count);
+}
+
 enum { TIMELINE_MARGIN = 12, TIMELINE_HEIGHT = 44, TIMELINE_MS = 1000 };
 
 /* Hover and click share the same strip, even when the bar is hidden.
@@ -5302,7 +5309,7 @@ static void draw_title(const Gl *gl, const Film *film, double film_time, int x, 
     float m[16];
     ortho(m, (float)w, (float)h);
     glUniformMatrix4fv(gl->mvp, 1, GL_FALSE, m);
-    draw_tris(title_verts, build_title(film, film_time, w, h));
+    draw_overlay(build_title(film, film_time, w, h));
 }
 
 /* The rectangle of the window that an eye of a desktop stereo mode
@@ -6335,11 +6342,11 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                 glViewport(xr[e].x, xr[e].y, xr[e].width, xr[e].height);
                 glUniformMatrix4fv(mvp_loc, 1, GL_FALSE, pm);
                 if (!cam.on && external.mode == CAM_FILM)
-                    draw_tris(title_verts, build_title(film, film_time, PANEL_W, PANEL_H));
+                    draw_overlay(build_title(film, film_time, PANEL_W, PANEL_H));
                 if (show_timeline)
                     draw_tris(hud, build_hud(hud, HUD_CAP, film, film_time, label, PANEL_W));
-                draw_tris(title_verts, build_menu(&menu, PANEL_W, PANEL_H));
-                draw_tris(title_verts, build_browser(&browser, PANEL_W, PANEL_H));
+                draw_overlay(build_menu(&menu, PANEL_W, PANEL_H));
+                draw_overlay(build_browser(&browser, PANEL_W, PANEL_H));
 #ifndef __EMSCRIPTEN__
                 vr_finish_eye(vr, e);
 #endif
@@ -6396,8 +6403,8 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         glUniformMatrix4fv(mvp_loc, 1, GL_FALSE, hud_m);
         if (show_timeline)
             draw_tris(hud, build_hud(hud, HUD_CAP, film, film_time, label, (float)w));
-        draw_tris(title_verts, build_menu(&menu, w, h));
-        draw_tris(title_verts, build_browser(&browser, w, h));
+        draw_overlay(build_menu(&menu, w, h));
+        draw_overlay(build_browser(&browser, w, h));
         present_window(window);
     }
 #ifdef __EMSCRIPTEN__
@@ -7677,8 +7684,8 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
                 result = failed ? 1 : 0;
                 break;
             }
-            draw_tris(title_verts, build_menu(&menu, win_w, win_h));
-            draw_tris(title_verts, build_browser(&browser, win_w, win_h));
+            draw_overlay(build_menu(&menu, win_w, win_h));
+            draw_overlay(build_browser(&browser, win_w, win_h));
             present_window(gl.window);
             continue;
         }
@@ -7849,8 +7856,8 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
             bind_vertices(hud, nhud, 3);
             glDrawArrays(GL_TRIANGLES, 0, nhud);
         }
-        draw_tris(title_verts, build_menu(&menu, w, h));
-        draw_tris(title_verts, build_browser(&browser, w, h));
+        draw_overlay(build_menu(&menu, w, h));
+        draw_overlay(build_browser(&browser, w, h));
         present_window(gl.window);
     }
     free_set(gl.window, &cam, 0);
