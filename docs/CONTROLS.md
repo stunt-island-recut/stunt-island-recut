@@ -262,7 +262,8 @@ timeline does not seek.
 
 The film's menu opens the Display, Effects, and Debug submenus, the
 model viewer, and the film browser. Display holds Aspect ratio, Pixel
-shape, and Fullscreen; Effects holds Haze and Speckles; Debug holds
+shape, and Fullscreen; Effects holds Haze, Ambient occlusion, Dithering,
+Speckles, and Shadow style; Debug holds
 Wireframe, Brightness, Camera models, and Shadows.
 
 Films start in 4:3 with black bars as needed. **W** switches between
@@ -275,7 +276,10 @@ models Shown draws the camera props, which the game leaves out of a
 film (`--show-cameras`). **Shadows → Game** lets objects with flag bit 2,
 such as planes, cast shadows. **Shadows → All** (`--all-shadows`) extends
 this to all film meshes. Both settings use the sun position and let
-objects cast shadows on each other. Haze On fades distant land, objects, and
+objects cast shadows on each other. **Effects → Shadow style → Flat**
+(`--flat-shadows`) instead drops each shadow flat onto the ground under
+its object like the game, ignoring the sun's direction; Volume is the
+default. Haze On fades distant land, objects, and
 sea toward the sky color of the time of day, which the game does not
 do; Off draws the scene like the game (`--haze`). Speckles On scatters
 small dots over the ground and sea near the camera to show movement,

@@ -4095,6 +4095,19 @@ static void draw_colored(const float *xyzrgb, int count, int wire)
     glDrawArrays(GL_LINES, 0, out);
 }
 
+static bool reserve_colored(float **buffer, int *capacity, int need)
+{
+    if (need <= *capacity)
+        return true;
+    int next = SDL_max(need, *capacity ? *capacity * 2 : 4096);
+    float *grown = realloc(*buffer, (size_t)next * 6 * sizeof(float));
+    if (!grown)
+        return false;
+    *buffer = grown;
+    *capacity = next;
+    return true;
+}
+
 /* Appends GL_LINES pairs of xyzrgb vertices to a triangle buffer as
  * ribbons facing the eye at the origin, or the sun when casting a
  * shadow so the ribbon can't turn edge-on to the light as the camera
@@ -4108,17 +4121,8 @@ static void append_wide_lines(float **buffer, int *count, int *capacity,
                               const float *lines, int nverts, float pixel, float half,
                               bool shadow)
 {
-    int need = *count + nverts / 2 * 6;
-    if (need > *capacity) {
-        int next = *capacity ? *capacity * 2 : 4096;
-        if (next < need)
-            next = need;
-        float *grown = realloc(*buffer, (size_t)next * 6 * sizeof(float));
-        if (!grown)
-            return;
-        *buffer = grown;
-        *capacity = next;
-    }
+    if (!reserve_colored(buffer, capacity, *count + nverts / 2 * 6))
+        return;
     float *tris = *buffer;
     int out = *count;
     for (int i = 0; i + 1 < nverts; i += 2) {
@@ -4207,6 +4211,7 @@ static float haze_feet = HAZE_DEFAULT;
 
 static int ao_on;
 static int dither_on;
+static int shadow_volumes = 1;
 
 /* The ground speckles, on by default: the menu's switch and --speckles. */
 static int speckles_on = 1;
@@ -4320,18 +4325,7 @@ static void clear_faces(Faces *faces)
 
 static bool reserve_faces(Faces *faces, int side, int vertices)
 {
-    int need = faces->count[side] + vertices;
-    if (need <= faces->cap[side])
-        return true;
-    int next = faces->cap[side] ? faces->cap[side] * 2 : 4096;
-    if (next < need)
-        next = need;
-    float *grown = realloc(faces->verts[side], (size_t)next * 6 * sizeof(float));
-    if (!grown)
-        return false;
-    faces->verts[side] = grown;
-    faces->cap[side] = next;
-    return true;
+    return reserve_colored(&faces->verts[side], &faces->cap[side], faces->count[side] + vertices);
 }
 
 SDL_FORCE_INLINE float *next_triangle(Faces *faces, int side)
@@ -4701,6 +4695,48 @@ static void append_strokes(Faces *faces, int wire,
     }
 }
 
+typedef struct {
+    float *verts;
+    int count, capacity;
+} FlatShadows;
+
+/* The original player drops the entire posed mesh onto one height
+ * under its origin. Project the line scratch buffer before widening
+ * it, then return the ribbons to the island's world coordinates. */
+static void append_flat_shadow(FlatShadows *out, const Mesh *mesh,
+                               const ObjectRotation *rotation, const Sample *pose,
+                               float *lines, int nlines, float pixel, float half,
+                               float eye_x, float eye_y, float eye_z)
+{
+    if (!mesh->verts && !nlines)
+        return;
+    float ground = 0.f;
+    island_ground(pose->x, pose->y, pose->z, &ground);
+    ground += 0.4f;
+    if (!reserve_colored(&out->verts, &out->capacity, out->count + mesh->verts))
+        return;
+    for (int i = 0; i < mesh->verts; i++) {
+        float *v = out->verts + out->count++ * 6;
+        place_point(rotation, mesh->xyzrgb + i * 6, v, pose->x, 0.f, pose->z);
+        v[1] = ground;
+        v[3] = v[4] = v[5] = 0.f;
+    }
+    for (int i = 0; i < nlines; i++) {
+        float *v = lines + i * 6;
+        v[1] = ground - eye_y;
+        v[3] = v[4] = v[5] = 0.f;
+    }
+    int start = out->count;
+    append_wide_lines(&out->verts, &out->count, &out->capacity,
+                      lines, nlines, pixel, half, false);
+    for (int i = start; i < out->count; i++) {
+        float *v = out->verts + i * 6;
+        v[0] += eye_x;
+        v[1] += eye_y;
+        v[2] += eye_z;
+    }
+}
+
 /* RES polygons can be open sheets, duplicated with opposite winding,
  * or drawn by only one camera-facing branch. Treat each triangle as a
  * caster in its own right. The far cap of a directional shadow volume
@@ -5053,7 +5089,7 @@ static void prepare_scenery(Gl *gl, const float eye[3], float pixel,
  * first, once for all the eyes of a frame. */
 static void draw_island(Gl *gl, SpriteView view, const float *mvp, int viewport_h,
                         float eye_x, float eye_y, float eye_z, int wire,
-                        GLuint textures[256])
+                        GLuint textures[256], const FlatShadows *flat)
 {
     const int model_steps = island_terrain_ranks();
     glUniform3f(gl->eye, eye_x, eye_y, eye_z);
@@ -5077,6 +5113,16 @@ static void draw_island(Gl *gl, SpriteView view, const float *mvp, int viewport_
         glUniform3f(gl->eye, eye_x, eye_y, eye_z);
     }
 
+    /* A flat shadow can lie below a slope. Paint it over the ground
+     * and decals, before the rest of the scenery covers it. */
+    if (flat && flat->count) {
+        if (speckle_mode >= 0)
+            glUniform1f(speckle_mode, 0.f);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        glDisable(GL_DEPTH_TEST);
+        draw_colored(flat->verts, flat->count, 0);
+        glEnable(GL_DEPTH_TEST);
+    }
     if (speckle_mode >= 0)
         glUniform1f(speckle_mode, 3.f);
     glUniform3f(gl->eye, 0.f, 0.f, 0.f);
@@ -5246,6 +5292,7 @@ typedef struct {
     const float *line_tris;
     int nline_tris;
     Shadows shadows;
+    const FlatShadows *flat;
     const MeshBillboard *billboards;
     int billboard_count;
     const MeshCircle *circles;
@@ -5271,7 +5318,7 @@ static void draw_geometry(Gl *gl, const Scene *sc, const SceneView *v)
         glDisable(GL_POLYGON_OFFSET_FILL);
     if (sc->island) {
         draw_island(gl, view, mvp, h, sc->eye_w[0], sc->eye_w[1], sc->eye_w[2], sc->wire,
-                    sc->textures);
+                    sc->textures, sc->flat);
         speckle_mode = -1;
         glUniform3f(gl->eye, 0.f, 0.f, 0.f);
     }
@@ -5356,6 +5403,8 @@ static void prepare_occlusion(Gl *gl, const Scene *sc, const SceneView *v)
     glDisable(GL_DITHER);
     /* First record depth, then the visible face normals and raw AO.
      * Replay the same geometry to retain exact normals at silhouettes. */
+    Scene solids = *sc;
+    solids.flat = NULL;
     int mode = speckle_mode;
     for (int i = 0; i < 2; ++i) {
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
@@ -5363,7 +5412,7 @@ static void prepare_occlusion(Gl *gl, const Scene *sc, const SceneView *v)
         glClearColor(1, 1, 1, i == 0 ? 1 : 0);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glUniform1i(gl->ao, i + 1);
-        draw_geometry(gl, sc, v);
+        draw_geometry(gl, &solids, v);
         glActiveTexture(GL_TEXTURE1 + i);
         glBindTexture(GL_TEXTURE_2D, gl->ao_texture[i]);
         glActiveTexture(GL_TEXTURE0);
@@ -5742,7 +5791,7 @@ static void prepare_views(Gl *gl, const Scene *scene, SceneView *views, int eyes
     Frustum bounds[2];
     for (int e = 0; e < eyes; e++) {
         float proj[16];
-        frustum(proj, views[e].fov, 1.f, INFINITY);
+        frustum(proj, views[e].fov, 1.f, scene->flat ? 800000.f : INFINITY);
         multiply(views[e].mvp, proj, views[e].view);
         if (views[e].head) {
             /* The sky at infinity follows eye rotation alone. */
@@ -6041,6 +6090,8 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
     int nline_tris = 0;
     static Shadows shadows;
     shadows.count = 0;
+    static FlatShadows flat;
+    flat.count = 0;
     for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++)
         clear_faces(&ranks[rank]);
     int billboard_count = 0;
@@ -6078,7 +6129,7 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
              * object the camera sits in too. Cameras, most props,
              * and the bombs leave the bit clear. The Shadows
              * override casts one for every object drawn. */
-            bool shadow = !wire && island && sun_light[1] < 0 &&
+            bool shadow = !wire && island &&
                 (all_shadows || (flags & (active | FILM_SHADOW)) == (active | FILM_SHADOW));
             static float *mesh_lines;
             static int mesh_line_cap;
@@ -6087,7 +6138,14 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
             /* A single-pixel tracer easily disappears between frames. */
             float line_pixel = shape == TRACER_SHAPE ? 2.f * pixel : pixel;
             float half = line_half_width(mesh);
-            if (shadow) {
+            if (!eye)
+                append_wide_lines(&line_tris, &nline_tris, &line_tri_cap, mesh_lines,
+                                  mesh_line_count, line_pixel, half, false);
+            if (shadow && !shadow_volumes) {
+                append_flat_shadow(&flat, mesh, rotation, &pose, mesh_lines,
+                                   eye ? 0 : mesh_line_count, line_pixel, half,
+                                   world_x, world_y, world_z);
+            } else if (shadow && sun_light[1] < 0) {
                 append_shadows(&shadows, mesh->xyzrgb, mesh->verts, rotation, ox, oy, oz);
                 static float *ribbons;
                 static int ribbon_cap;
@@ -6099,8 +6157,6 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
             if (eye)
                 continue;
             append_surfaces(ranks, wire, mesh, 0, pixel, rotation, ox, oy, oz);
-            append_wide_lines(&line_tris, &nline_tris, &line_tri_cap, mesh_lines,
-                              mesh_line_count, line_pixel, half, false);
             if (billboard_count + mesh->billboard_count > billboard_cap) {
                 int next = billboard_cap * 2 + mesh->billboard_count;
                 MeshBillboard *grown = realloc(billboards, (size_t)next * sizeof *grown);
@@ -6188,6 +6244,7 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
         .line_tris = line_tris,
         .nline_tris = nline_tris,
         .shadows = shadows,
+        .flat = shadow_volumes ? NULL : &flat,
         .billboards = billboards,
         .billboard_count = billboard_count,
         .circles = circles,
@@ -6218,6 +6275,7 @@ static void render_menus(Menu *menu, RenderMenus *m, int *aspect43, int *game_pi
     menu_option(&m->effects, "Ambient occlusion", &ao_on, "Off", "On");
     menu_option(&m->effects, "Dithering", &dither_on, "Off", "On");
     menu_option(&m->effects, "Speckles", &speckles_on, "Off", "On");
+    menu_option(&m->effects, "Shadow style", &shadow_volumes, "Flat", "Volume");
     menu_option(&m->debug, "Wireframe", wire, "Off", "On");
     menu_option(&m->debug, "Brightness", full_bright, resolution ? "Game" : "Film", "Full");
     menu_option(&m->debug, "Camera models", &show_cameras, "Hidden", "Shown");
@@ -8158,7 +8216,7 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
             frustum_planes(&fr, mvp);
             prepare_scenery(&gl, eye, 2.f * tanf(fovy * 0.5f) / h, &fr, 1, wire);
             draw_island(&gl, sprites, mvp, h, eye[0], eye[1], eye[2],
-                        wire, textures);
+                        wire, textures, NULL);
             glUniform3f(gl.eye, 0.f, 0.f, 0.f);
         } else {
             /* A grid on the model's y = 0 plane, ten lines each way. */
@@ -8308,6 +8366,9 @@ static void print_help(void)
          "  --all-shadows    Cast a shadow for every object. The game casts\n"
          "                   one only for objects with flag bit 2, such as\n"
          "                   the planes, and none for props or bombs.\n"
+         "  --flat-shadows   Drop each shadow flat onto the ground under the\n"
+         "                   object like the game, instead of casting shadow\n"
+         "                   volumes along the sun onto every surface.\n"
          "  --haze FEET      Atmospheric haze, which the game does not draw:\n"
          "                   the distance at sea level over which it covers\n"
          "                   about two thirds of a color, 20000 by default.\n"
@@ -8576,6 +8637,8 @@ int film_main(int argc, char **argv)
             show_cameras = 1;
         } else if (options && strcmp(argument, "--all-shadows") == 0) {
             all_shadows = 1;
+        } else if (options && strcmp(argument, "--flat-shadows") == 0) {
+            shadow_volumes = 0;
         } else if (options && strcmp(argument, "--haze") == 0) {
             char *end = NULL;
             float value = i + 1 < argc ? strtof(argv[i + 1], &end) : -1.f;
