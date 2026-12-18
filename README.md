@@ -442,6 +442,16 @@ python3 tools/make-film.py ../StuntIsl films/cropdust.json -o films/CROPDUST.FLM
 nix run .#film-player -- films/CROPDUST.FLM ../StuntIsl
 ```
 
+Set `"shadow": true` on an object to let it cast a shadow. The player
+uses stencil shadow volumes that follow the sun and fall on other
+meshes, scenery, terrain and water. Shadows fade near sunrise and
+sunset and disappear at night. To see the train shade the bridge
+and the bridge shade the water, enable shadows for all film meshes.
+
+```sh
+nix run .#film-player -- --all-shadows films/TRESTLE.FLM ../StuntIsl
+```
+
 `nix build .#capture-reference` builds the DOSBox-X capture shim.
 The [reference capture instructions](docs/REVERSE_ENGINEERING.md#reproduce-the-reference-capture)
 document the emulator flags and the optional `STUNT_REFERENCE_ESCAPE`

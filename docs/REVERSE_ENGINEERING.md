@@ -670,16 +670,21 @@ shadow pass `6fc3` when flag bit 2 is set. The eye's own object
 therefore keeps its shadow. Planes set bit 2. Cameras, most props,
 and the bombs leave it clear, which is why the game's bombs cast no
 shadow although their models are several times the size of a real
-bomb. `stunt-film` follows the same flags (`--all-shadows` overrides
-them). It draws the shadow in
-black, flattened onto the terrain height under the object's origin,
-after the ground and the flat scenery lying on it, such as fields,
-and before the other scenery. The
-game's shadow is the node whose flag bit 7 is clear. `71c7` builds
-the object rotation, clears its vertical row when object `+1e` is 0,
-and otherwise rebuilds that row from the ground plane `+1e` points
-at. It then sets `806c` and redraws the model, so every pixel is
-color 0.
+bomb. The game's shadow is the node whose flag bit 7 is clear.
+`71c7` builds the object rotation and clears its vertical row when
+object `+1e` is 0. Otherwise it rebuilds that row from the ground
+plane `+1e` points at. It then sets `806c` and redraws the model,
+so every pixel is color 0.
+
+`stunt-film` follows the same flags (`--all-shadows` overrides them).
+It extrudes triangles along the light direction from `6f33` and
+counts shadow volume crossings behind each visible surface in the
+stencil buffer. Treating each triangle as a caster lets open sheets
+such as wings cast shadows. Shared edges with opposite directions
+cancel before the draw. The volume sides meet at a point at infinity,
+so the projection needs an infinite far plane. The sea gets depth
+just for this pass. A single blend darkens pixels with a nonzero
+count, even where several shadows overlap.
 
 The game hides the far side of a wing with the facing branches,
 opcodes 42 and 43. `stunt-film` walks both sides of every branch

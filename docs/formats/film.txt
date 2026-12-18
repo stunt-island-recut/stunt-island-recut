@@ -260,11 +260,11 @@ so a road or an airfield on the plane of an earlier patch covers
 it. The player gives such a patch a higher painter rank, which
 draws it a depth step closer, and the models start past the highest
 terrain rank. Objects with flag bit 2 cast a shadow, the eye's own
-object included. Shadows lie flat at the ground height under
-the object. They are painted after the ground with no depth test,
-since that height can lie under a sloped patch. The game inserts
-the shadow into the world tree, so flat scenery lying on the
-terrain, such as a field, is painted before the shadows as well.
+object included. The game inserts the shadow into the world tree.
+The player uses stencil shadow volumes along the sun direction from
+channel 13. Meshes, scenery, terrain and water can all receive shadows.
+Overlapping shadows darken the surface once. Shadows fade as the sun
+approaches the horizon and disappear below it.
 The picture is graded with channels 14 and 15 before the title.
 Between packets the grade walks from the previous snapshot to the
 next. The intro countdown and the copyright card are therefore

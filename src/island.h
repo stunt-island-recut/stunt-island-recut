@@ -23,7 +23,7 @@ int island_load_image(const uint8_t *image, size_t size, uint16_t ss);
 void island_select(float eye_x, float eye_y, float eye_z, float pixel);
 
 /* Selected models in tree order, starting at index zero. Returns NULL
- * past the last placement. Ground decals are painted before shadows. */
+ * past the last placement. Ground decals are painted before other scenery. */
 const Mesh *island_selected_model(int index, float *x, float *y, float *z, int *decal);
 const MeshBillboard *island_billboards(int *count);
 const MeshCircle *island_circles(int *count);

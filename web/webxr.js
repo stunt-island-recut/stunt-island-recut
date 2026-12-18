@@ -71,7 +71,7 @@ class FilmXR {
       await this.gl.makeXRCompatible();
       const local = await session.requestReferenceSpace("local");
       if (this.session !== session) return;
-      const layer = new XRWebGLLayer(session, this.gl, {depth: true, alpha: false});
+      const layer = new XRWebGLLayer(session, this.gl, {depth: true, stencil: true, alpha: false});
       session.updateRenderState({baseLayer: layer});
       this.layer = layer;
       this.local = this.space = local;

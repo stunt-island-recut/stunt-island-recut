@@ -272,9 +272,10 @@ ratio** to switch. Pixel shape Square draws the scene
 undistorted, and Game stretches it up by 1.2 like the game, which
 projects as if its 320x200 pixels were square (`--pixels`). Camera
 models Shown draws the camera props, which the game leaves out of a
-film (`--show-cameras`). Shadows All casts a shadow for every object,
-where Game casts one only for objects with flag bit 2, such as the
-planes (`--all-shadows`). Haze On fades distant land, objects, and
+film (`--show-cameras`). **Shadows → Game** lets objects with flag bit 2,
+such as planes, cast shadows. **Shadows → All** (`--all-shadows`) extends
+this to all film meshes. Both settings use the sun position and let
+objects cast shadows on each other. Haze On fades distant land, objects, and
 sea toward the sky color of the time of day, which the game does not
 do; Off draws the scene like the game (`--haze`). Speckles On scatters
 small dots over the ground and sea near the camera to show movement,

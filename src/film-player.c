@@ -1265,6 +1265,31 @@ static GLuint compile_shader(GLenum type, const char *source)
     return shader;
 }
 
+static GLuint link_program(const char *vertex_src, const char *fragment_src)
+{
+    GLuint vs = compile_shader(GL_VERTEX_SHADER, vertex_src);
+    GLuint fs = compile_shader(GL_FRAGMENT_SHADER, fragment_src);
+    if (!vs || !fs)
+        return 0;
+    GLuint program = glCreateProgram();
+    glAttachShader(program, vs);
+    glAttachShader(program, fs);
+    glBindAttribLocation(program, 0, "a_pos");
+    glBindAttribLocation(program, 1, "a_color");
+    glLinkProgram(program);
+    glDeleteShader(vs);
+    glDeleteShader(fs);
+    GLint linked = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &linked);
+    if (!linked) {
+        char log[512];
+        glGetProgramInfoLog(program, sizeof log, NULL, log);
+        fprintf(stderr, "%s\n", log);
+        return 0;
+    }
+    return program;
+}
+
 static void perspective(float *m, float fovy, float aspect, float near, float far)
 {
     memset(m, 0, 16 * sizeof *m);
@@ -1296,9 +1321,10 @@ static void frustum(float *m, Fov fov, float near, float far)
     m[5] = 2.f / (fov.up - fov.down);
     m[8] = (fov.right + fov.left) / (fov.right - fov.left);
     m[9] = (fov.up + fov.down) / (fov.up - fov.down);
-    m[10] = (far + near) / (near - far);
+    /* Keep the extruded end of a shadow volume on the far clip plane. */
+    m[10] = isinf(far) ? -1.f : (far + near) / (near - far);
     m[11] = -1.f;
-    m[14] = (2.f * far * near) / (near - far);
+    m[14] = isinf(far) ? -2.f * near : (2.f * far * near) / (near - far);
 }
 
 static void look(float *m, float eye_x, float eye_y, float eye_z,
@@ -4070,14 +4096,17 @@ static void draw_colored(const float *xyzrgb, int count, int wire)
 }
 
 /* Appends GL_LINES pairs of xyzrgb vertices to a triangle buffer as
- * ribbons that face the eye at the origin. Wide GL lines are optional
- * in GLES2, and many drivers clamp them to one pixel. A ribbon is half
- * wide on each side, or half a screen pixel when that is wider; pixel
+ * ribbons facing the eye at the origin, or the sun when casting a
+ * shadow so the ribbon can't turn edge-on to the light as the camera
+ * moves. Wide GL lines are optional in GLES2, and many drivers clamp
+ * them to one pixel. A ribbon is half wide on each side, or half a
+ * screen pixel when that is wider. The pixel argument
  * is the height of one screen pixel at unit distance. Each end is
  * pushed out by half a screen pixel so the lines of a polyline meet at
  * the corners. */
 static void append_wide_lines(float **buffer, int *count, int *capacity,
-                              const float *lines, int nverts, float pixel, float half)
+                              const float *lines, int nverts, float pixel, float half,
+                              bool shadow)
 {
     int need = *count + nverts / 2 * 6;
     if (need > *capacity) {
@@ -4100,11 +4129,13 @@ static void append_wide_lines(float **buffer, int *count, int *capacity,
             continue;
         for (int k = 0; k < 3; k++)
             d[k] /= length;
-        float mid[3] = {(a[0] + b[0]) * 0.5f, (a[1] + b[1]) * 0.5f, (a[2] + b[2]) * 0.5f};
+        float facing[3];
+        for (int k = 0; k < 3; k++)
+            facing[k] = shadow ? sun_light[k] : (a[k] + b[k]) * 0.5f;
         float side[3] = {
-            d[1] * mid[2] - d[2] * mid[1],
-            d[2] * mid[0] - d[0] * mid[2],
-            d[0] * mid[1] - d[1] * mid[0],
+            d[1] * facing[2] - d[2] * facing[1],
+            d[2] * facing[0] - d[0] * facing[2],
+            d[0] * facing[1] - d[1] * facing[0],
         };
         float side_len = sqrtf(side[0] * side[0] + side[1] * side[1] + side[2] * side[2]);
         if (side_len <= 0.f)
@@ -4238,6 +4269,8 @@ static int same_plane(const float *r, const float *t)
 static void draw_stacked(const float *xyzrgb, int count)
 {
     int tris = count / 3;
+    GLboolean mask[4];
+    bool saved = false;
     bind_vertices(xyzrgb, count, 3);
     for (int start = 0; start < tris;) {
         const float *ref = xyzrgb + start * 18;
@@ -4247,12 +4280,17 @@ static void draw_stacked(const float *xyzrgb, int count)
         if (end - start == 1) {
             glDrawArrays(GL_TRIANGLES, start * 3, 3);
         } else {
+            /* Keep this eye's anaglyph mask for later draws and shadows. */
+            if (!saved) {
+                glGetBooleanv(GL_COLOR_WRITEMASK, mask);
+                saved = true;
+            }
             glDepthMask(GL_FALSE);
             glDrawArrays(GL_TRIANGLES, start * 3, (end - start) * 3);
             glDepthMask(GL_TRUE);
             glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
             glDrawArrays(GL_TRIANGLES, start * 3, (end - start) * 3);
-            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+            glColorMask(mask[0], mask[1], mask[2], mask[3]);
         }
         start = end;
     }
@@ -4663,65 +4701,116 @@ static void append_strokes(Faces *faces, int wire,
     }
 }
 
-static const float shadow_lift = 0.4f;
+/* RES polygons can be open sheets, duplicated with opposite winding,
+ * or drawn by only one camera-facing branch. Treat each triangle as a
+ * caster in its own right. The far cap of a directional shadow volume
+ * collapses to a single homogeneous point at infinity. */
+typedef struct {
+    float x, y, z, w;
+} ShadowVertex;
 
-/* Project the segment before widening it so the shadow stays visible
- * at grazing angles. The line scratch buffer is eye-relative, while
- * the island shadow pass takes world coordinates. */
-static void append_line_shadow(float **buffer, int *count, int *capacity,
-                               float *lines, int vertices, float pixel, float half,
-                               float ground, float eye_x, float eye_y, float eye_z)
+typedef struct {
+    ShadowVertex *verts;
+    int count, capacity;
+} Shadows;
+
+/* Opposite edges of adjacent caps would draw the same wall twice,
+ * all the way to infinity. Cancel them before rasterizing. Keep the
+ * signed multiplicity for edges shared by more than two triangles. */
+typedef struct {
+    int a, b, winding;
+} ShadowEdge;
+
+static void shadow_edge(ShadowEdge *edges, unsigned mask, unsigned hash,
+                        const ShadowVertex *v, int a, int b)
 {
-    for (int i = 0; i < vertices; i++) {
-        float *v = lines + i * 6;
-        v[1] = ground + shadow_lift - eye_y;
-        v[3] = v[4] = v[5] = 0.f;
+    int sign = 1;
+    if (memcmp(&v[a], &v[b], sizeof *v) > 0) {
+        int tmp = a;
+        a = b;
+        b = tmp;
+        sign = -1;
     }
-    int start = *count;
-    append_wide_lines(buffer, count, capacity, lines, vertices, pixel, half);
-    for (int i = start; i < *count; i++) {
-        float *v = *buffer + i * 6;
-        v[0] += eye_x;
-        v[1] += eye_y;
-        v[2] += eye_z;
+    for (unsigned i = hash & mask; ; i = (i + 1) & mask) {
+        ShadowEdge *edge = &edges[i];
+        if (edge->a == edge->b) {
+            *edge = (ShadowEdge){a, b, sign};
+            return;
+        }
+        if (!memcmp(&v[a], &v[edge->a], sizeof *v) &&
+            !memcmp(&v[b], &v[edge->b], sizeof *v)) {
+            edge->winding += sign;
+            return;
+        }
     }
 }
 
-/* The game's shadow pass clears the vertical row of the object matrix
- * and redraws the model in color 0. Here the posed mesh is dropped
- * onto one terrain height, the ground under the object's origin.
- * x, y, z are world feet. */
-static void append_shadow(float **buffer, int *count, int *capacity,
-                          const float *source, int vertices,
-                          const ObjectRotation *rotation,
-                          float x, float y, float z)
+static void append_shadows(Shadows *out, const float *source, int vertices,
+                           const ObjectRotation *rotation, float x, float y, float z)
 {
     if (!vertices)
         return;
-    if (*count + vertices > *capacity) {
-        int next = *capacity ? *capacity * 2 : 4096;
-        while (*count + vertices > next)
-            next *= 2;
-        float *grown = realloc(*buffer, (size_t)next * 6 * sizeof(float));
+    /* At most one cap and three side triangles per input triangle. */
+    int need = out->count + 4 * vertices;
+    if (need > out->capacity) {
+        int next = SDL_max(need, 2 * out->capacity);
+        ShadowVertex *grown = realloc(out->verts, (size_t)next * sizeof *grown);
         if (!grown)
             return;
-        *buffer = grown;
-        *capacity = next;
+        out->verts = grown;
+        out->capacity = next;
     }
-    for (int p = 0; p < vertices; p++) {
-        const float *s = source + p * 6;
-        float *v = *buffer + (*count + p) * 6;
-        float rx, ry, rz;
-        rotate_point(rotation, s[0], s[1], s[2], &rx, &ry, &rz);
-        v[0] = rx + x;
-        v[1] = y + shadow_lift;
-        v[2] = rz + z;
-        v[3] = 0.f;
-        v[4] = 0.f;
-        v[5] = 0.f;
-        (void)ry;
+    static ShadowEdge *edges;
+    static int capacity;
+    int size = 1;
+    while (size < vertices * 2)
+        size *= 2;
+    if (size > capacity) {
+        ShadowEdge *grown = realloc(edges, (size_t)size * sizeof *grown);
+        if (!grown)
+            return;
+        edges = grown;
+        capacity = size;
     }
-    *count += vertices;
+    memset(edges, 0, (size_t)size * sizeof *edges);
+    const ShadowVertex ray = {sun_light[0] / 32767.f, sun_light[1] / 32767.f,
+                              sun_light[2] / 32767.f, 0.f};
+    for (int i = 0; i < vertices; i += 3) {
+        float p[3][3];
+        for (int j = 0; j < 3; j++)
+            place_point(rotation, source + (i + j) * 6, p[j], x, y, z);
+        float ux = p[1][0] - p[0][0], uy = p[1][1] - p[0][1], uz = p[1][2] - p[0][2];
+        float vx = p[2][0] - p[0][0], vy = p[2][1] - p[0][1], vz = p[2][2] - p[0][2];
+        float dot = (uy * vz - uz * vy) * ray.x + (uz * vx - ux * vz) * ray.y +
+                    (ux * vy - uy * vx) * ray.z;
+        if (dot == 0.f)
+            continue;
+        /* Face the cap toward the sun so overlapping volumes add.
+         * Start just inside the shadow to avoid shading the cap itself. */
+        const float bias = 0.02f; /* feet along the light ray */
+        unsigned hashes[3];
+        for (int j = 0; j < 3; j++) {
+            const float *a = p[dot > 0.f ? 2 - j : j];
+            ShadowVertex *v = &out->verts[out->count + j];
+            *v = (ShadowVertex){a[0] + bias * ray.x, a[1] + bias * ray.y,
+                                a[2] + bias * ray.z, 1.f};
+            hashes[j] = SDL_murmur3_32(v, sizeof *v, 0);
+        }
+        for (int j = 0; j < 3; j++) {
+            int k = (j + 1) % 3;
+            shadow_edge(edges, size - 1, hashes[j] ^ hashes[k],
+                        out->verts, out->count + k, out->count + j);
+        }
+        out->count += 3;
+    }
+    for (int i = 0; i < size; i++) {
+        ShadowEdge edge = edges[i];
+        for (int j = 0; j < abs(edge.winding); j++) {
+            out->verts[out->count++] = out->verts[edge.winding > 0 ? edge.a : edge.b];
+            out->verts[out->count++] = out->verts[edge.winding > 0 ? edge.b : edge.a];
+            out->verts[out->count++] = ray;
+        }
+    }
 }
 
 typedef struct {
@@ -4730,6 +4819,8 @@ typedef struct {
     /* Ground decals, then all scenery ranks except the stacked one. */
     Layer layers[MESH_PAINTER_RANKS];
     GLuint vertex_buffer, sky_dome;
+    GLuint shadow_program;
+    GLint shadow_mvp;
     GLuint program;
     GLint mvp, cut, eye, bias, sat, bri, glow_bri, time_colors, textured;
     GLint haze_mode, haze_unit, haze_density, haze_eye, haze_color, sky_ray;
@@ -4781,6 +4872,7 @@ static int gl_open(Gl *gl, const char *title, int capturing, int desktop, bool e
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
     }
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
+    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8);
     int window_w = capturing ? 640 : 960;
     int window_h = capturing ? 480 : 540;
     SDL_WindowFlags flags = SDL_WINDOW_OPENGL;
@@ -4806,29 +4898,19 @@ static int gl_open(Gl *gl, const char *title, int capturing, int desktop, bool e
     if (!capturing)
         SDL_GL_SetSwapInterval(1);
 
-    GLuint vs = compile_shader(GL_VERTEX_SHADER, vertex_src);
-    GLuint fs = compile_shader(GL_FRAGMENT_SHADER, fragment_src);
-    if (!vs || !fs) {
+    GLuint program = link_program(vertex_src, fragment_src);
+    gl->shadow_program = link_program(
+        "#version 100\n"
+        "attribute vec4 a_pos; uniform mat4 u_mvp;\n"
+        "void main() { gl_Position = u_mvp * a_pos; }\n",
+        "#version 100\n"
+        "void main() { gl_FragColor = vec4(1.0); }\n");
+    if (!program || !gl->shadow_program) {
         SDL_GL_DestroyContext(context);
         SDL_DestroyWindow(window);
         return 1;
     }
-    GLuint program = glCreateProgram();
-    glAttachShader(program, vs);
-    glAttachShader(program, fs);
-    glBindAttribLocation(program, 0, "a_pos");
-    glBindAttribLocation(program, 1, "a_color");
-    glLinkProgram(program);
-    GLint linked = 0;
-    glGetProgramiv(program, GL_LINK_STATUS, &linked);
-    if (!linked) {
-        char log[512];
-        glGetProgramInfoLog(program, sizeof log, NULL, log);
-        fprintf(stderr, "%s\n", log);
-        SDL_GL_DestroyContext(context);
-        SDL_DestroyWindow(window);
-        return 1;
-    }
+    gl->shadow_mvp = glGetUniformLocation(gl->shadow_program, "u_mvp");
     gl->window = window;
     gl->context = context;
 #ifdef __EMSCRIPTEN__
@@ -4960,7 +5042,7 @@ static void prepare_scenery(Gl *gl, const float eye[3], float pixel,
             continue;
         int n = place_lines(&lines, &line_cap, mesh, NULL, x, y, z);
         append_wide_lines(&scenery.lines, &scenery.line_count, &scenery.line_cap,
-                          lines, n, pixel, line_half_width(mesh));
+                          lines, n, pixel, line_half_width(mesh), false);
     }
 }
 
@@ -4971,7 +5053,7 @@ static void prepare_scenery(Gl *gl, const float eye[3], float pixel,
  * first, once for all the eyes of a frame. */
 static void draw_island(Gl *gl, SpriteView view, const float *mvp, int viewport_h,
                         float eye_x, float eye_y, float eye_z, int wire,
-                        GLuint textures[256], const float *shadow, int shadow_count)
+                        GLuint textures[256])
 {
     const int model_steps = island_terrain_ranks();
     glUniform3f(gl->eye, eye_x, eye_y, eye_z);
@@ -4986,11 +5068,7 @@ static void draw_island(Gl *gl, SpriteView view, const float *mvp, int viewport_
     /* The fields and pads lying on the ground come next, in the
      * game's paint order, with no depth writes. A later decal covers an
      * earlier one, and the stands of a stadium whose floor lies on the
-     * same plane still cover them all. The game paints the shadows
-     * after those decals and before everything else. A shadow lies
-     * flat at the ground height under the object, which can be below
-     * a sloped patch, so it skips the depth test, and the other
-     * scenery and the models still cover it. */
+     * same plane still cover them all. */
     if (scenery.decals.count[0] || scenery.decals.count[1]) {
         glUniform3f(gl->eye, 0.f, 0.f, 0.f);
         glDepthMask(wire ? GL_TRUE : GL_FALSE);
@@ -4999,14 +5077,6 @@ static void draw_island(Gl *gl, SpriteView view, const float *mvp, int viewport_
         glUniform3f(gl->eye, eye_x, eye_y, eye_z);
     }
 
-    if (!wire && shadow_count > 0) {
-        if (speckle_mode >= 0)
-            glUniform1f(speckle_mode, 0.f);
-        glDisable(GL_POLYGON_OFFSET_FILL);
-        glDisable(GL_DEPTH_TEST);
-        draw_colored(shadow, shadow_count, 0);
-        glEnable(GL_DEPTH_TEST);
-    }
     if (speckle_mode >= 0)
         glUniform1f(speckle_mode, 3.f);
     glUniform3f(gl->eye, 0.f, 0.f, 0.f);
@@ -5175,8 +5245,7 @@ typedef struct {
     Faces *objects;
     const float *line_tris;
     int nline_tris;
-    const float *shadow;
-    int shadow_count;
+    Shadows shadows;
     const MeshBillboard *billboards;
     int billboard_count;
     const MeshCircle *circles;
@@ -5202,7 +5271,7 @@ static void draw_geometry(Gl *gl, const Scene *sc, const SceneView *v)
         glDisable(GL_POLYGON_OFFSET_FILL);
     if (sc->island) {
         draw_island(gl, view, mvp, h, sc->eye_w[0], sc->eye_w[1], sc->eye_w[2], sc->wire,
-                    sc->textures, sc->shadow, sc->shadow_count);
+                    sc->textures);
         speckle_mode = -1;
         glUniform3f(gl->eye, 0.f, 0.f, 0.f);
     }
@@ -5287,8 +5356,6 @@ static void prepare_occlusion(Gl *gl, const Scene *sc, const SceneView *v)
     glDisable(GL_DITHER);
     /* First record depth, then the visible face normals and raw AO.
      * Replay the same geometry to retain exact normals at silhouettes. */
-    Scene solids = *sc;
-    solids.shadow_count = 0;
     int mode = speckle_mode;
     for (int i = 0; i < 2; ++i) {
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
@@ -5296,7 +5363,7 @@ static void prepare_occlusion(Gl *gl, const Scene *sc, const SceneView *v)
         glClearColor(1, 1, 1, i == 0 ? 1 : 0);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glUniform1i(gl->ao, i + 1);
-        draw_geometry(gl, &solids, v);
+        draw_geometry(gl, sc, v);
         glActiveTexture(GL_TEXTURE1 + i);
         glBindTexture(GL_TEXTURE_2D, gl->ao_texture[i]);
         glActiveTexture(GL_TEXTURE0);
@@ -5350,6 +5417,69 @@ static void draw_sky_dome(Gl *gl, const SceneView *v)
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, 6 * sizeof(float), (void *)(3 * sizeof(float)));
     glDrawArrays(GL_TRIANGLE_STRIP, 0, VERTICES);
     glBindBuffer(GL_ARRAY_BUFFER, gl->vertex_buffer);
+}
+
+static void draw_shadow_vertices(GLenum mode, const ShadowVertex *verts, int count)
+{
+#ifdef __EMSCRIPTEN__
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)count * sizeof *verts, verts, GL_STREAM_DRAW);
+    verts = NULL;
+#endif
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof *verts, verts);
+    glDrawArrays(mode, 0, count);
+}
+
+/* Count crossings behind the visible surface (z-fail). This also works
+ * inside a shadow, or when the near plane cuts through a volume. */
+static void draw_shadows(Gl *gl, const Scene *sc, const SceneView *v, const float *ident)
+{
+    /* A runtime-supplied target without stencil would shade the whole eye. */
+    GLint bits;
+    glGetIntegerv(GL_STENCIL_BITS, &bits);
+    if (!bits)
+        return;
+    GLboolean mask[4];
+    glGetBooleanv(GL_COLOR_WRITEMASK, mask);
+    glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    glUseProgram(gl->shadow_program);
+    glUniformMatrix4fv(gl->shadow_mvp, 1, GL_FALSE, v->mvp);
+    glDisableVertexAttribArray(1);
+
+    /* The sea is a screen fill. Give it depth for this test alone,
+     * fanning out from below the camera to the horizon. */
+    if (sc->eye_w[1] > 0.f) {
+        const ShadowVertex sea[] = {
+            {0, -sc->eye_w[1], 0, 1},
+            {-1, 0, -1, 0}, {1, 0, -1, 0}, {1, 0, 1, 0}, {-1, 0, 1, 0}, {-1, 0, -1, 0},
+        };
+        draw_shadow_vertices(GL_TRIANGLE_FAN, sea, SDL_arraysize(sea));
+    }
+
+    glDepthMask(GL_FALSE);
+    glEnable(GL_STENCIL_TEST);
+    glClear(GL_STENCIL_BUFFER_BIT);
+    glStencilFunc(GL_ALWAYS, 0, 0xff);
+    glStencilOpSeparate(GL_BACK, GL_KEEP, GL_INCR_WRAP, GL_KEEP);
+    glStencilOpSeparate(GL_FRONT, GL_KEEP, GL_DECR_WRAP, GL_KEEP);
+    draw_shadow_vertices(GL_TRIANGLES, sc->shadows.verts, sc->shadows.count);
+
+    /* Darken once, however many casters overlap. Fade at the horizon. */
+    glColorMask(mask[0], mask[1], mask[2], mask[3]);
+    glDisable(GL_DEPTH_TEST);
+    glStencilFunc(GL_NOTEQUAL, 0, 0xff);
+    glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP);
+    glEnable(GL_BLEND);
+    float light = 1.f - .48f * fminf(1.f, -sun_light[1] / 8192.f);
+    glBlendColor(light, light, light, 1.f);
+    glBlendFunc(GL_ZERO, GL_CONSTANT_COLOR);
+    glUniformMatrix4fv(gl->shadow_mvp, 1, GL_FALSE, ident);
+    static const ShadowVertex screen[] = {{-1, -1, 0, 1}, {3, -1, 0, 1}, {-1, 3, 0, 1}};
+    draw_shadow_vertices(GL_TRIANGLES, screen, SDL_arraysize(screen));
+    glDisable(GL_BLEND);
+    glDisable(GL_STENCIL_TEST);
+    glDepthMask(GL_TRUE);
+    glEnableVertexAttribArray(1);
+    glUseProgram(gl->program);
 }
 
 /* The ocean, the sky, the island, and the objects, seen through view
@@ -5442,6 +5572,8 @@ static void draw_scene(Gl *gl, const Scene *sc, const SceneView *v)
     draw_geometry(gl, sc, v);
     glUniform1i(gl->ao, 0);
     glDisable(GL_POLYGON_OFFSET_FILL);
+    if (sc->shadows.count)
+        draw_shadows(gl, sc, v, ident);
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_SCISSOR_TEST);
     glUniform3f(gl->eye, 0.f, 0.f, 0.f);
@@ -5610,7 +5742,7 @@ static void prepare_views(Gl *gl, const Scene *scene, SceneView *views, int eyes
     Frustum bounds[2];
     for (int e = 0; e < eyes; e++) {
         float proj[16];
-        frustum(proj, views[e].fov, 1.f, 800000.f);
+        frustum(proj, views[e].fov, 1.f, INFINITY);
         multiply(views[e].mvp, proj, views[e].view);
         if (views[e].head) {
             /* The sky at infinity follows eye rotation alone. */
@@ -5907,9 +6039,8 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
     static float *line_tris;
     static int line_tri_cap;
     int nline_tris = 0;
-    static float *shadow_verts;
-    static int shadow_cap;
-    int shadow_count = 0;
+    static Shadows shadows;
+    shadows.count = 0;
     for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++)
         clear_faces(&ranks[rank]);
     int billboard_count = 0;
@@ -5947,19 +6078,8 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
              * object the camera sits in too. Cameras, most props,
              * and the bombs leave the bit clear. The Shadows
              * override casts one for every object drawn. */
-            bool shadow = all_shadows ||
-                (flags & (active | FILM_SHADOW)) == (active | FILM_SHADOW);
-            float gy = 0.f;
-            if (shadow && (mesh->verts || mesh->line_verts)) {
-                island_ground(pose.x, pose.y, pose.z, &gy);
-                append_shadow(&shadow_verts, &shadow_count, &shadow_cap,
-                              mesh->xyzrgb, mesh->verts, rotation,
-                              pose.x, gy, pose.z);
-            }
-            if (eye)
-                continue;
-            append_surfaces(ranks, wire, mesh, 0, pixel,
-                            rotation, ox, oy, oz);
+            bool shadow = !wire && island && sun_light[1] < 0 &&
+                (all_shadows || (flags & (active | FILM_SHADOW)) == (active | FILM_SHADOW));
             static float *mesh_lines;
             static int mesh_line_cap;
             int mesh_line_count = place_lines(&mesh_lines, &mesh_line_cap, mesh,
@@ -5967,12 +6087,20 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
             /* A single-pixel tracer easily disappears between frames. */
             float line_pixel = shape == TRACER_SHAPE ? 2.f * pixel : pixel;
             float half = line_half_width(mesh);
+            if (shadow) {
+                append_shadows(&shadows, mesh->xyzrgb, mesh->verts, rotation, ox, oy, oz);
+                static float *ribbons;
+                static int ribbon_cap;
+                int n = 0;
+                append_wide_lines(&ribbons, &n, &ribbon_cap, mesh_lines,
+                                  mesh_line_count, line_pixel, half, true);
+                append_shadows(&shadows, ribbons, n, NULL, 0.f, 0.f, 0.f);
+            }
+            if (eye)
+                continue;
+            append_surfaces(ranks, wire, mesh, 0, pixel, rotation, ox, oy, oz);
             append_wide_lines(&line_tris, &nline_tris, &line_tri_cap, mesh_lines,
-                              mesh_line_count, line_pixel, half);
-            if (shadow && mesh_line_count)
-                append_line_shadow(&shadow_verts, &shadow_count, &shadow_cap,
-                                   mesh_lines, mesh_line_count, line_pixel, half,
-                                   gy, world_x, world_y, world_z);
+                              mesh_line_count, line_pixel, half, false);
             if (billboard_count + mesh->billboard_count > billboard_cap) {
                 int next = billboard_cap * 2 + mesh->billboard_count;
                 MeshBillboard *grown = realloc(billboards, (size_t)next * sizeof *grown);
@@ -6046,7 +6174,7 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
             }
         }
     }
-    append_wide_lines(&line_tris, &nline_tris, &line_tri_cap, lines, nlines, pixel, 0.f);
+    append_wide_lines(&line_tris, &nline_tris, &line_tri_cap, lines, nlines, pixel, 0.f, false);
 
     Scene scene = {
         .grade = grade,
@@ -6059,8 +6187,7 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
         .objects = ranks,
         .line_tris = line_tris,
         .nline_tris = nline_tris,
-        .shadow = shadow_verts,
-        .shadow_count = shadow_count,
+        .shadows = shadows,
         .billboards = billboards,
         .billboard_count = billboard_count,
         .circles = circles,
@@ -6915,7 +7042,7 @@ static void draw_model_alone(const Gl *gl, ModelBuffers *mb, const Mesh *mesh,
     static int model_line_tri_cap;
     int model_tris = 0;
     append_wide_lines(&model_line_tris, &model_tris, &model_line_tri_cap, model_line_buf,
-                      model_lines, pixel, line_half_width(mesh));
+                      model_lines, pixel, line_half_width(mesh), false);
     if (model_tris) {
         glUniform1f(gl->bias, (float)(model_steps + 1) * DEPTH_STEP);
         draw_wide_lines(model_line_tris, model_tris);
@@ -8031,7 +8158,7 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
             frustum_planes(&fr, mvp);
             prepare_scenery(&gl, eye, 2.f * tanf(fovy * 0.5f) / h, &fr, 1, wire);
             draw_island(&gl, sprites, mvp, h, eye[0], eye[1], eye[2],
-                        wire, textures, NULL, 0);
+                        wire, textures);
             glUniform3f(gl.eye, 0.f, 0.f, 0.f);
         } else {
             /* A grid on the model's y = 0 plane, ten lines each way. */
@@ -9104,9 +9231,11 @@ static bool bind_desktop(FilmRenderer *r, int w, int h, bool depth)
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, r->color);
     if (depth) {
         glBindRenderbuffer(GL_RENDERBUFFER, r->depth);
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24_OES, w, h);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8_OES, w, h);
     }
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER,
+                              depth ? r->depth : 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER,
                               depth ? r->depth : 0);
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)

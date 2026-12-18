@@ -34,7 +34,7 @@ typedef unsigned int EGLenum;
 /* Desktop OpenGL names that GLES2 headers lack. */
 #define VR_GL_MAX_SAMPLES 0x8D57
 #define VR_GL_RGBA8 0x8058
-#define VR_GL_DEPTH_COMPONENT24 0x81A6
+#define VR_GL_DEPTH24_STENCIL8 0x88F0
 #define VR_GL_SRGB8_ALPHA8 0x8C43
 #define VR_GL_READ_FRAMEBUFFER 0x8CA8
 #define VR_GL_DRAW_FRAMEBUFFER 0x8CA9
@@ -202,7 +202,7 @@ static void free_msaa(Vr *vr)
 
 static int allocate_msaa(Vr *vr, int samples, int width, int height)
 {
-    static const GLenum formats[] = {VR_GL_RGBA8, VR_GL_DEPTH_COMPONENT24};
+    static const GLenum formats[] = {VR_GL_RGBA8, VR_GL_DEPTH24_STENCIL8};
     static const GLenum attachments[] = {GL_COLOR_ATTACHMENT0, GL_DEPTH_ATTACHMENT};
     glGenFramebuffers(1, &vr->msaa_fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, vr->msaa_fbo);
@@ -213,6 +213,8 @@ static int allocate_msaa(Vr *vr, int samples, int width, int height)
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, attachments[i], GL_RENDERBUFFER,
                                   vr->msaa_buffers[i]);
     }
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER,
+                              vr->msaa_buffers[1]);
     GLint actual = 0;
     glGetIntegerv(GL_SAMPLES, &actual);
     GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
@@ -288,12 +290,13 @@ static int make_eye(Vr *vr, Eye *e, int w, int h)
     glBindTexture(GL_TEXTURE_2D, 0);
     glGenRenderbuffers(1, &e->depth);
     glBindRenderbuffer(GL_RENDERBUFFER, e->depth);
-    glRenderbufferStorage(GL_RENDERBUFFER, VR_GL_DEPTH_COMPONENT24, w, h);
+    glRenderbufferStorage(GL_RENDERBUFFER, VR_GL_DEPTH24_STENCIL8, w, h);
     glBindRenderbuffer(GL_RENDERBUFFER, 0);
     glGenFramebuffers(1, &e->fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, e->fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, e->texture, 0);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, e->depth);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, e->depth);
     int ok = glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     drain_gl_errors();
