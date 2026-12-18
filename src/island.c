@@ -38,11 +38,19 @@ enum { DETAIL_PIXELS = 0 };
 #define RESELECT_DISTANCE 200.f
 static int select_valid;
 
+/* Thousands of placements can share the same tree or building. Cache
+ * the vertex cost and the distant crown once per archive member. */
+typedef struct {
+    const Mesh *mesh;
+    int cost;
+    MeshCircle cluster;
+} SceneryModel;
+
+static SceneryModel *models[256];
+
 typedef struct {
     float x, y, z;
-    /* mesh_shape(shape), which mesh.c keeps for good. A lookup for
-     * each nearby instance on every selection costs milliseconds. */
-    const Mesh *mesh;
+    const SceneryModel *model;
     uint16_t shape;
     /* 1 for a flat model on the terrain, such as a field, 0 for any
      * other, -1 until island_select first needs it. */
@@ -226,21 +234,23 @@ static MeshCircle *scenery_circles;
 static int scenery_circle_count;
 static int scenery_circle_cap;
 
-static void place(Instance *item, const Walk *w, unsigned shape, const Mesh *mesh)
+static const SceneryModel *scenery_model(uint16_t shape);
+
+static void place(Instance *item, const Walk *w, unsigned shape, const SceneryModel *model)
 {
     int64_t world_y = ((int64_t)w->ty * 65536) + mesh_y_bias(shape);
     item->x = (float)w->tx * 10.f + 100000.f;
     item->y = -(float)world_y / 6553.6f;
     item->z = (float)w->tz * 10.f + 100000.f;
-    item->mesh = mesh;
+    item->model = model;
     item->shape = (uint16_t)shape;
     item->decal = -1;
 }
 
 static void emit_model(Walk *w, unsigned shape)
 {
-    const Mesh *mesh = mesh_shape(shape);
-    if (!mesh)
+    const SceneryModel *model = scenery_model(shape);
+    if (!model)
         return;
     if (instance_count >= instance_cap) {
         int next = instance_cap ? instance_cap * 2 : 4096;
@@ -250,7 +260,7 @@ static void emit_model(Walk *w, unsigned shape)
         instances = grown;
         instance_cap = next;
     }
-    place(&instances[instance_count++], w, shape, mesh);
+    place(&instances[instance_count++], w, shape, model);
 }
 
 /* Browser playback uses the island's own lower detail meshes. Keep
@@ -260,8 +270,8 @@ static void walk_sphere(Walk *w, unsigned off)
 {
     int child = u16_at(w->base + off + 8);
     unsigned shape = u16_at(w->base + off + 2);
-    const Mesh *mesh = DETAIL_PIXELS > 0 && shape ? mesh_shape(shape) : NULL;
-    if (mesh && mesh->verts) {
+    const SceneryModel *model = DETAIL_PIXELS > 0 && shape ? scenery_model(shape) : NULL;
+    if (model && model->mesh->verts) {
         if (lod_count == lod_cap) {
             int next = lod_cap ? lod_cap * 2 : 4096;
             Lod *grown = realloc(lods, (size_t)next * sizeof *grown);
@@ -274,7 +284,7 @@ static void walk_sphere(Walk *w, unsigned off)
         }
         int index = lod_count++;
         Lod *lod = &lods[index];
-        place(&lod->model, w, shape, mesh);
+        place(&lod->model, w, shape, model);
         lod->first = instance_count;
         lod->radius = 10.f * u16_at(w->base + off + 4);
         lod->detail = 10.f * u16_at(w->base + off + 6);
@@ -447,6 +457,10 @@ int island_load_exe(const char *exe_path)
 
 void island_reset(void)
 {
+    for (int i = 0; i < 256; i++) {
+        free(models[i]);
+        models[i] = NULL;
+    }
     free(lods);
     lods = NULL;
     lod_count = lod_cap = 0;
@@ -585,14 +599,14 @@ static int is_decal(const Instance *item, const Mesh *mesh)
 /* A tree crown is often a cluster of overlapping discs. Packs can
  * omit the alternate tree models. At a few pixels across, draw one
  * disc of the mean color. Keep isolated lights and palette tags. */
-static int compact_cluster(const MeshCircle *c, int count, float span, MeshCircle *out)
+static void compact_cluster(const MeshCircle *c, int count, MeshCircle *out)
 {
     float x0 = c->x, y0 = c->y, z0 = c->z, x1 = x0, y1 = y0, z1 = z0;
     float r = 0, g = 0, b = 0, largest = 0;
     for (int i = 0; i < count; ++i) {
         float a = c[i].radius;
         if (!a || c[i].r == MESH_TIME_TAG)
-            return 0;
+            return;
         x0 = fminf(x0, c[i].x - a);
         x1 = fmaxf(x1, c[i].x + a);
         y0 = fminf(y0, c[i].y - a);
@@ -605,18 +619,39 @@ static int compact_cluster(const MeshCircle *c, int count, float span, MeshCircl
         b += c[i].b;
     }
     float size = fmaxf(x1 - x0, fmaxf(y1 - y0, z1 - z0));
-    if (size > span || size > 6.f * largest)
-        return 0;
+    if (size > 6.f * largest)
+        return;
     *out = (MeshCircle){(x0 + x1) * 0.5f, (y0 + y1) * 0.5f, (z0 + z1) * 0.5f, size * 0.5f,
                         r / count, g / count, b / count};
-    return 1;
+}
+
+static const SceneryModel *scenery_model(uint16_t shape)
+{
+    unsigned archive = shape >> 8;
+    if (!models[archive]) {
+        models[archive] = calloc(256, sizeof(SceneryModel));
+        if (!models[archive])
+            return NULL;
+    }
+    SceneryModel *model = &models[archive][shape & 255];
+    if (model->mesh)
+        return model;
+    const Mesh *mesh = mesh_shape(shape);
+    if (!mesh)
+        return NULL;
+    model->mesh = mesh;
+    /* Budget for the strips generated from lines and strokes too. */
+    model->cost = mesh->verts + mesh->line_verts * 3 + mesh->stroke_count * 6;
+    for (int i = 0; i < mesh->circle_count; i++)
+        model->cost += mesh->circles[i].radius ? 48 : 1;
+    if (DETAIL_PIXELS > 0 && mesh->circle_count >= 8)
+        compact_cluster(mesh->circles, mesh->circle_count, &model->cluster);
+    return model;
 }
 
 static void expand_model(Instance *item, float distance_sq)
 {
-    const Mesh *mesh = item->mesh;
-    if (!mesh)
-        return;
+    const Mesh *mesh = item->model->mesh;
     if (item->decal < 0)
         item->decal = (int8_t)is_decal(item, mesh);
     if (scenery_billboard_count + mesh->billboard_count > scenery_billboard_cap) {
@@ -637,10 +672,10 @@ static void expand_model(Instance *item, float distance_sq)
     }
     const MeshCircle *circles = mesh->circles;
     int count = mesh->circle_count;
-    MeshCircle cluster;
-    if (DETAIL_PIXELS > 0 && count >= 8 &&
-        compact_cluster(circles, count, DETAIL_PIXELS * select_pixel * sqrtf(distance_sq), &cluster)) {
-        circles = &cluster;
+    const MeshCircle *cluster = &item->model->cluster;
+    if (cluster->radius > 0.f &&
+        2.f * cluster->radius <= DETAIL_PIXELS * select_pixel * sqrtf(distance_sq)) {
+        circles = cluster;
         count = 1;
     }
     if (scenery_circle_count + count > scenery_circle_cap) {
@@ -721,11 +756,7 @@ void island_select(float eye_x, float eye_y, float eye_z, float pixel)
         }
         if (d > VIEW_RADIUS * VIEW_RADIUS)
             continue;
-        const Mesh *mesh = item->mesh;
-        /* Budget for the strips generated from lines and strokes too. */
-        int cost = mesh->verts + mesh->line_verts * 3 + mesh->stroke_count * 6;
-        for (int j = 0; j < mesh->circle_count; j++)
-            cost += mesh->circles[j].radius ? 48 : 1;
+        int cost = item->model->cost;
         selected[selected_count++] = (Candidate){d, cost, item};
         total += cost;
     }
@@ -744,7 +775,7 @@ const Mesh *island_selected_model(int index, float *x, float *y, float *z, int *
     *y = item->y;
     *z = item->z;
     *decal = item->decal;
-    return item->mesh;
+    return item->model->mesh;
 }
 
 const MeshBillboard *island_billboards(int *count)
