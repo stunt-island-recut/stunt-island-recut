@@ -140,7 +140,17 @@ static const Matrix identity = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
 typedef struct {
     int ip, bx, dx, bp, tx, ty, tz;
     Matrix rotation;
+    int next;
 } Seen;
+
+/* Opcodes are word-aligned. Index by instruction address and chain
+ * states for repeated calls and addresses sharing a bucket. Zero is
+ * the empty link, so only the heads need clearing between walks. */
+enum { SEEN_BUCKETS = 8192 };
+typedef struct {
+    int heads[SEEN_BUCKETS];
+    Seen states[SEEN_MAX];
+} SeenSet;
 
 typedef struct {
     int16_t x, y, z;
@@ -168,7 +178,7 @@ typedef struct {
     Slot *slots;
     SlotChange *changes;
     int change_count, change_cap, branch_depth;
-    Seen *seen;
+    SeenSet *seen;
     int seen_n;
     int steps;
     int color;
@@ -733,23 +743,24 @@ static void emit(Walk *w, int color, const int *xyz, int n,
     }
 }
 
-static int seen_has(Walk *w, Seen key)
+static int seen_before(Walk *w, Seen key)
 {
-    for (int i = 0; i < w->seen_n; i++) {
-        if (w->seen[i].ip == key.ip && w->seen[i].bx == key.bx &&
-            w->seen[i].dx == key.dx && w->seen[i].bp == key.bp &&
-            w->seen[i].tx == key.tx && w->seen[i].ty == key.ty &&
-            w->seen[i].tz == key.tz &&
-            memcmp(&w->seen[i].rotation, &key.rotation, sizeof(Matrix)) == 0)
+    int *head = &w->seen->heads[((unsigned)key.ip / 2) % SEEN_BUCKETS];
+    int i = *head;
+    while (i) {
+        const Seen *old = &w->seen->states[i - 1];
+        if (old->ip == key.ip && old->bx == key.bx && old->dx == key.dx &&
+            old->bp == key.bp && old->tx == key.tx && old->ty == key.ty &&
+            old->tz == key.tz && memcmp(&old->rotation, &key.rotation, sizeof(Matrix)) == 0)
             return 1;
+        i = old->next;
+    }
+    if (w->seen_n < SEEN_MAX) {
+        key.next = *head;
+        w->seen->states[w->seen_n++] = key;
+        *head = w->seen_n;
     }
     return 0;
-}
-
-static void seen_add(Walk *w, Seen key)
-{
-    if (w->seen_n < SEEN_MAX)
-        w->seen[w->seen_n++] = key;
 }
 
 static void slot_get(const Walk *w, int slot, int *x, int *y, int *z)
@@ -1140,14 +1151,13 @@ static Xform walk_body(Walk *w, int ip, int bx, int dx, int bp, Xform xf,
         }
         while (joins && ip == join[joins - 1])
             w->facing = join_facing[--joins];
-        Seen key = {ip, bx, dx, bp, xf.tx, xf.ty, xf.tz, xf.rotation};
-        if (seen_has(w, key))
-            return xf;
         int raw = word_at(w->data, w->size, ip);
         if (raw < 0 || raw >= MODEL_STUB_SIZE * MODEL_OPCODE_COUNT || OP[raw] == 0)
             return xf;
+        Seen key = {ip, bx, dx, bp, xf.tx, xf.ty, xf.tz, xf.rotation, 0};
+        if (seen_before(w, key))
+            return xf;
         int opcode = OP[raw] - 1;
-        seen_add(w, key);
         w->steps++;
         ip += 2;
         if (opcode == 0) {
@@ -1745,7 +1755,7 @@ static int decode(const uint8_t *data, size_t size, const MeshRuntime *runtime,
     /* Animated models run this decoder every tick. Only clear validity
      * flags and slots. The walk writes each entry before advancing
      * seen_n or verts, even when it uses very little of the capacity. */
-    w.seen = malloc(SEEN_MAX * sizeof *w.seen);
+    w.seen = malloc(sizeof *w.seen);
     w.cap = 120000;
     w.out = malloc((size_t)w.cap * 6 * sizeof(float));
     w.light = malloc((size_t)w.cap * sizeof *w.light);
@@ -1769,6 +1779,7 @@ static int decode(const uint8_t *data, size_t size, const MeshRuntime *runtime,
         free(w.flag_set);
         return 0;
     }
+    memset(w.seen->heads, 0, sizeof w.seen->heads);
     painter_prepare(&w);
     Xform xf = {.rotation = identity};
     walk(&w, 0x0a, 0, 0, 0, xf);
