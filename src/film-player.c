@@ -1344,15 +1344,30 @@ static void multiply(float *out, const float *a, const float *b)
  * yaw × pitch × roll in Y-down space (1f59:04e5). Negating pitch and
  * roll and applying roll, then pitch, then yaw is that matrix with Y
  * flipped up. Local +Z is the nose and the direction the camera looks. */
-static void rotate_point(float yaw, float pitch, float roll,
-                         float x, float y, float z,
+/* Keep the original three rotations and their rounding, but evaluate
+ * the trigonometry just once per placement. Scenery only translates. */
+typedef struct {
+    float cr, sr, cp, sp, cy, sy;
+} ObjectRotation;
+
+static ObjectRotation object_rotation(float yaw, float pitch, float roll)
+{
+    return (ObjectRotation){cosf(-roll), sinf(-roll), cosf(-pitch), sinf(-pitch),
+                            cosf(yaw), sinf(yaw)};
+}
+
+static void rotate_point(const ObjectRotation *rotation, float x, float y, float z,
                          float *ox, float *oy, float *oz)
 {
-    pitch = -pitch;
-    roll = -roll;
-    float cr = cosf(roll), sr = sinf(roll);
-    float cp = cosf(pitch), sp = sinf(pitch);
-    float cy = cosf(yaw), sy = sinf(yaw);
+    if (!rotation) {
+        *ox = x;
+        *oy = y;
+        *oz = z;
+        return;
+    }
+    float cr = rotation->cr, sr = rotation->sr;
+    float cp = rotation->cp, sp = rotation->sp;
+    float cy = rotation->cy, sy = rotation->sy;
     float x1 = cr * x - sr * y;
     float y1 = sr * x + cr * y;
     float z1 = z;
@@ -1367,10 +1382,11 @@ static void rotate_point(float yaw, float pitch, float roll,
 /* Eye at the origin. +X is screen right, +Y is screen up, +Z is forward. */
 static void object_basis(float *m, float yaw, float pitch, float roll)
 {
+    ObjectRotation rotation = object_rotation(yaw, pitch, roll);
     float rx, ry, rz, ux, uy, uz, fx, fy, fz;
-    rotate_point(yaw, pitch, roll, 1, 0, 0, &rx, &ry, &rz);
-    rotate_point(yaw, pitch, roll, 0, 1, 0, &ux, &uy, &uz);
-    rotate_point(yaw, pitch, roll, 0, 0, 1, &fx, &fy, &fz);
+    rotate_point(&rotation, 1, 0, 0, &rx, &ry, &rz);
+    rotate_point(&rotation, 0, 1, 0, &ux, &uy, &uz);
+    rotate_point(&rotation, 0, 0, 1, &fx, &fy, &fz);
     memset(m, 0, 16 * sizeof *m);
     m[0] = rx; m[4] = ry; m[8] = rz;
     m[1] = ux; m[5] = uy; m[9] = uz;
@@ -4344,7 +4360,7 @@ static int clamp_i16(float value)
 static void append_object_vertices(float **buffer, int *count, int *capacity,
                                    const float *source, int vertices,
                                    const MeshLight *light, const uint8_t *facing,
-                                   float yaw, float pitch, float roll,
+                                   const ObjectRotation *rotation,
                                    float ox, float oy, float oz)
 {
     if (!vertices)
@@ -4360,36 +4376,24 @@ static void append_object_vertices(float **buffer, int *count, int *capacity,
         *capacity = next;
     }
     int out = *count;
-    for (int p = 0; p < vertices; p++) {
-        const float *s = source + p * 6;
-        float *v = *buffer + (light ? out + p % 3 : out + p) * 6;
-        rotate_point(yaw, pitch, roll, s[0], s[1], s[2], &v[0], &v[1], &v[2]);
-        v[0] += ox;
-        v[1] += oy;
-        v[2] += oz;
-        memcpy(v + 3, s + 3, 3 * sizeof(float));
-        if (light && light[p].shift) {
-            float nx, ny, nz;
-            rotate_point(yaw, pitch, roll, light[p].nx, light[p].ny, light[p].nz,
-                         &nx, &ny, &nz);
-            float rgb[3];
-            if (mesh_vertex_color(shade_index(clamp_i16(nx), clamp_i16(ny), clamp_i16(nz),
-                                              light[p].shift, light[p].base, light[p].bias),
-                                  rgb)) {
-                v[3] = rgb[0];
-                v[4] = rgb[1];
-                v[5] = rgb[2];
-            }
-        }
-        if (!light || p % 3 != 2)
+    /* Unlit runs can also be lines. All runs with lighting or facing
+     * information consist of complete triangles. Reject hidden ones
+     * before transforming their normals or looking up palette colors. */
+    int step = light ? 3 : 1;
+    for (int p = 0; p < vertices; p += step) {
+        const MeshLight *face = light ? &light[p + 2] : NULL;
+        if (face && face->facing && (!facing || !facing[face->facing - 1]))
             continue;
-        /* The eye is the origin here. A one-sided triangle whose
-         * front points away from it is the hidden side of a wing. */
-        const float *t = *buffer + out * 6;
-        if (light[p].facing) {
-            if (!facing || !facing[light[p].facing - 1])
-                continue;
-        } else if (light[p].sided) {
+        float *t = *buffer + out * 6;
+        for (int k = 0; k < step; k++) {
+            const float *s = source + (p + k) * 6;
+            float *v = t + k * 6;
+            rotate_point(rotation, s[0], s[1], s[2], &v[0], &v[1], &v[2]);
+            v[0] += ox;
+            v[1] += oy;
+            v[2] += oz;
+        }
+        if (face && !face->facing && face->sided) {
             float ux = t[6] - t[0], uy = t[7] - t[1], uz = t[8] - t[2];
             float wx = t[12] - t[0], wy = t[13] - t[1], wz = t[14] - t[2];
             float nx = uy * wz - uz * wy;
@@ -4398,15 +4402,32 @@ static void append_object_vertices(float **buffer, int *count, int *capacity,
             if (nx * t[0] + ny * t[1] + nz * t[2] >= 0.f)
                 continue;
         }
-        out += 3;
+        for (int k = 0; k < step; k++) {
+            float *rgb = t + k * 6 + 3;
+            const MeshLight *l = light ? &light[p + k] : NULL;
+            if (l && l->shift) {
+                int nx = l->nx, ny = l->ny, nz = l->nz;
+                if (rotation) {
+                    float x, y, z;
+                    rotate_point(rotation, nx, ny, nz, &x, &y, &z);
+                    nx = clamp_i16(x);
+                    ny = clamp_i16(y);
+                    nz = clamp_i16(z);
+                }
+                if (mesh_vertex_color(shade_index(nx, ny, nz, l->shift, l->base, l->bias), rgb))
+                    continue;
+            }
+            memcpy(rgb, source + (p + k) * 6 + 3, 3 * sizeof(float));
+        }
+        out += step;
     }
-    *count = light ? out : out + vertices;
+    *count = out;
 }
 
 /* Runs the mesh's facing tests for one placed instance. Entry i is 1
  * when the code that test guards runs, which needs every enclosing
  * test to pass too. The result is valid until the next call. */
-static const uint8_t *facing_tests(const Mesh *mesh, float yaw, float pitch, float roll,
+static const uint8_t *facing_tests(const Mesh *mesh, const ObjectRotation *rotation,
                                    float ox, float oy, float oz)
 {
     static uint8_t *result;
@@ -4424,7 +4445,7 @@ static const uint8_t *facing_tests(const Mesh *mesh, float yaw, float pitch, flo
         const MeshFacing *test = &mesh->facing[i];
         float q[9];
         for (int k = 0; k < 3; k++) {
-            rotate_point(yaw, pitch, roll, test->p[k * 3], test->p[k * 3 + 1],
+            rotate_point(rotation, test->p[k * 3], test->p[k * 3 + 1],
                          test->p[k * 3 + 2], &q[k * 3], &q[k * 3 + 1], &q[k * 3 + 2]);
             q[k * 3] += ox;
             q[k * 3 + 1] += oy;
@@ -4452,7 +4473,7 @@ static const uint8_t *facing_tests(const Mesh *mesh, float yaw, float pitch, flo
  * distance. The eye is the origin, as in append_object_vertices. */
 static void append_strokes(float **buffers, int *counts, int *capacities,
                            const Mesh *mesh, const uint8_t *facing, int decal, float pixel,
-                           float yaw, float pitch, float roll,
+                           const ObjectRotation *rotation,
                            float ox, float oy, float oz)
 {
     for (int i = 0; i < mesh->stroke_count; i++) {
@@ -4460,11 +4481,11 @@ static void append_strokes(float **buffers, int *counts, int *capacities,
         if (stroke->facing && (!facing || !facing[stroke->facing - 1]))
             continue;
         float a[3], b[3], n[3];
-        rotate_point(yaw, pitch, roll, stroke->a[0], stroke->a[1], stroke->a[2],
+        rotate_point(rotation, stroke->a[0], stroke->a[1], stroke->a[2],
                      &a[0], &a[1], &a[2]);
-        rotate_point(yaw, pitch, roll, stroke->b[0], stroke->b[1], stroke->b[2],
+        rotate_point(rotation, stroke->b[0], stroke->b[1], stroke->b[2],
                      &b[0], &b[1], &b[2]);
-        rotate_point(yaw, pitch, roll, stroke->n[0], stroke->n[1], stroke->n[2],
+        rotate_point(rotation, stroke->n[0], stroke->n[1], stroke->n[2],
                      &n[0], &n[1], &n[2]);
         a[0] += ox; a[1] += oy; a[2] += oz;
         b[0] += ox; b[1] += oy; b[2] += oz;
@@ -4557,7 +4578,7 @@ static void append_line_shadow(float **buffer, int *count, int *capacity,
  * x, y, z are world feet. */
 static void append_shadow(float **buffer, int *count, int *capacity,
                           const float *source, int vertices,
-                          float yaw, float pitch, float roll,
+                          const ObjectRotation *rotation,
                           float x, float y, float z)
 {
     if (!vertices)
@@ -4576,7 +4597,7 @@ static void append_shadow(float **buffer, int *count, int *capacity,
         const float *s = source + p * 6;
         float *v = *buffer + (*count + p) * 6;
         float rx, ry, rz;
-        rotate_point(yaw, pitch, roll, s[0], s[1], s[2], &rx, &ry, &rz);
+        rotate_point(rotation, s[0], s[1], s[2], &rx, &ry, &rz);
         v[0] = rx + x;
         v[1] = y + shadow_lift;
         v[2] = rz + z;
@@ -4748,10 +4769,10 @@ static void gl_close(Gl *gl)
 /* Ground decals share one buffer so later placements cover earlier
  * ones, including their strokes. Other surfaces keep their depth ranks. */
 static void append_surfaces(float **verts, int *counts, int *caps, const Mesh *mesh,
-                            int decal, float pixel, float yaw, float pitch, float roll,
+                            int decal, float pixel, const ObjectRotation *rotation,
                             float ox, float oy, float oz)
 {
-    const uint8_t *facing = facing_tests(mesh, yaw, pitch, roll, ox, oy, oz);
+    const uint8_t *facing = facing_tests(mesh, rotation, ox, oy, oz);
     int begin = 0;
     for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++) {
         int n = mesh->rank_verts[rank];
@@ -4760,11 +4781,11 @@ static void append_surfaces(float **verts, int *counts, int *caps, const Mesh *m
             append_object_vertices(&verts[slot], &counts[slot], &caps[slot],
                                    mesh->xyzrgb + begin * 6, n,
                                    mesh->light ? mesh->light + begin : NULL,
-                                   facing, yaw, pitch, roll, ox, oy, oz);
+                                   facing, rotation, ox, oy, oz);
         begin += n;
     }
     append_strokes(verts, counts, caps, mesh, facing, decal, pixel,
-                   yaw, pitch, roll, ox, oy, oz);
+                   rotation, ox, oy, oz);
 }
 
 static struct {
@@ -4820,12 +4841,12 @@ static void prepare_scenery(Gl *gl, const float eye[3], float pixel,
             append_surfaces(decal ? &scenery.decals : scenery.verts,
                             decal ? &scenery.decal_count : scenery.count,
                             decal ? &scenery.decal_cap : scenery.cap,
-                            mesh, decal, pixel, 0, 0, 0, x, y, z);
+                            mesh, decal, pixel, NULL, x, y, z);
         if (!mesh->line_verts)
             continue;
         int n = 0;
         append_object_vertices(&lines, &n, &line_cap, mesh->line_xyzrgb, mesh->line_verts,
-                               NULL, NULL, 0, 0, 0, x, y, z);
+                               NULL, NULL, NULL, x, y, z);
         append_wide_lines(&scenery.lines, &scenery.line_count, &scenery.line_cap,
                           lines, n, pixel, line_half_width(mesh));
     }
@@ -5729,6 +5750,12 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
         unsigned active = FILM_HAS_DEFINITION | FILM_HAS_SHAPE;
         if (!active_shape(shape, flags))
             continue;
+        ObjectRotation angles;
+        const ObjectRotation *rotation = NULL;
+        if (yaw || pitch || roll) {
+            angles = object_rotation(yaw, pitch, roll);
+            rotation = &angles;
+        }
         runtime.object_parameter = objects[i].parameter;
         const Mesh *mesh = mesh_shape_at(shape, runtime);
         if (mesh) {
@@ -5743,19 +5770,19 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
             if (shadow && (mesh->verts || mesh->line_verts)) {
                 island_ground(pose.x, pose.y, pose.z, &gy);
                 append_shadow(&shadow_verts, &shadow_count, &shadow_cap,
-                              mesh->xyzrgb, mesh->verts, yaw, pitch, roll,
+                              mesh->xyzrgb, mesh->verts, rotation,
                               pose.x, gy, pose.z);
             }
             if (eye)
                 continue;
             append_surfaces(obj_verts, obj_count, obj_cap, mesh, 0, pixel,
-                            yaw, pitch, roll, ox, oy, oz);
+                            rotation, ox, oy, oz);
             static float *mesh_lines;
             static int mesh_line_cap;
             int mesh_line_count = 0;
             append_object_vertices(&mesh_lines, &mesh_line_count, &mesh_line_cap,
                                    mesh->line_xyzrgb, mesh->line_verts, NULL, NULL,
-                                   yaw, pitch, roll, ox, oy, oz);
+                                   rotation, ox, oy, oz);
             /* A single-pixel tracer easily disappears between frames. */
             float line_pixel = shape == TRACER_SHAPE ? 2.f * pixel : pixel;
             float half = line_half_width(mesh);
@@ -5776,7 +5803,7 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
             for (int p = 0; p < mesh->billboard_count; p++) {
                 MeshBillboard sprite = mesh->billboards[p];
                 float x, y, z;
-                rotate_point(yaw, pitch, roll, sprite.x, sprite.y, sprite.z, &x, &y, &z);
+                rotate_point(rotation, sprite.x, sprite.y, sprite.z, &x, &y, &z);
                 sprite.x = x + ox;
                 sprite.y = y + oy;
                 sprite.z = z + oz;
@@ -5793,7 +5820,7 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
             for (int p = 0; p < mesh->circle_count; p++) {
                 MeshCircle circle = mesh->circles[p];
                 float x, y, z;
-                rotate_point(yaw, pitch, roll, circle.x, circle.y, circle.z, &x, &y, &z);
+                rotate_point(rotation, circle.x, circle.y, circle.z, &x, &y, &z);
                 circle.x = x + ox;
                 circle.y = y + oy;
                 circle.z = z + oz;
@@ -5811,7 +5838,7 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
         };
         float world[4][3];
         for (int p = 0; p < 4; p++) {
-            rotate_point(yaw, pitch, roll, local[p][0], local[p][1], local[p][2],
+            rotate_point(rotation, local[p][0], local[p][1], local[p][2],
                          &world[p][0], &world[p][1], &world[p][2]);
             world[p][0] += ox;
             world[p][1] += oy;
@@ -6691,7 +6718,7 @@ static void draw_model_alone(const Gl *gl, ModelBuffers *mb, const Mesh *mesh,
     int obj_count[MESH_PAINTER_RANKS] = {0};
     const float pixel = 2.f * tanf(fovy * 0.5f) / (float)(viewport_h > 0 ? viewport_h : 1);
     append_surfaces(mb->obj_verts, obj_count, mb->obj_cap, mesh, 0, pixel,
-                   0, 0, 0, rel[0], rel[1], rel[2]);
+                   NULL, rel[0], rel[1], rel[2]);
     for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++)
         draw_layered(mb->obj_verts[rank], obj_count[rank], model_steps + rank,
                      rank == MESH_PAINTER_RANKS - 1, wire,
@@ -6701,7 +6728,7 @@ static void draw_model_alone(const Gl *gl, ModelBuffers *mb, const Mesh *mesh,
     static int model_line_cap;
     append_object_vertices(&model_line_buf, &model_lines, &model_line_cap,
                            mesh->line_xyzrgb, mesh->line_verts, NULL, NULL,
-                           0, 0, 0, rel[0], rel[1], rel[2]);
+                           NULL, rel[0], rel[1], rel[2]);
     static float *model_line_tris;
     static int model_line_tri_cap;
     int model_tris = 0;
