@@ -1356,8 +1356,8 @@ static ObjectRotation object_rotation(float yaw, float pitch, float roll)
                             cosf(yaw), sinf(yaw)};
 }
 
-static void rotate_point(const ObjectRotation *rotation, float x, float y, float z,
-                         float *ox, float *oy, float *oz)
+SDL_FORCE_INLINE void rotate_point(const ObjectRotation *rotation, float x, float y, float z,
+                                   float *ox, float *oy, float *oz)
 {
     if (!rotation) {
         *ox = x;
@@ -4238,7 +4238,7 @@ static void clear_faces(Faces *faces)
     faces->tinted = false;
 }
 
-static float *next_triangle(Faces *faces, int side)
+SDL_FORCE_INLINE float *next_triangle(Faces *faces, int side)
 {
     int n = faces->count[side];
     if (n + 3 > faces->cap[side]) {
@@ -4253,8 +4253,8 @@ static float *next_triangle(Faces *faces, int side)
     return faces->verts[side] + n * 6;
 }
 
-static int triangle_side(const float *a, const float *b, const float *c,
-                         float ex, float ey, float ez)
+SDL_FORCE_INLINE int triangle_side(const float *a, const float *b, const float *c,
+                                   float ex, float ey, float ez)
 {
     float ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
     float vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
@@ -4377,8 +4377,8 @@ static int clamp_i16(float value)
     return n;
 }
 
-static void place_point(const ObjectRotation *rotation, const float *s, float *v,
-                        float ox, float oy, float oz)
+SDL_FORCE_INLINE void place_point(const ObjectRotation *rotation, const float *s, float *v,
+                                  float ox, float oy, float oz)
 {
     rotate_point(rotation, s[0], s[1], s[2], &v[0], &v[1], &v[2]);
     v[0] += ox;
@@ -4407,9 +4407,9 @@ static int place_lines(float **buffer, int *capacity, const Mesh *mesh,
 
 /* Route triangles straight to their winding batch while their placed
  * coordinates are still in hand. Both eyes use the same batches. */
-static void append_faces(Faces *faces, int wire, const float *source, int vertices,
-                         const MeshLight *light, const uint8_t *facing,
-                         const ObjectRotation *rotation, float ox, float oy, float oz)
+SDL_FORCE_INLINE void append_faces(Faces *faces, int wire, const float *source, int vertices,
+                                   const MeshLight *light, const uint8_t *facing,
+                                   const ObjectRotation *rotation, float ox, float oy, float oz)
 {
     for (int p = 0; p < vertices; p += 3) {
         const MeshLight *face = light ? &light[p + 2] : NULL;
@@ -4436,10 +4436,17 @@ static void append_faces(Faces *faces, int wire, const float *source, int vertic
         memcpy(t, a, sizeof a);
         memcpy(t + 6, b, sizeof b);
         memcpy(t + 12, c, sizeof c);
+        /* Most island triangles use facing tests without shading. */
+        if (!light || (!light[p].shift && !light[p + 1].shift && !light[p + 2].shift)) {
+            memcpy(t + 3, s + 3, 3 * sizeof(float));
+            memcpy(t + 9, s + 9, 3 * sizeof(float));
+            memcpy(t + 15, s + 15, 3 * sizeof(float));
+            continue;
+        }
         for (int k = 0; k < 3; k++) {
             float *rgb = t + k * 6 + 3;
-            const MeshLight *l = light ? &light[p + k] : NULL;
-            if (l && l->shift) {
+            const MeshLight *l = &light[p + k];
+            if (l->shift) {
                 int nx = l->nx, ny = l->ny, nz = l->nz;
                 if (rotation) {
                     float x, y, z;
@@ -4459,8 +4466,8 @@ static void append_faces(Faces *faces, int wire, const float *source, int vertic
 /* Runs the mesh's facing tests for one placed instance. Entry i is 1
  * when the code that test guards runs, which needs every enclosing
  * test to pass too. The result is valid until the next call. */
-static const uint8_t *facing_tests(const Mesh *mesh, const ObjectRotation *rotation,
-                                   float ox, float oy, float oz)
+SDL_FORCE_INLINE const uint8_t *facing_tests(const Mesh *mesh, const ObjectRotation *rotation,
+                                             float ox, float oy, float oz)
 {
     static uint8_t *result;
     static int capacity;
@@ -4475,6 +4482,10 @@ static const uint8_t *facing_tests(const Mesh *mesh, const ObjectRotation *rotat
     }
     for (int i = 0; i < mesh->facing_count; i++) {
         const MeshFacing *test = &mesh->facing[i];
+        if (test->parent && test->parent <= i && !result[test->parent - 1]) {
+            result[i] = 0;
+            continue;
+        }
         float q[9];
         place_point(rotation, test->p, q, ox, oy, oz);
         place_point(rotation, test->p + 3, q + 3, ox, oy, oz);
@@ -4485,10 +4496,7 @@ static const uint8_t *facing_tests(const Mesh *mesh, const ObjectRotation *rotat
         float ny = uz * wx - ux * wz;
         float nz = ux * wy - uy * wx;
         int front = nx * q[0] + ny * q[1] + nz * q[2] < 0.f;
-        int pass = front == test->front;
-        if (test->parent && test->parent <= i)
-            pass = pass && result[test->parent - 1];
-        result[i] = (uint8_t)pass;
+        result[i] = front == test->front;
     }
     return result;
 }
@@ -4793,10 +4801,12 @@ static void gl_close(Gl *gl)
 }
 
 /* Ground decals share one buffer so later placements cover earlier
- * ones, including their strokes. Other surfaces keep their depth ranks. */
-static void append_surfaces(Faces *faces, int wire, const Mesh *mesh,
-                            int decal, float pixel, const ObjectRotation *rotation,
-                            float ox, float oy, float oz)
+ * ones, including their strokes. Other surfaces keep their depth ranks.
+ * Inline the placement loop so the compiler can remove all rotation
+ * math from the scenery path, where rotation is always NULL. */
+SDL_FORCE_INLINE void append_surfaces(Faces *faces, int wire, const Mesh *mesh,
+                                      int decal, float pixel, const ObjectRotation *rotation,
+                                      float ox, float oy, float oz)
 {
     const uint8_t *facing = facing_tests(mesh, rotation, ox, oy, oz);
     int begin = 0;
