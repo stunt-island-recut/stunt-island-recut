@@ -1,0 +1,273 @@
+{
+  "title": "The Fowl Guy",
+  "origin": [70550, 127300],
+  "time": "14:10",
+  "length": 103,
+  "step": 0.1,
+  "steps": [[12, 0.04], [18.4, 0.1], [31, 0.04], [34, 0.1], [45, 0.04], [49, 0.1],
+            [70, 0.04], [74, 0.1], [77, 0.04], [87, 0.1], [94, 0.04], [100, 0.1]],
+  "fade": [[0, 0], [1.1, 1], [101.8, 1], [102.9, 0]],
+  "titles": [
+    [7.2, "THE FOWL GUY", ""], [12, null],
+    [24.6, "Starring", "LEE MALLARDS"], [28, null],
+    [36.6, "", "DOUGLAS BOAR"], [40, null],
+    [57.8, "", "FEATHER THOMAS"], [61.4, null],
+    [87.4, "And", "MARKER POST"], [90, null]
+  ],
+  "propeller": ["pitts", "chopper", "buzz", "rescue"],
+  "objects": {
+    "downtown": {
+      "shape": "VEHICLES:Pickup Truck", "shadow": true, "heading": 90, "show": [[0, 4.2]],
+      "path": [[0, 61000, -28980, 0], [4.2, 61336, -28980, 0]]
+    },
+    "rider": {"shape": "ACTORS:Duck", "relative": "downtown", "at": [0, 3, 6.6], "heading": 90, "show": [[0, 4.2]]},
+    "patrol": {"shape": "VEHICLES:Police Car", "relative": "downtown", "at": [-18, -56, 0], "heading": 90, "shadow": true, "show": [[0, 4.2]]},
+    "palm1": {"shape": "ACTORS:Palm Tree", "at": [61090, -28942, 0], "shadow": true, "show": [[0, 4.2]]},
+    "palm2": {"shape": "ACTORS:Palm Tree", "at": [61170, -28942, 0], "shadow": true, "show": [[0, 4.2]]},
+    "palm3": {"shape": "ACTORS:Palm Tree", "at": [61250, -28942, 0], "shadow": true, "show": [[0, 4.2]]},
+    "palm4": {"shape": "ACTORS:Palm Tree", "at": [61330, -28942, 0], "shadow": true, "show": [[0, 4.2]]},
+    "dolly": {"camera": true, "relative": "downtown", "path": [[0, 12, 50, 5], [2, 25, 16, 3], [4.2, 28, -24, 8]], "look": "downtown", "aim": [0, 0, 4]},
+
+    "flyover": {"shape": "STRUCTUR:Frwy. Overpass #1", "at": [0, -600, 0], "shadow": true, "show": [[4.2, 7.2]]},
+    "west": {"shape": "STRUCTUR:Frwy. Overpass #1", "at": [-106.6, -600, 0], "show": [[4.2, 7.2]]},
+    "east": {"shape": "STRUCTUR:Frwy. Overpass #1", "at": [106.6, -600, 0], "show": [[4.2, 7.2]]},
+    "wrongWay": {"shape": "VEHICLES:Police Car", "path": [[4.2, -105, -600, 46.9], [7.2, 105, -600, 46.9]], "heading": 90, "shadow": true, "show": [[4.2, 7.2]]},
+    "underpass": {"shape": "VEHICLES:Pickup Truck", "path": [[4.2, 3, -735, 0], [7.2, 3, -465, 0]], "shadow": true, "show": [[4.2, 7.2]]},
+    "junction": {"camera": true, "path": [[4.2, 84, -678, 74], [7.2, 46, -675, 34]], "look": [0, -600, 24]},
+    "spin": {"camera": true, "path": [[7.2, 61300, -29000, 5400], [12, 61300, -29000, 1050]], "pitch": -90, "roll": [[7.2, -35], [8.8, 75], [10.4, 185], [12, 295]]},
+
+    "pickup": {
+      "shape": "VEHICLES:Pickup Truck", "shadow": true, "ground": false, "show": [[12, 23]],
+      "path": [[12, 3, -336, 3.3], [15.2, 3, -80, 3.3], [15.4, 3, -64, 4.5],
+               [15.8, 3, -32, 12.2], [16.2, 3, 0, 14.8], [16.6, 3, 32, 12.2],
+               [17, 3, 64, 4.5], [17.2, 3, 80, 3.3], [23, 3, 544, 3.3]],
+      "pitch": [[15.2, 0], [15.5, 14], [16.2, 3], [16.9, -10], [17.1, 0], [17.24, 2], [17.4, 0]]
+    },
+    "lee": {
+      "shape": "ACTORS:Duck", "relative": "pickup", "shadow": true, "show": [[12, 23]],
+      "path": [[15.2, 0, 3, 3.3], [15.5, 0, 2.1, 3.94], [16.2, 0, 2.8, 3.45], [16.9, 0, 3.6, 2.72],
+               [17.1, 0, 3, 3.3], [17.36, 0, 3, 4.5], [17.62, 0, 3, 3.3], [23, 0, 3, 3.3]],
+      "heading": [[19, 0], [19.4, -26], [20.4, -26], [20.8, 32], [21.8, 32], [22.1, 8]],
+      "pitch": [[15.2, 0], [15.5, 14], [16.9, -10], [17.1, 0], [21, 0], [21.2, 12], [21.4, 0]]
+    },
+    "block": {"shape": "VEHICLES:Police Car", "at": [0, 0, 0], "heading": 95, "shadow": true, "show": [[12, 23]]},
+    "barrier": {"shape": "STRUCTUR:Frwy. Barrier", "at": [0, -9, 0], "shadow": true, "show": [[12, 23]]},
+    "route": {"shape": "MARKERS:Route 66 Sign", "at": [17, -100, 0], "shadow": true, "show": [[12, 23]]},
+    "pole1": {"shape": "MISCELLA:Phone Pole #1", "at": [-24, -120, 0], "show": [[12, 23]]},
+    "pole2": {"shape": "MISCELLA:Phone Pole #1", "at": [-24, 40, 0], "show": [[12, 23]]},
+    "pole3": {"shape": "MISCELLA:Phone Pole #1", "at": [-24, 200, 0], "show": [[12, 23]]},
+    "fire": {"camera": true, "relative": "pickup", "at": [12, 39, 3], "look": "pickup", "aim": [0, 0, 1]},
+    "wheel": {"camera": true, "relative": "pickup", "at": [-6, -6, -1.5], "heading": -5, "pitch": 4},
+    "leap": {"camera": true, "at": [51, 15, 3], "look": "pickup", "zoom": [[15.4, 1.6], [16.2, 1], [17.4, 2.2]]},
+    "grille": {"camera": true, "relative": "pickup", "path": [[17.4, -13, 30, 0], [19, -6, 22, 6]], "look": "pickup", "aim": [0, 0, 1]},
+    "star": {"camera": true, "relative": "pickup", "path": [[19, 6, 8, 5.1], [23, 2.3, 5.4, 4.2]], "look": "lee", "aim": [0, 0, 0.5]},
+
+    "freight": {"shape": "VEHICLES:Box Car #1", "path": [[23, 0, 800, 0], [28, 0, 1150, 0]], "shadow": true, "show": [[23, 28]]},
+    "engine": {"shape": "VEHICLES:Amtrak Head", "relative": "freight", "at": [0, 45, 0], "shadow": true, "show": [[23, 28]]},
+    "boxcar": {"shape": "VEHICLES:Box Car #2", "relative": "freight", "at": [0, -43, 0], "shadow": true, "show": [[23, 28]]},
+    "trainDuck": {
+      "shape": "ACTORS:Duck", "relative": "freight", "shadow": true, "show": [[23, 28]],
+      "path": [[23, 0, 8, 13.5], [24.4, 0, 8, 13.5], [25, 0, 6, 19.5], [25.6, 0, 4, 13.5], [28, 0, 4, 13.5]],
+      "pitch": [[24.4, 0], [24.8, 25], [25.4, -21], [25.6, 0]], "heading": [[26, 0], [26.4, 65]]
+    },
+    "obstacle": {"shape": "MISCELLA:Haybail", "relative": "freight", "path": [[23, 0, 19, 13.5], [24, 0, 19, 13.5], [25, 0, 6, 13.5], [26.4, 0, -18, 13.5], [27, 0, -18, 13.5]], "shadow": true, "show": [[23, 28]]},
+    "freightWide": {"camera": true, "relative": "freight", "path": [[23, 55, 74, 36], [24.4, 22, 24, 19]], "look": "freight", "aim": [0, 12, 12]},
+    "roof": {"camera": true, "relative": "trainDuck", "path": [[24.4, 11, 3, 2], [25.6, 8, 3, 1.2], [28, 3, 4, 0.8]], "look": "trainDuck", "aim": [0, 0, -0.75]},
+
+    "studio": {"shape": "STRUCTUR:Studio Tower", "at": [62300, -28800, 0], "shadow": true, "show": [[28, 31]]},
+    "lot": {"shape": "STRUCTUR:Soundstage #1", "at": [62400, -28930, 0], "shadow": true, "show": [[28, 31]]},
+    "hollywood": {"camera": true, "path": [[28, 62600, -28400, 290], [31, 62280, -28690, 60]], "look": "studio", "aim": [0, 0, 54]},
+    "wreck": {
+      "shape": "VEHICLES:Police Car", "ground": false, "shadow": true, "show": [[31, 34]],
+      "path": [[31, 0, -64, 2.9], [31.6, 0, -16, 2.9], [32, 7, 14, 14], [32.5, 16, 47, 21],
+               [33, 25, 76, 19], [33.6, 36, 104, 7], [34, 41, 118, 5]],
+      "roll": [[31.6, 0], [32, 80], [32.6, 220], [33.2, 360], [33.7, 460], [34, 520]],
+      "heading": [[31.6, 0], [32.6, 47], [34, 128]]
+    },
+    "tumble": {"camera": true, "path": [[31, 36, 24, 4], [34, 92, 81, 6]], "look": "wreck", "zoom": [[31, 2.4], [32, 1], [34, 1.4]]},
+
+    "barn": {"shape": "STRUCTUR:Farm Warehouse", "at": [225, 175, 0], "heading": 90, "shadow": true, "show": [[34, 43], [94, 103]]},
+    "silo": {"shape": "STRUCTUR:Silo", "at": [255, 175, 0], "shadow": true, "show": [[34, 43], [94, 103]]},
+    "stack": {"shape": "MISCELLA:Haystack", "at": [189, 193, 0], "shadow": true, "show": [[34, 43], [94, 103]]},
+    "douglas": {
+      "shape": "ACTORS:Pig #2", "ground": false, "shadow": true, "show": [[34, 43]],
+      "path": [[34, 210, 210, 3.6], [36, 210, 210, 3.6], [36.6, 210, 210, 9.6],
+               [37.6, 210, 210, 44], [39, 210, 210, 132], [41, 210, 210, 317], [43, 210, 210, 570]],
+      "heading": [[36, 0], [37.5, 18], [39, -15], [40, 0], [41, 70], [42, 200], [43, 340]]
+    },
+    "leftJet": {"shape": "MILITARY:Exper. Missile", "relative": "douglas", "at": [-1.9, -1, 5.6], "ground": false, "pitch": 90, "show": [[34, 43]]},
+    "rightJet": {"shape": "MILITARY:Exper. Missile", "relative": "douglas", "at": [1.9, -1, 5.6], "ground": false, "pitch": 90, "show": [[34, 43]]},
+    "pen": {"camera": true, "path": [[34, 217, 221, 5], [36, 221, 230, 4], [37, 223, 236, 6]], "look": "douglas", "aim": [0, 0, -1]},
+    "launch": {"camera": true, "relative": "douglas", "path": [[37, 7, 25, 0], [40, 10, 15, -3]], "look": "douglas", "aim": [0, 0, -4]},
+    "jetpack": {"camera": true, "relative": "douglas", "path": [[40, 6, 16, 5], [41.4, 4, 13, 3], [43, 7, 20, 33]], "look": "douglas", "aim": [0, 0, -1]},
+
+    "pitts": {
+      "shape": "PLANES:Pitts Special", "ground": false, "show": [[43, 49]], "shadow": true,
+      "path": [[43, 60900, -29000, 905], [45.4, 60900, -28616, 905], [45.6, 60900, -28584, 905], [45.8, 60900, -28552, 905], [47, 60930, -28365, 884], [49, 61100, -28150, 802]],
+      "heading": "path", "pitch": "path", "roll": [[45.6, 0], [46.1, 70], [46.8, 201], [47.5, 328], [48.2, 398], [49, 410]]
+    },
+    "wingDuck": {
+      "shape": "ACTORS:Duck", "ground": false, "show": [[43, 49]],
+      "path": [[43, 60895, -28996, 908.8], [45.4, 60895, -28612, 908.8], [45.6, 60895, -28580, 908.8],
+               [45.8, 60897, -28548, 914.8], [46, 60900, -28516, 919.6],
+               [46.6, 60909, -28430, 926.8], [47.6, 60918, -28306, 912.8], [49, 60925, -28186, 839.4]],
+      "pitch": [[45.6, 0], [46.3, -95], [47, -235], [47.7, -370], [48.4, -510], [49, -600]]
+    },
+    "wings": {"camera": true, "relative": "pitts", "path": [[43, -24, 33, 12], [44.8, -11, 12, 9]], "look": "wingDuck", "aim": [0, 0, -1]},
+    "wingtip": {"camera": true, "relative": "wingDuck", "path": [[44.8, -3, 3, 1.5], [45.4, -3, 3, 1.5], [45.6, -4, 3, 2], [46.8, -17, -8, 12]], "look": "wingDuck"},
+    "spinout": {"camera": true, "relative": "wingDuck", "path": [[46.8, -18, -23, 7], [49, -2.6, -2.8, -1]], "look": "wingDuck", "roll": [[46.8, 0], [47.9, 105], [49, 205]]},
+
+    "saloon": {"shape": "STRUCTUR:Saloon", "at": [-215, 54, 0], "heading": 180, "shadow": true, "show": [[49, 55]]},
+    "bar": {"shape": "MARKERS:Bar Sign", "at": [-202, 44, 0], "show": [[49, 55]]},
+    "cactus": {"shape": "ACTORS:Cactus #1", "at": [-226, 31, 0], "show": [[49, 55]]},
+    "bull": {
+      "shape": "MISCELLA:Mechanical Bull", "at": [-215, 30, 0], "shadow": true, "show": [[49, 55]],
+      "heading": [[49, 180], [50, 120], [51, 255], [51.8, 115], [52.4, 240], [53, 120], [54, 250]]
+    },
+    "cowboy": {
+      "shape": "ACTORS:Duck", "relative": "bull", "shadow": true, "show": [[49, 55]],
+      "path": [[49, 0, 0, 4], [50, 0, 0, 4], [50.3, 0, 0, 5.2], [50.6, 0, 0, 4],
+               [51, 0, 0, 6], [51.4, 0, 0, 4.2], [51.8, 0, 0, 7], [52.2, 0, 0, 4], [53.2, 0, 0, 21], [54.2, 0, 0, 4]],
+      "heading": [[49, 180], [50, 120], [51, 255], [51.8, 115], [52.4, 240], [53, 120]],
+      "pitch": [[52.2, 0], [52.7, 95], [53.2, 180], [53.7, 280], [54.2, 360]]
+    },
+    "critic": {"shape": "ACTORS:Cow #2", "at": [-203, 29, 0], "heading": 250, "shadow": true, "show": [[49, 55]]},
+    "rodeo": {"camera": true, "path": [[49, -228, 5, 6], [50.5, -221, 20, 4], [52.8, -211, 20, 7]], "look": "bull", "aim": [0, 0, 4.3]},
+    "reaction": {"camera": true, "path": [[52.8, -211, 22, 4], [55, -210, 24, 5]], "look": "critic", "aim": [-4, -1, 2.7]},
+
+    "pool": {"shape": "STRUCTUR:Pool #2", "at": [400, 0, 0.2], "show": [[55, 62]]},
+    "shade": {"shape": "ACTORS:Palm Tree", "at": [444, -20, 0], "shadow": true, "show": [[55, 62]]},
+    "shade2": {"shape": "ACTORS:Palm Tree", "at": [363, -28, 0], "shadow": true, "show": [[55, 62]]},
+    "radio": {"shape": "MISCELLA:Boom Box", "at": [418, -3, 0.4], "heading": -20, "shadow": true, "show": [[55, 62]]},
+    "feather": {
+      "shape": "ACTORS:Duck", "show": [[55, 62]],
+      "path": [[55, 394, -6, 0.3], [58, 396, 0, 0.3], [60, 395, 4, 0.3], [62, 392, 6, 0.3]],
+      "heading": [[55, 35], [58, 0], [59, -35], [60, 40], [61, 58], [62, -60]]
+    },
+    "resort": {"camera": true, "path": [[55, 418, 99, 47], [57.6, 402, 24, 10]], "look": "feather"},
+    "glamour": {"camera": true, "relative": "feather", "path": [[57.6, 6, 7, 1.7], [60, 3, 4, 0.9], [62, 3.2, 3.4, 0.7]], "look": "feather", "aim": [0, 0, -0.5]},
+
+    "chopper": {
+      "shape": "MILITARY:Helicopter", "ground": false, "show": [[62, 68]],
+      "path": [[62, 60500, -31800, 640], [68, 60500, -31200, 540]]
+    },
+    "double": {
+      "shape": "ACTORS:Hanging Guy", "relative": "chopper", "ground": false, "show": [[62, 68]],
+      "at": [0, 0, -13], "heading": 90
+    },
+    "skids": {"camera": true, "relative": "chopper", "path": [[62, 14, 0, -14], [64, 18, 8, -11], [66.4, 57, 19, -10], [68, 105, -55, 25]], "look": "double", "aim": [0, 0, 2]},
+
+    "coupe": {
+      "shape": "VEHICLES:Porsche", "ground": false, "shadow": true, "show": [[68, 74]],
+      "path": [[68, 3, -300, 2.5], [70, 3, -100, 2.5], [70.94, 3, -11, 2.5],
+               [71.3, 10, -16, 11], [72, 26, -24, 17], [72.8, 44, -33, 5], [73.1, 50, -37, 3], [74, 62, -45, 2.5]],
+      "pitch": [[70.94, 0], [71.5, 95], [72.1, 225], [72.8, 345], [73, 368], [73.3, 360]],
+      "heading": [[70.94, 0], [72, 48], [74, 116]]
+    },
+    "diesel": {"shape": "VEHICLES:Amtrak Head", "heading": 90, "path": [[68, -162, 0, 0], [74, 162, 0, 0]], "shadow": true, "show": [[68, 74]]},
+    "goods1": {"shape": "VEHICLES:Box Car #3", "relative": "diesel", "at": [0, -45, 0], "heading": 90, "shadow": true, "show": [[68, 74]]},
+    "goods2": {"shape": "VEHICLES:Box Car #4", "relative": "diesel", "at": [0, -88, 0], "heading": 90, "shadow": true, "show": [[68, 74]]},
+    "goods3": {"shape": "VEHICLES:Box Car #5", "relative": "diesel", "at": [0, -131, 0], "heading": 90, "shadow": true, "show": [[68, 74]]},
+    "signal": {"shape": "MISCELLA:Signal #1", "at": [17, -15, 0], "show": [[68, 74]]},
+    "approach": {"camera": true, "relative": "coupe", "at": [-6, -29, 10], "look": [0, 0, -8]},
+    "crossing": {"camera": true, "at": [-48, -42, 4], "look": [[70, [0, -10, 4]], [71, "coupe"]], "blend": 0.4, "zoom": [[70, 1.25], [71.6, 1.1], [74, 2.4]]},
+
+    "hayTruck": {"shape": "VEHICLES:Hay Truck", "shadow": true, "path": [[74, 3, -192, 0], [81, 3, 144, 0]], "show": [[74, 81]]},
+    "buzz": {
+      "shape": "PLANES:Curtis Jenny", "shadow": true, "ground": false, "show": [[74, 81]],
+      "path": [[74, -22, -560, 78], [76, -6, -280, 28], [78, 3, 0, 15], [79, 10, 140, 27], [81, 142, 380, 110]],
+      "heading": "path", "pitch": "path", "roll": [[74, -12], [76, 2], [78, 0], [79, 28], [81, 55]]
+    },
+    "bale1": {"shape": "MISCELLA:Haybail", "shadow": true, "show": [[74, 81]],
+              "path": [[74, 1, -199, 11], [78, 1, -7, 11], [78.7, -7, 14, 17], [79.7, -19, 36, 0], [80, -23, 41, 2], [80.4, -26, 47, 0], [81, -28, 52, 0]],
+              "pitch": [[78, 0], [78.8, 110], [79.8, 256], [80.5, 360]]},
+    "bale2": {"shape": "MISCELLA:Haybail", "shadow": true, "show": [[74, 81]],
+              "path": [[74, 5.2, -199, 11], [78, 5.2, -7, 11], [78.8, 16, 19, 21], [79.9, 29, 48, 0], [80.3, 32, 54, 2], [80.7, 34, 57, 0], [81, 35, 58, 0]],
+              "roll": [[78, 0], [78.8, 110], [79.8, 256], [80.5, 360]]},
+    "pursuit": {"camera": true, "relative": "buzz", "at": [10, -29, 9], "look": "buzz", "aim": [0, 14, -3]},
+    "crop": {"camera": true, "relative": "hayTruck", "path": [[76.6, 16, 43, 6], [78.4, 31, 31, 7]], "look": "hayTruck", "aim": [0, 0, 11]},
+    "loose": {"camera": true, "at": [41, 69, 3], "look": "bale2", "zoom": [[78.4, 2.5], [80, 1]]},
+
+    "bridge": {"shape": "STRUCTUR:Suspens. Bridge", "at": [29450, -27300, -20], "shadow": true, "show": [[81, 84]]},
+    "north": {"shape": "STRUCTUR:Suspens. Bridge", "at": [29450, -27127.6, -20], "show": [[81, 84]]},
+    "south": {"shape": "STRUCTUR:Suspens. Bridge", "at": [29450, -27472.4, -20], "show": [[81, 84]]},
+    "plunge": {
+      "shape": "VEHICLES:Police Car", "ground": false, "shadow": true, "show": [[81, 83.6]],
+      "path": [[81, 29450, -27380, 51.9], [81.6, 29454, -27344, 51.9], [82, 29469, -27324, 54],
+               [82.6, 29496, -27299, 49], [83.2, 29523, -27274, 24], [83.6, 29541, -27257, -3]],
+      "heading": [[81, 0], [82, 48], [83.6, 65]], "pitch": [[82, 0], [82.3, 12], [83.6, -55]],
+      "roll": [[82, 0], [83, 55], [83.6, 120]]
+    },
+    "bay": {"camera": true, "at": [29564, -27360, 56], "look": "plunge", "zoom": 1.6},
+
+    "encore": {
+      "shape": "VEHICLES:Pickup Truck", "ground": false, "shadow": true, "show": [[84, 90]],
+      "path": [[84, 3, -75, 3.3], [84.3, 3, -60, 4.8], [84.9, 3, -30, 15.6], [85.5, 3, 0, 19.2],
+               [86.1, 3, 30, 15.6], [86.7, 3, 60, 4.8], [86.9, 3, 70, 3.3], [90, 3, 225, 3.3]],
+      "pitch": [[84, 0], [84.4, 17], [85.5, 4], [86.6, -11], [86.9, 0]]
+    },
+    "roadblock1": {"shape": "VEHICLES:Police Car", "at": [3, -12, 0], "heading": 73, "shadow": true, "show": [[84, 90]]},
+    "roadblock2": {"shape": "VEHICLES:Police Car", "at": [2, 0, 0], "heading": 95, "shadow": true, "show": [[84, 90]]},
+    "roadblock3": {"shape": "VEHICLES:Police Car", "at": [1, 12, 0], "heading": 88, "shadow": true, "show": [[84, 90]]},
+    "mark": {"shape": "MARKERS:Stop Sign", "at": [16, 164, 0], "heading": 180, "shadow": true, "show": [[84, 90]]},
+    "slowMotion": {"camera": true, "path": [[84, -20, 40, 4], [85.5, -37, 23, 2], [87, -32, 0, 4]], "look": "encore", "zoom": [[84, 3], [85.4, 1], [87, 2]]},
+    "guest": {"camera": true, "path": [[87, 12, 130, 7], [88.8, 16, 153, 9], [90, 16, 154, 9]], "look": "mark", "aim": [0, 0, 8]},
+
+    "rescue": {"shape": "MILITARY:Helicopter", "ground": false, "path": [[90, 210.3, -263, 394.7], [94, 210.3, -23, 394.7], [94.4, 209, 1, 395], [95, 197, 37, 402], [99, 48, 277, 470]], "show": [[90, 99]]},
+    "fallGuy": {
+      "shape": "ACTORS:Duck", "ground": false, "shadow": true, "show": [[90, 103]],
+      "path": [[90, 213, -249, 397], [94, 213, -9, 397], [94.4, 213, 15, 397], [95.4, 213, 71, 381],
+               [96.4, 213, 119, 333], [97.4, 213, 159, 253], [98.4, 213, 191, 141],
+               [99.2, 213, 210.8, 28.36], [99.36, 213, 214.2, 3.36], [99.4, 213, 214.6, 1.8],
+               [99.46, 213, 214.7, 2.1], [99.7, 213, 214.8, 3.1], [100.1, 213, 214.9, 2.5], [100.7, 213, 215, 2.8], [101.4, 213, 215, 2.6], [103, 213, 215, 2.7]],
+      "pitch": [[94.4, 0], [95.4, -120], [96.4, -250], [97.4, -360], [98.4, -480], [99.2, -620], [99.4, -700], [99.7, -735], [100.1, -720]],
+      "heading": [[92, 0], [92.4, 42], [93, 42], [93.6, 0], [99.4, 0], [100, 52], [100.8, 52], [101.1, -35], [101.7, -35], [102, 30]]
+    },
+    "bath": {"shape": "MISCELLA:Trough", "at": [213, 215, 0], "shadow": true, "show": [[90, 103]]},
+    "owner": {"shape": "ACTORS:Cow #2", "at": [206, 214, 0], "heading": 84, "shadow": true, "show": [[90, 103]]},
+    "flight": {"camera": true, "relative": "rescue", "path": [[90, 54, 32, 3], [92, 12, 26, 7]], "look": "rescue", "aim": [0, 6, 2]},
+    "nose": {"camera": true, "relative": "rescue", "path": [[92, 10, 19, 5], [94, 6, 16, 3], [94.4, 8, 18, 3], [95.1, 30, 25, -5]], "look": "fallGuy"},
+    "drop": {"camera": true, "relative": "fallGuy", "path": [[95.1, 4, 5, -3], [96.8, 4, 6, 0], [98.4, 2, 2, 9]], "look": "fallGuy", "roll": [[95.1, 8], [96.6, -52], [98.4, 10]]},
+    "target": {"camera": true, "relative": "fallGuy", "at": [0, 0, -2], "look": [213, 215, 2.6]},
+    "splash": {"camera": true, "path": [[99.26, 215.7, 219, 4.6], [100.7, 215.7, 219, 4.6], [102.8, 214, 228, 7]], "look": [[99.26, [213, 215, 3]], [100.7, [210, 215, 2.6]]], "blend": 2}
+  },
+  "cuts": [
+    [0, "dolly"], [4.2, "junction"], [7.2, "spin"], [12, "fire"], [14, "wheel"],
+    [15.4, "leap"], [17.4, "grille"], [19, "star"], [23, "freightWide"], [24.4, "roof"],
+    [28, "hollywood"], [31, "tumble"], [34, "pen"], [37, "launch"], [40, "jetpack"],
+    [43, "wings"], [44.8, "wingtip"], [46.8, "spinout"], [49, "rodeo"], [52.8, "reaction"],
+    [55, "resort"], [57.6, "glamour"], [62, "skids"], [68, "approach"], [70.32, "crossing"],
+    [74, "pursuit"], [76.6, "crop"], [78.4, "loose"], [81, "bay"], [84, "slowMotion"],
+    [87, "guest"], [90, "flight"], [92, "nose"], [95.1, "drop"], [98.4, "target"], [99.26, "splash"]
+  ],
+  "sounds": [
+    [0, "MUSIC1:Country", {"channel": 2}],
+    [0.8, "SNDFX1:Passing Truck #2", {"volume": 11}], [4.2, "SNDFX2:Police Siren", {"volume": 7}], [7.2, "SNDFX1:Busy Freeway", {"volume": 7}],
+    [12, "SNDFX2:Explosion - Big", {"volume": 7}], [14, "SNDFX2:Tires", {"volume": 11}], [15.4, "SNDFX2:High Swoosh", {"volume": 11}],
+    [17.1, "SNDFX1:Car Skid"], [20.8, "SNDFX1:Ducks"], [23, "SNDFX1:Train", {"volume": 7}], [24.5, "SNDFX2:Cartoon Spring #1", {"volume": 11}],
+    [26.3, "MUSIC1:Chase #1", {"channel": 2}],
+    [28, "COMMNSND:And Action!", {"volume": 11}], [31.6, "SNDFX1:Explosion #03", {"volume": 7}], [33.7, "SNDFX1:Crash #2", {"volume": 7}],
+    [34.4, "SNDFX2:Pigs", {"volume": 11}], [36, "SNDFX2:Rocket Launch", {"volume": 11}], [41, "SNDFX2:Wind #2", {"volume": 11}],
+    [43, "SNDFX2:Prop Fly-by #1", {"volume": 11}], [45.6, "SNDFX2:Falling Man", {"volume": 11}],
+    [47.8, "MUSIC1:Action #3", {"channel": 2}],
+    [49, "SNDFX1:Horses", {"volume": 11}], [50.3, "SNDFX2:Cartoon Bounce #1", {"volume": 11}], [51.4, "SNDFX2:Cartoon Bounce #2", {"volume": 7}],
+    [52.2, "SNDFX2:Cartoon Spring #2", {"volume": 7}], [52.9, "SNDFX1:Cows", {"volume": 11}], [55, "SNDFX2:Water Sounds", {"volume": 11}],
+    [59.3, "SNDFX1:Ducks"], [62, "SNDFX1:Helicopter #1", {"loop": true, "volume": 7}],
+    [68, "SNDFX1:Car Skid"], [69.7, "SNDFX2:Train #3", {"volume": 7}], [70.94, "SNDFX1:Crash #3", {"volume": 7}], [71.6, "SNDFX1:Explosion #02", {"volume": 7}],
+    [73.5, "MUSIC1:Country", {"channel": 2}],
+    [74, "SNDFX2:Prop", {"volume": 11}], [77.6, "SNDFX1:Prop-engine Fly-by", {"volume": 7}], [79.9, "SNDFX2:Thud #1", {"volume": 11}],
+    [81, "SNDFX2:Police Siren", {"volume": 11}], [82.1, "SNDFX2:Falling Objects", {"volume": 11}], [83.54, "SNDFX2:Cartoon Splash", {"volume": 11}],
+    [84, "SNDFX1:Truck", {"volume": 7}], [85, "SNDFX2:High Swoosh", {"volume": 11}], [86.9, "SNDFX2:Carskid", {"volume": 11}], [88.5, "SNDFX1:Passing Truck #2", {"volume": 11}],
+    [90, "SNDFX1:Helicopter #2", {"loop": true, "volume": 7}], [94.4, "SNDFX2:Cartoon Slip", {"volume": 11}],
+    [95.1, "SNDFX2:Falling Objects", {"volume": 11}], [98.4, "SNDFX2:Wind #2", {"volume": 11}], [99.36, "SNDFX2:Cartoon Splash"],
+    [100.1, "SNDFX1:Ducks"], [101.5, "SNDFX1:Cows"]
+  ],
+  "explosions": [
+    {"t": 12, "at": [-9, -302, 9], "shape": "0x0107", "duration": 1},
+    {"t": 12.4, "at": [15, -258, 12], "shape": "0x0107", "duration": 1.3},
+    {"t": 31.6, "at": [-3, -18, 4], "shape": "0x0106", "duration": 1.2},
+    {"t": 36, "at": [210, 209, 0], "shape": "0x0105", "duration": 0.8},
+    {"t": 71, "at": [4, -7, 6], "shape": "0x0106", "duration": 1.2},
+    {"t": 71.6, "at": [22, -7, 10], "shape": "0x0107", "duration": 1.4}
+  ]
+}

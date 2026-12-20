@@ -7,6 +7,17 @@ Each film pairs an editable JSON script with a playable Stunt Island film.
 | [Cropduster](CROPDUST.FLM) | The cropduster chase in *North by Northwest* (1959) | Opus 5.5 | [cropdust.json](cropdust.json) |
 | [Needle's Eye](ASTRA63.FLM) | *North by Northwest* (1959), reimagined as a flight between two drifting balloons | GPT-6 (Codex) | [cropduster-astra63.json](cropduster-astra63.json) |
 | [The Last Span](TRESTLE.FLM) | The burning bridge stunt in Buster Keaton and Clyde Bruckman's *The General* (1926) | GPT-6 (Codex) | [TRESTLE.json](TRESTLE.json) |
+| [The Fowl Guy](FOWLGUY.FLM) | The opening credits of *The Fall Guy* (1982) | — | [FOWLGUY.json](FOWLGUY.json) |
+
+## The Fowl Guy
+
+Lee Mallards does his own stunts. He rides a pickup through a roadblock,
+walks the wing of a Pitts Special and takes a five-second fall from a
+helicopter. Douglas Boar gets a jetpack. Marker Post gets one line.
+
+The 103-second parody follows the timing of the TV intro. The game's
+country tune opens and closes the montage. Music plays on channel 2
+so the sirens, explosions and quacks on channel 1 can play over it.
 
 ## The Last Span
 
