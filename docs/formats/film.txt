@@ -83,17 +83,19 @@ The step routine reads command bytes until 0xFF.
             Bit 4: three u16 angles, full turn = 65536.
             Bit 5 (0x20): one u16 model parameter (selector 0x16 in
             res.txt). The game interpolates it into object word +0x16.
-            The game keeps two copies and interpolates between them for
-            the ticks inside dt. A part this packet omits stays at the
-            previous packet's value, and the next packet that includes
-            it interpolates from that held value. The model parameter
+            The game keeps the last two keyframes of each slot and
+            interpolates from one to the other during the ticks inside
+            dt. A keyframe replaces the older one. A packet that omits
+            the slot changes neither, so the slot repeats its last move.
+            To hold a pose, key it twice. The model parameter
             does not wrap, so a turn that passes 65535 needs a key of
             65535 and one of 0 on the same tick. A tracking camera and
             a spinning prop key angles every packet and position only
             in the definition.
 
 0x80–0x8F   One u16 written into channel (byte & 15) of the pose
-            snapshot (the same double buffer as a keyframe).
+            snapshot. Each packet first copies the previous snapshot,
+            so an omitted channel holds its value.
 0xA0–0xAF   One u16 written straight into channel (byte & 15).
             Sixteen channels. They are not object positions. The
             renderer reads channel N as the zoom of camera N for
@@ -144,7 +146,9 @@ The step routine reads command bytes until 0xFF.
             wins. A reverse scan skips the three bytes. After the
             frame 64c4 plays each pending id through 9fcb, only
             while the film rate word is 0x100.
-0x9A        Unused. The player executes int3.
+0x9A        Unused. The player executes int3 in an endless loop,
+            as for 0x9D-0x9F and 0xB0-0xFE. A hang during playback
+            means that it lost its place in the packets.
 
 Positions use the same units as a .SET prop. A horizontal dword is
 16.16 fixed point: feet = value / 6553.6 + 100000. Altitude is
@@ -358,3 +362,25 @@ be repeated. With no DISPLAY, stunt-film asks SDL for its offscreen
 driver and Mesa's llvmpipe. If that driver cannot create a GL context,
 it runs itself again under xvfb-run. The Nix build puts xvfb-run on
 PATH and points STUNT_MESA_DRIVERS and STUNT_MESA_EGL at Mesa.
+
+Limits of the original
+----------------------
+
+PLAYONE.EXE and STUNT.EXE share the film reader and check none of its
+fixed buffers. No film in the 2026 archive exceeds them. make-film.py
+and make-pack.py warn about films that do. The addresses are PLAYONE's,
+unpacked at segment 1000h.
+
+- 40 slots (374d). The pointer table at film+0x2e ends at the channels
+  at film+0x7e, so further slots overwrite the camera zooms. The game
+  gives objects slots 8 to 39 (397f).
+- 18 bytes per keyframe (375c, 3e17), a position and three angles. The
+  model parameter fits beside either of them, but not beside both. With
+  all three, the parameter overwrites the other keyframe's position or
+  the flags of the next slot. The reader then takes a wrong length for
+  that slot's keyframes and hangs.
+- 64 bytes for both title strings with their NULs (39f9).
+- 2 KiB per packet. The reader refills its 64 KiB window only between
+  packets, once less than that is left (3c47).
+
+The length of the film is not limited by these: files of 1 MB play.

@@ -14,7 +14,9 @@ docs/formats/film.txt.
 
 A film with "models" also gets a pack, OUTPUT.ALL, which holds just
 its own shapes. stunt-film reads the pack beside the film and takes all
-other shapes from the game.
+other shapes from the game. The original PLAYONE.EXE needs every
+resource in the pack and garbles its screen without them; make-pack.py
+builds such a pack.
 
 Times are seconds. Positions are [x, y, alt]: feet east and north of
 "origin" ([WE, SN] island feet) and feet above sea level. The
@@ -167,6 +169,61 @@ def model_bounds(game: Path, film_player: str | None) -> dict[int, tuple]:
     if not bounds:
         fail(f"{' '.join(command)} --list-models printed no model bounds")
     return bounds
+
+
+def film_limits(data: bytes) -> list[str]:
+    """What in a .FLM exceeds the fixed buffers of PLAYONE.EXE and STUNT.EXE.
+    Neither checks them. See "Limits of the original" in film.txt."""
+    flags: dict[int, int] = {}
+    slots, wide, title, packet = 0, set(), 0, 0
+    at = 6
+    while at < len(data) and not data[at] & 0x80:
+        start = at
+        at += 1
+        while (op := data[at]) != 0xFF:
+            at += 1
+            if op < 0x40:
+                slots = max(slots, op + 1)
+                flags[op] = f = data[at]
+                at += 1
+                if f & 1:
+                    at += 2 * bool(f & 2) + 12 * (not f & 8) + 6 * (not f & 16)
+            elif op < 0x80:
+                f = flags.get(op & 0x3F, 0)
+                at += 12 * bool(f & 8) + 6 * bool(f & 16) + 2 * bool(f & 32)
+                if f & 0x38 == 0x38:
+                    wide.add(op & 0x3F)
+            elif op < 0x90 or 0xA0 <= op < 0xB0:
+                at += 2
+            elif op == 0x99:
+                end = data.index(0, data.index(0, at) + 1) + 1
+                title = max(title, end - at)
+                at = end
+            elif op == 0x9B:
+                at += 1
+            elif op == 0x9C:
+                at += 3
+            elif op > 0x98:
+                raise ValueError(f"unknown film command {op:#04x} at {at - 1:#x}")
+        at += 3
+        packet = max(packet, at - start)
+    limits = []
+    if slots > 40:
+        limits.append(f"it uses {slots} slots of at most 40")
+    if wide:
+        limits.append("the keyframes of slots " + ", ".join(map(str, sorted(wide)))
+                      + " hold a position, angles and a param, but only two of these fit")
+    if title > 64:
+        limits.append(f"a title takes {title} bytes of at most 64")
+    if packet > 2048:
+        limits.append(f"a packet takes {packet} bytes of at most 2048")
+    return limits
+
+
+def warn_limits(film: Path, data: bytes) -> None:
+    for limit in film_limits(data):
+        print(f"{film}: warning: PLAYONE.EXE and STUNT.EXE will corrupt their memory "
+              f"or hang: {limit}", file=sys.stderr)
 
 
 def tick(seconds: float) -> int:
@@ -473,6 +530,7 @@ class Film:
         self.length = float(desc["length"])
         self.objects: dict[str, Object] = {}
         self.params: dict[str, list] = {}
+        self._steady: dict[str, bool] = {}
         for name, obj in desc["objects"].items():
             self.objects[name] = Object(self, name, obj)
         self.add_effects()
@@ -662,7 +720,18 @@ class Film:
             flags |= 0x18
         if obj.name in self.params or obj.animated():
             flags |= 0x20
+            # All three parts overflow the game's keyframe, see film_limits.
+            if flags & 0x18 == 0x18 and self.steady(obj):
+                flags &= ~0x10
         return flags
+
+    def steady(self, obj: Object) -> bool:
+        """Whether the object never turns while it is visible."""
+        if obj.name not in self._steady:
+            ticks = [t for t in range(tick(self.length) + 1) if obj.visible(t / TICKS)]
+            self._steady[obj.name] = len(
+                {self.angle_bytes(obj, t / TICKS) for t in ticks}) <= 1
+        return self._steady[obj.name]
 
     def definition(self, slot: int, t: float) -> bytes:
         obj = self.owner(slot, t)
@@ -840,6 +909,26 @@ class Film:
                     keys[slot] = key
             all_keys.append(keys)
             all_channels.append(self.channels(t / TICKS))
+        # The game keeps each slot's last two keyframes and moves the slot
+        # from one to the other during every packet, also one that omits the
+        # slot. So omit a slot only when both hold its pose. A channel holds
+        # its last value by itself.
+        recent: dict[int, list] = {}
+
+        def pose_bytes(pose: dict, forced=()) -> bytes:
+            cmds = bytearray()
+            for key, value in sorted(pose.items()):
+                last_two = recent.get(key, [None, None])
+                held = last_two[1:] if key >= SNAPSHOT else last_two
+                if key in forced or any(old != value for old in held):
+                    cmds += value
+                    recent[key] = [last_two[1], value]
+            return bytes(cmds)
+
+        def redefine(slots) -> None:
+            for s in slots:
+                recent.pop(0x40 | s, None)
+
         last = 0
         for i, t in enumerate(times):
             seconds = t / TICKS
@@ -862,8 +951,13 @@ class Film:
                      or keys[s] != before.get(s) or keys[s] != after.get(s)]
             before = all_channels[i - 1] if i > 0 else {}
             after = all_channels[i + 1] if i + 1 < len(times) else {}
-            new_channels = {c: v for c, v in channels.items()
-                            if v != before.get(c) or v != after.get(c)}
+            # Commands by their first byte: channels and slot keyframes.
+            dials = {SNAPSHOT | c: struct.pack("<BH", SNAPSHOT | c, v)
+                     for c, v in channels.items()}
+            forced = {SNAPSHOT | c for c, v in channels.items()
+                      if v != before.get(c) or v != after.get(c)}
+            forced |= {0x40 | s for s in moved}
+            pose = dials | {0x40 | s: key for s, key in keys.items()}
 
             if previous_state is None:
                 cmds = bytearray()
@@ -871,19 +965,13 @@ class Film:
                 cmds += bytes([0x90 + cam, 0x9B, self.count])
                 for slot in range(self.count):
                     cmds += state[slot]
-                for c, v in sorted(channels.items()):
-                    cmds += struct.pack("<BH", SNAPSHOT | c, v)
-                for s in sorted(keys):
-                    cmds += keys[s]
+                cmds += pose_bytes(pose)
                 cmds += self.sound_bytes(sounds)
                 self.packet(out, 0, cmds)
             else:
                 wrapped = [s for s in keys if s not in changed
                            and self.turned(self.owner(s, seconds), seconds)]
                 discrete = wrapped or changed or cam != previous_cam or title != previous_title
-                pose = bytearray()
-                for c, v in sorted(new_channels.items()):
-                    pose += struct.pack("<BH", SNAPSHOT | c, v)
                 if discrete:
                     # The pose at this tick with the state before it,
                     # then the new state at the same tick, so that the
@@ -891,6 +979,8 @@ class Film:
                     cmds = bytearray()
                     if cam != previous_cam:
                         cmds.append(0x90 + previous_cam)
+                    old_pose = dict(dials)
+                    redefine(changed)
                     for s in changed:
                         cmds += previous_state[s]
                         # Key the old pose only with the flags it was
@@ -899,28 +989,25 @@ class Film:
                         old = self.keyframe(s, before_t)
                         if old is not None and previous_state[s][1] == \
                                 self.flags(self.owner(s, before_t), before_t):
-                            cmds += old
-                    cmds += pose
-                    for s in sorted(moved):
+                            old_pose[0x40 | s] = old
+                    for s in keys:
                         if s not in changed:
-                            cmds += self.keyframe(s, seconds, before=True)
+                            old_pose[0x40 | s] = self.keyframe(s, seconds, before=True)
+                    cmds += pose_bytes(old_pose, forced)
                     self.packet(out, t - last, cmds)
                     cmds = bytearray()
                     if title != previous_title:
                         cmds += self.title_bytes(title)
                     if cam != previous_cam:
                         cmds.append(0x90 + cam)
+                    redefine(changed)
                     for s in changed:
                         cmds += state[s]
                     cmds += self.sound_bytes(sounds)
-                    for s in changed + wrapped:
-                        if s in keys:
-                            cmds += keys[s]
+                    cmds += pose_bytes(pose, {0x40 | s for s in changed + wrapped})
                     self.packet(out, 0, cmds)
                 else:
-                    cmds = bytearray(pose)
-                    for s in sorted(moved):
-                        cmds += keys[s]
+                    cmds = bytearray(pose_bytes(pose, forced))
                     cmds += self.sound_bytes(sounds)
                     self.packet(out, t - last, cmds)
             previous_state = state
@@ -989,8 +1076,11 @@ def main() -> None:
                 model_bounds(args.game, args.film_player))
     data = film.build()
     args.output.write_bytes(data)
+    warn_limits(args.output, data)
     if members:
         args.output.with_suffix(".ALL").write_bytes(pack_bytes(members))
+        print(f"make-film: warning: {args.output.with_suffix('.ALL')} holds only the custom "
+              "shapes. PLAYONE.EXE needs a complete pack, see make-pack.py.", file=sys.stderr)
     if args.list:
         print(film.listing())
         print(f"{len(data)} bytes, {tick(film.length)} ticks")
