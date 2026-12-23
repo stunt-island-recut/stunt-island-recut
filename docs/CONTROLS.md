@@ -173,8 +173,8 @@ to return to the game without sending Enter.
 fullscreen in the film and in the model viewer.
 
 In the WebAssembly player, click the canvas to give it keyboard focus.
-O or **Open film** focuses the page's search field. Click a film's
-thumbnail to play it. The page also has **Close** and **Full screen**
+O or **Open film** opens the [film browser](#film-browser), which lists
+the films on the page. You can also click a film's thumbnail to play it. The page also has **Close** and **Full screen**
 buttons. Browsers can reserve keys such as Escape and the function keys.
 
 On a compatible headset, start playback and choose **Enter VR**.
@@ -257,10 +257,11 @@ Either hand works, with OpenXR and in WebXR browsers.
 | --- | --- |
 | Trigger on the timeline | Seek, drag to scrub |
 | Trigger elsewhere | Pause and resume |
-| Stick or clicked trackpad, left or right | Seek two seconds |
+| Stick or clicked trackpad, left or right | Seek two seconds while watching |
 | A, X or menu button | Open or close the menu (A or X in a browser) |
 | Trigger in the menu or film browser | Pick |
 | Stick or clicked trackpad, up or down | Scroll the film browser |
+| Stick or clicked trackpad, left or right | Page through the film browser |
 | Grip | Center where the head looks |
 
 Point at the lower part of the panel to show the timeline and the laser.
@@ -307,12 +308,19 @@ Alt+Enter. Model viewer opens the model viewer at the followed object.
 | --- | --- | --- |
 | Up, Down, wheel, mouse | D-pad, left stick | Pick a file |
 | PageUp, PageDown | LB, RB | Page |
+| Drag the scroll bar |  | Scroll |
 | Enter, Right, click | A | Open |
 | Backspace, Left | X | Up a folder |
 | Escape, O, right button | B, Start | Cancel |
 
 [Game vault] and [Saved takes] jump to the game's `VAULT` and to the
 takes the game saved under `$XDG_STATE_HOME`.
+
+In the WebAssembly player the browser has no folders. It lists the title
+and length of every film the page can play, in the page's sort order, and
+shows the director and year of the selected one. The search on the page
+does not narrow it. The current film keeps playing while the next one
+loads, and stays if that fails.
 
 ### Model viewer
 

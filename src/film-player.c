@@ -2183,7 +2183,8 @@ static void menu_event(Menu *top, SDL_Window *window, const SDL_Event *event)
 }
 
 /* The file browser lists folders and the .FLM and .TKE files in one
- * folder, below shortcuts to the game's VAULT and the saved takes. */
+ * folder, below shortcuts to the game's VAULT and the saved takes. In
+ * the web player it lists the titles of the page's collection. */
 enum {
     BROWSE_PLACE,
     BROWSE_PARENT,
@@ -2203,6 +2204,7 @@ enum {
     BROWSE_LIST_Y = BROWSE_Y + 29,
     BROWSE_LIST_W = BROWSE_W - 16,
     BROWSE_LIST_H = BROWSE_ROWS * BROWSE_ROW_H + 2,
+    BROWSE_SCROLL_W = 9,
     BROWSE_CANCEL_W = 56,
     BROWSE_CANCEL_X = BROWSE_X + BROWSE_W - 8 - BROWSE_CANCEL_W,
     BROWSE_CANCEL_Y = BROWSE_Y + BROWSE_H - 21,
@@ -2212,6 +2214,9 @@ typedef struct {
     int kind;
     char name[NAME_MAX + 2];
     char *path;
+    /* The web player knows a film's length, director and year. */
+    char length[12];
+    char detail[96];
 } BrowseEntry;
 
 typedef struct {
@@ -2222,8 +2227,9 @@ typedef struct {
     int focus, top;
     int stick_y;
     char status[80];
-    /* The file picked, for the caller to load. */
+    /* The file picked, for the caller to load, and its listed name. */
     char chosen[PATH_MAX];
+    char picked[64];
 } Browser;
 
 /* The game tree the world came from, and the folder of the game's own
@@ -2274,7 +2280,7 @@ static void browse_add(Browser *b, int kind, const char *name, const char *path)
         b->cap = next;
     }
     BrowseEntry *e = &b->entries[b->count++];
-    e->kind = kind;
+    *e = (BrowseEntry){.kind = kind};
     snprintf(e->name, sizeof e->name, "%s", name);
     e->path = path ? strdup(path) : NULL;
 }
@@ -2287,6 +2293,17 @@ static int browse_order(const void *pa, const void *pb)
     if (a->kind < BROWSE_DIR)
         return 0;
     return strcasecmp(a->name, b->name);
+}
+
+/* Scrolls to a first row and keeps the focus in sight. */
+static void browse_view(Browser *b, int top)
+{
+    int max_top = b->count > BROWSE_ROWS ? b->count - BROWSE_ROWS : 0;
+    b->top = top < 0 ? 0 : top > max_top ? max_top : top;
+    if (b->focus < b->top)
+        b->focus = b->top;
+    if (b->focus >= b->top + BROWSE_ROWS)
+        b->focus = b->top + BROWSE_ROWS - 1;
 }
 
 static void browse_scroll(Browser *b)
@@ -2361,7 +2378,40 @@ static int browse_read(Browser *b, const char *dir, const char *focus_name)
 }
 
 #ifdef __EMSCRIPTEN__
-EM_JS(void, choose_film, (), { parent.chooseFilm(); });
+/* The page owns the collection. Only the selected film is mounted, so
+ * the list is a copy of the page's, and a pick is a request that
+ * browse_take polls while the current film stays on the screen. */
+EM_JS_DEPS(film_list, "$stringToUTF8");
+EM_JS(int, list_films, (int *current), {
+    window.films = parent.filmList();
+    window.filmRequest = null;
+    HEAP32[current >> 2] = window.films.findIndex(film => film.current);
+    return window.films.length;
+});
+EM_JS(void, list_film, (int i, char *name, int name_size, char *length, int length_size,
+                        char *detail, int detail_size), {
+    const film = window.films[i];
+    stringToUTF8(film.title, name, name_size);
+    stringToUTF8(film.length, length, length_size);
+    stringToUTF8(film.detail, detail, detail_size);
+});
+EM_JS(void, request_film, (int i), {
+    const request = window.filmRequest = {};
+    parent.loadFilm(window.films[i].key).then(
+        film => { request.film = film; },
+        error => { request.error = error.message; });
+});
+/* Returns 1 with the path of the film, now mounted, -1 with the reason
+ * in text, or 0 while there is nothing new. */
+EM_JS(int, poll_film, (char *text, int size), {
+    const request = window.filmRequest;
+    if (!request || !(request.film || request.error)) return 0;
+    window.filmRequest = null;
+    window.opened = request.film;
+    stringToUTF8(request.film ? mountFilm(request.film) : request.error, text, size);
+    return request.film ? 1 : -1;
+});
+EM_JS(void, show_film, (), { parent.showFilm(window.opened); });
 #endif
 
 /* Opens on the folder of the current film, else the game's VAULT,
@@ -2369,17 +2419,26 @@ EM_JS(void, choose_film, (), { parent.chooseFilm(); });
  * keeps the folder of the first. */
 static void browse_open(Browser *b, SDL_Window *window, const char *film_path)
 {
-#ifdef __EMSCRIPTEN__
-    /* Only the selected film is mounted. The page owns the collection. */
-    (void)b;
-    (void)film_path;
-    SDL_SetWindowRelativeMouseMode(window, false);
-    choose_film();
-#else
     b->open = 1;
     b->stick_y = 0;
     b->chosen[0] = 0;
     SDL_SetWindowRelativeMouseMode(window, false);
+#ifdef __EMSCRIPTEN__
+    (void)film_path;
+    browse_free(b);
+    int count = list_films(&b->focus);
+    for (int i = 0; i < count; i++) {
+        browse_add(b, BROWSE_FILE, "", NULL);
+        if (b->count <= i)
+            break;
+        BrowseEntry *e = &b->entries[i];
+        list_film(i, e->name, sizeof e->name, e->length, sizeof e->length, e->detail,
+                  sizeof e->detail);
+    }
+    b->top = b->focus - BROWSE_ROWS / 2;
+    browse_scroll(b);
+    b->status[0] = 0;
+#else
     if (b->dir[0] && browse_read(b, b->dir, NULL))
         return;
     char dir[PATH_MAX];
@@ -2443,8 +2502,14 @@ static void browse_activate(Browser *b)
             snprintf(b->status, sizeof b->status, "Cannot open %.60s", e->name);
         break;
     default:
+        snprintf(b->picked, sizeof b->picked, "%.63s", e->name);
+#ifdef __EMSCRIPTEN__
+        snprintf(b->status, sizeof b->status, "Loading %s...", b->picked);
+        request_film(b->focus);
+#else
         snprintf(b->chosen, sizeof b->chosen, "%s/%s", strcmp(b->dir, "/") ? b->dir : "",
                  e->name);
+#endif
         break;
     }
 }
@@ -2481,7 +2546,10 @@ static int build_browser(const Browser *b, int win_w, int win_h)
     Frame43 f = frame43(win_w, win_h);
     int n = vga_panel(0, &f, BROWSE_X, BROWSE_Y, BROWSE_W, BROWSE_H, "OPEN FILM");
     char text[PATH_MAX];
-    fit_left(text, sizeof text, b->dir, BROWSE_W - 16);
+    if (b->focus < b->count && b->entries[b->focus].detail[0])
+        fit_right(text, sizeof text, b->entries[b->focus].detail, BROWSE_W - 16);
+    else
+        fit_left(text, sizeof text, b->dir, BROWSE_W - 16);
     n = vga_text(n, &f, BROWSE_X + 8, BROWSE_DIR_Y, text, ui_title_ink, ui_title_ink, NULL);
     /* The list sits in a sunken black well. */
     n = vga_rect(n, &f, BROWSE_LIST_X - 1, BROWSE_LIST_Y - 1, BROWSE_LIST_W + 2,
@@ -2490,29 +2558,34 @@ static int build_browser(const Browser *b, int win_w, int win_h)
                  ui_panel_light);
     n = vga_rect(n, &f, BROWSE_LIST_X, BROWSE_LIST_Y, BROWSE_LIST_W, BROWSE_LIST_H, ui_black);
     int scroll = b->count > BROWSE_ROWS;
-    int text_w = BROWSE_LIST_W - 8 - (scroll ? 6 : 0);
+    int row_w = BROWSE_LIST_W - (scroll ? BROWSE_SCROLL_W : 0);
     for (int r = 0; r < BROWSE_ROWS && b->top + r < b->count; r++) {
         int i = b->top + r;
         const BrowseEntry *e = &b->entries[i];
         int y = BROWSE_LIST_Y + 1 + r * BROWSE_ROW_H;
         int focus = i == b->focus;
         if (focus)
-            n = vga_rect(n, &f, BROWSE_LIST_X + 1, y, BROWSE_LIST_W - 2 - (scroll ? 6 : 0),
-                         BROWSE_ROW_H, ui_face);
+            n = vga_rect(n, &f, BROWSE_LIST_X + 1, y, row_w - 2, BROWSE_ROW_H, ui_face);
         char name[NAME_MAX + 2];
         snprintf(name, sizeof name, "%s%s", e->name, e->kind == BROWSE_DIR ? "/" : "");
-        fit_right(text, sizeof text, name, text_w);
+        int length_w = e->length[0] ? string_px(e->length) + 6 : 0;
+        fit_right(text, sizeof text, name, row_w - 8 - length_w);
         const float *ink = focus ? ui_white
                            : e->kind == BROWSE_FILE ? ui_white
                            : e->kind == BROWSE_PLACE ? ui_face_light
                                                      : ui_panel_light;
         n = vga_text(n, &f, BROWSE_LIST_X + 4, y + 1, text, ink, ink, NULL);
+        if (length_w)
+            n = vga_text(n, &f, BROWSE_LIST_X + row_w + 2 - length_w, y + 1, e->length,
+                         focus ? ui_white : ui_face_light, focus ? ui_white : ui_face_light,
+                         NULL);
     }
     if (scroll) {
         float track = (float)BROWSE_LIST_H - 4;
         float thumb = track * BROWSE_ROWS / (float)b->count;
         float at = track * (float)b->top / (float)b->count;
-        n = vga_rect(n, &f, BROWSE_LIST_X + BROWSE_LIST_W - 5, (float)BROWSE_LIST_Y + 2 + at, 3,
+        n = vga_rect(n, &f, BROWSE_LIST_X + BROWSE_LIST_W - BROWSE_SCROLL_W + 1,
+                     (float)BROWSE_LIST_Y + 2 + at, BROWSE_SCROLL_W - 3,
                      thumb, ui_face_light);
     }
     if (!b->count)
@@ -2527,7 +2600,8 @@ static int build_browser(const Browser *b, int win_w, int win_h)
                              0);
 }
 
-/* The entry under a point, -2 for Cancel, or -1 for none. */
+/* The entry under a point, -2 for Cancel, -3 for the scroll bar, or -1
+ * for none. */
 static int browse_hit(const Browser *b, float gx, float gy)
 {
     if (gx >= BROWSE_CANCEL_X && gx < BROWSE_CANCEL_X + BROWSE_CANCEL_W &&
@@ -2535,6 +2609,8 @@ static int browse_hit(const Browser *b, float gx, float gy)
         return -2;
     if (gx < BROWSE_LIST_X || gx >= BROWSE_LIST_X + BROWSE_LIST_W || gy < BROWSE_LIST_Y + 1)
         return -1;
+    if (b->count > BROWSE_ROWS && gx >= BROWSE_LIST_X + BROWSE_LIST_W - BROWSE_SCROLL_W)
+        return gy < BROWSE_LIST_Y + BROWSE_LIST_H ? -3 : -1;
     int r = (int)((gy - BROWSE_LIST_Y - 1) / BROWSE_ROW_H);
     if (r < 0 || r >= BROWSE_ROWS || b->top + r >= b->count)
         return -1;
@@ -2551,6 +2627,13 @@ static void browse_move(Browser *b, int dy)
     if (b->focus >= b->count)
         b->focus = b->count - 1;
     browse_scroll(b);
+}
+
+/* Centers the scroll bar's thumb on a point. */
+static void browse_drag(Browser *b, float gy)
+{
+    float at = (gy - BROWSE_LIST_Y - 2) / (BROWSE_LIST_H - 4);
+    browse_view(b, (int)lroundf(at * (float)b->count - BROWSE_ROWS / 2.f));
 }
 
 /* Handles an event while the browser is open. */
@@ -2630,19 +2713,15 @@ static void browse_event(Browser *b, SDL_Window *window, const SDL_Event *event)
         if (event->gaxis.axis == SDL_GAMEPAD_AXIS_LEFTY)
             browse_move(b, stick_step(&b->stick_y, event->gaxis.value));
     } else if (event->type == SDL_EVENT_MOUSE_WHEEL) {
-        b->top -= (int)event->wheel.y * 3;
-        int max_top = b->count > BROWSE_ROWS ? b->count - BROWSE_ROWS : 0;
-        b->top = b->top < 0 ? 0 : b->top > max_top ? max_top : b->top;
-        if (b->focus < b->top)
-            b->focus = b->top;
-        if (b->focus >= b->top + BROWSE_ROWS)
-            b->focus = b->top + BROWSE_ROWS - 1;
+        browse_view(b, b->top - (int)event->wheel.y * 3);
     } else if (event->type == SDL_EVENT_MOUSE_MOTION) {
         float gx, gy;
         menu_mouse(window, event->motion.x, event->motion.y, &gx, &gy);
         int i = browse_hit(b, gx, gy);
         if (i >= 0)
             b->focus = i;
+        else if (i == -3 && (event->motion.state & SDL_BUTTON_LMASK))
+            browse_drag(b, gy);
     } else if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         if (event->button.button == SDL_BUTTON_RIGHT) {
             b->open = 0;
@@ -2655,6 +2734,8 @@ static void browse_event(Browser *b, SDL_Window *window, const SDL_Event *event)
         int i = browse_hit(b, gx, gy);
         if (i == -2) {
             b->open = 0;
+        } else if (i == -3) {
+            browse_drag(b, gy);
         } else if (i >= 0) {
             b->focus = i;
             browse_activate(b);
@@ -2860,6 +2941,9 @@ static void load_world(const char *res_dir)
 }
 
 static FilmPack *world_pack;
+/* GAME on the command line serves every film. Otherwise each film picks
+ * its own pack or the game tree around it. */
+static bool world_fixed;
 
 /* DOS filenames in shared films often have mixed case. */
 static bool find_file(char path[PATH_MAX], const char *dir, const char *name)
@@ -2908,15 +2992,8 @@ static void load_playone(const char *dir)
  * Both the island and the viewer keep pointers into the mesh cache. */
 static int load_film_world(const char *film_path)
 {
-    if (world_res_dir)
+    if (world_fixed)
         return 0;
-    if (world_pack) {
-        island_reset();
-        mesh_set_pack(NULL);
-        film_pack_close(world_pack);
-        world_pack = NULL;
-        font.ready = 0;
-    }
     char dir[PATH_MAX];
     if (!realpath(film_path, dir))
         return 1;
@@ -2929,35 +3006,46 @@ static int load_film_world(const char *film_path)
         slash++;
     *slash = 0;
     char *dot = strrchr(name, '.');
+    char pack[PATH_MAX];
+    bool packed = false;
     if (dot) {
         strcpy(dot, ".ALL");
-        char path[PATH_MAX];
-        if (find_file(path, dir, name)) {
-            world_pack = film_pack_open(path);
-            if (!world_pack) {
-                fprintf(stderr, "stunt-film: invalid resource pack %s\n", path);
-                return 1;
-            }
-            mesh_set_pack(world_pack);
-            load_playone(dir);
-            return 0;
-        }
+        packed = find_file(pack, dir, name);
     }
-    for (int up = 0; up < 5; up++) {
-        char probe[PATH_MAX + 4];
-        snprintf(probe, sizeof probe, "%s/RES", dir);
-        if (res_has_planes(probe)) {
-            load_world(probe);
-            return 0;
-        }
-        slash = strrchr(dir, '/');
-        if (!slash)
+    char probe[PATH_MAX + 4], root[PATH_MAX];
+    bool found = false;
+    snprintf(root, sizeof root, "%s", dir);
+    for (int up = 0; up < 5 && !packed; up++) {
+        snprintf(probe, sizeof probe, "%s/RES", root);
+        found = res_has_planes(probe);
+        slash = strrchr(root, '/');
+        if (found || !slash || slash == root)
             break;
-        dir[slash - dir] = 0;
-        if (!dir[0])
-            break;
+        *slash = 0;
     }
-    fprintf(stderr, "stunt-film: no matching .ALL or game resources, using placeholders\n");
+    /* A film without resources of its own keeps the last game tree. */
+    if (!packed && world_res_dir && (!found || strcmp(probe, world_res_dir) == 0))
+        return 0;
+    island_reset();
+    mesh_unload();
+    film_pack_close(world_pack);
+    world_pack = NULL;
+    free(world_res_dir);
+    world_res_dir = NULL;
+    font.ready = 0;
+    if (packed) {
+        world_pack = film_pack_open(pack);
+        if (!world_pack) {
+            fprintf(stderr, "stunt-film: invalid resource pack %s\n", pack);
+            return 1;
+        }
+        mesh_set_pack(world_pack);
+        load_playone(dir);
+    } else if (found) {
+        load_world(probe);
+    } else {
+        fprintf(stderr, "stunt-film: no matching .ALL or game resources, using placeholders\n");
+    }
     return 0;
 }
 
@@ -6160,7 +6248,12 @@ static bool vr_controls(VrControls *c, Vr *vr, Panel screen, SDL_Window *window,
         return false;
     }
     if (menu_open || browser_open) {
-        c->seek = 0;
+        /* Sideways turns a page of the list. */
+        if (hold_repeat(browser_open ? seek : 0, dt, &c->seek, &c->seek_until)) {
+            SDL_Event event = {.wheel = {.type = SDL_EVENT_MOUSE_WHEEL,
+                                         .y = -(float)seek * BROWSE_ROWS / 3}};
+            SDL_PushEvent(&event);
+        }
         if (c->hit.hit)
             push_panel_mouse(window, c->hit, click[c->hand]);
         if (hold_repeat(scroll, dt, &c->scroll, &c->scroll_until)) {
@@ -6227,23 +6320,37 @@ enum {
 /* The browser keeps its folder from one film to the next. */
 static Browser browser;
 
-/* Loads the browser's pick into next and closes the browser. Returns
+/* Loads the browser's pick into next and closes the browser. Called
+ * once per frame, since the web player's picks arrive later. Returns
  * 1 when it loaded. A file that is not a film stays listed with a
  * message. */
 static int browse_take(Browser *b, Film *next)
 {
+#ifdef __EMSCRIPTEN__
+    if (!b->open)
+        return 0;
+    int loaded = poll_film(b->chosen, sizeof b->chosen);
+    if (loaded < 0) {
+        snprintf(b->status, sizeof b->status, "%.79s", b->chosen);
+        b->chosen[0] = 0;
+    }
+#endif
     if (!b->chosen[0])
         return 0;
     char err[PATH_MAX + 64];
     if (open_film(b->chosen, next, NULL, err, sizeof err)) {
+#ifndef __EMSCRIPTEN__
         fprintf(stderr, "stunt-film: %s\n", err);
-        const char *base = strrchr(b->chosen, '/');
-        snprintf(b->status, sizeof b->status, "Not a film: %.60s", base ? base + 1 : b->chosen);
+#endif
+        snprintf(b->status, sizeof b->status, "Not a film: %s", b->picked);
         b->chosen[0] = 0;
         return 0;
     }
     b->chosen[0] = 0;
     b->open = 0;
+#ifdef __EMSCRIPTEN__
+    show_film();
+#endif
     return 1;
 }
 
@@ -6516,14 +6623,15 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
     RenderMenus settings;
     render_menus(&menu, &settings, &v3d.aspect43, &v3d.game_pixels, &fullscreen,
                  &wire, &full_bright, NULL);
+#ifdef __EMSCRIPTEN__
+    /* WebXR sessions come and go, and outlast the film. */
+    static VrSettings headset = {.scale = 1.f, .level = 1, .width = 1, .distance = 1};
+#else
     VrSettings headset = {0};
+#endif
     /* The trigger that picked this film may still be held. */
     VrControls controls = {.hand = 1, .hover = -1.f, .pressed = {!capturing, !capturing}};
-#ifdef __EMSCRIPTEN__
-    /* WebXR sessions come and go without reopening the film. */
-    headset.scale = 1.f;
-    headset.level = headset.width = headset.distance = 1;
-#else
+#ifndef __EMSCRIPTEN__
     if (vr)
         vr_menu(&menu, &headset, vr, false);
 #endif
@@ -6539,6 +6647,9 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         audio = film_audio_open(world_pack, world_res_dir, getenv("STUNT_SOUNDFONT"), film->cues,
                                 film->cue_count, TICK_HZ);
 #ifdef __EMSCRIPTEN__
+    /* Loading the music outlasts the callback that lends the headset's
+     * framebuffer. Start again in the next one. */
+    webxr_next_frame();
     webxr_enable(1);
 #endif
     Uint64 last = SDL_GetTicks();
@@ -6583,11 +6694,6 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                     if (browser.open) {
                         if (ours)
                             browse_event(&browser, window, &event);
-                        if (browse_take(&browser, next)) {
-                            result = APP_FILM;
-                            running = 0;
-                            break;
-                        }
                         if (!browser.open)
                             menu_close(window, &cam);
                         continue;
@@ -6740,6 +6846,10 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                     seeking = true;
                 }
             }
+        }
+        if (running && browse_take(&browser, next)) {
+            result = APP_FILM;
+            running = 0;
         }
         if (!running)
             break;
@@ -7047,7 +7157,9 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         present_window(window);
     }
 #ifdef __EMSCRIPTEN__
-    webxr_enable(0);
+    /* The session carries on into the next film. */
+    if (result != APP_FILM)
+        webxr_enable(0);
 #else
     vr_save_settings(&headset);
 #endif
@@ -7913,11 +8025,6 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
                 if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED)
                     continue;
                 browse_event(&browser, gl.window, &event);
-                if (browse_take(&browser, next)) {
-                    result = APP_FILM;
-                    running = 0;
-                    break;
-                }
                 if (!browser.open)
                     menu_close(gl.window, &cam);
                 continue;
@@ -8220,6 +8327,10 @@ static int view_models(const Gl *glp, unsigned start_shape, int start_place,
                 SDL_SetWindowRelativeMouseMode(gl.window, true);
                 cam.eat_mouse = 2;
             }
+        }
+        if (running && browse_take(&browser, next)) {
+            result = APP_FILM;
+            running = 0;
         }
         if (!running)
             break;
@@ -8650,6 +8761,7 @@ static void print_help_input(void)
          "  A, X or menu button                         Open or close the menu\n"
          "  Trigger in the menu or film browser         Pick\n"
          "  Stick or clicked trackpad, up or down       Scroll the film browser\n"
+         "  Stick or clicked trackpad, left or right    Page the film browser\n"
          "  Grip                                        Center where the head looks\n"
          "\n"
          "Menu\n"
@@ -8664,6 +8776,7 @@ static void print_help_input(void)
          "  Keyboard, mouse         Gamepad             Action\n"
          "  Up, Down, wheel, mouse  D-pad, left stick   Pick a file\n"
          "  PageUp, PageDown        LB, RB              Page\n"
+         "  Drag the scroll bar                         Scroll\n"
          "  Enter, Right, click     A                   Open\n"
          "  Backspace, Left         X                   Up a folder\n"
          "  Escape, O, right button B, Start            Cancel\n"
@@ -9016,6 +9129,7 @@ int film_main(int argc, char **argv)
         if (resolve_game(game, &res_dir))
             return 1;
         load_world(res_dir);
+        world_fixed = true;
         free(res_dir);
         if (list)
             return list_models();
@@ -9027,8 +9141,10 @@ int film_main(int argc, char **argv)
         char *res_dir = NULL;
         if (game && resolve_game(game, &res_dir))
             return 1;
-        if (res_dir)
+        if (res_dir) {
             load_world(res_dir);
+            world_fixed = true;
+        }
         free(res_dir);
         char err[PATH_MAX + 64];
         if (open_film(path, &film, &flags, err, sizeof err)) {

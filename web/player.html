@@ -15,15 +15,28 @@ screenCanvas.addEventListener("webglcontextlost", () => {
   parent.report("Graphics context lost. Choose the film again to reload it.");
   parent.finished(1);
 });
+// Each film gets a directory of its own, so nothing of the previous one
+// is mistaken for a resource of the next. Returns the film's path.
+let mounted = [];
+let mounts = 0;
+function mountFilm({path, files}) {
+  for (const old of mounted) Module.FS.unlink(old);
+  mounted = [];
+  const root = "/film/" + ++mounts + "/";
+  for (const [name, data] of files) {
+    const file = root + name;
+    Module.FS.mkdirTree(file.slice(0, file.lastIndexOf("/")));
+    Module.FS.writeFile(file, data);
+    mounted.push(file);
+  }
+  files.clear();
+  return root + path;
+}
 var Module = {
   canvas: screenCanvas,
-  arguments: parent.playback.args,
+  arguments: [],
   preRun: [mod => {
-    for (const [path, data] of parent.playback.files) {
-      mod.FS.mkdirTree(path.slice(0, path.lastIndexOf("/")));
-      mod.FS.writeFile(path, data);
-    }
-    parent.playback.files.clear();
+    mod.arguments.push(mountFilm(parent.playback));
     screenCanvas.focus();
   }],
   printErr: message => parent.report(message),

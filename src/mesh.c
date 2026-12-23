@@ -2135,6 +2135,17 @@ void mesh_set_pack(const FilmPack *pack)
     }
 }
 
+void mesh_unload(void)
+{
+    mesh_set_pack(NULL);
+    for (int i = 0; i < archive_count; i++) {
+        free(archives[i].data);
+        free(archives[i].offs);
+        archives[i] = (Archive){0};
+    }
+    archive_count = 0;
+}
+
 static void load_palette(const uint8_t *data, size_t size)
 {
     if (size < 8 || data[0] != 'R' || data[1] != 'S')

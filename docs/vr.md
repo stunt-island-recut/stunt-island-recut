@@ -52,8 +52,10 @@ the timeline appear on a panel in front of you.
 See [VR controllers](#vr-controllers) for the laser pointer.
 
 During immersive playback the page shows **Playing in headset**.
-Stopping, switching films or opening the model viewer ends the session.
-Use **Enter VR** again when the next film is ready.
+**Open film** in the menu, or O, lists the page's films on the panel.
+Pick one to switch without leaving VR. The view can pause for a moment
+while the film loads. Choosing a film on the page, stopping or opening the
+model viewer ends the session. Use **Enter VR** again afterwards.
 
 The browser and native players share the scene and panel renderer.
 The browser draws directly into the [WebXR layer](https://www.w3.org/TR/webxr/#xrwebgllayer-interface)
@@ -161,6 +163,8 @@ These work with either hand, on OpenXR and in WebXR browsers.
 | A or X, or the menu button | Open or close the menu |
 | Trigger in the menu or film browser | Pick the row under the laser |
 | Stick up or down | Scroll the film browser |
+| Stick left or right in the film browser | Turn a page |
+| Trigger on the film browser's scroll bar | Jump there |
 | Grip | Center the view where the head looks now |
 
 Point at the lower quarter of the panel to bring up the timeline and the
@@ -169,10 +173,10 @@ the laser leaves the bar, and the sound pauses until you let go. The laser
 stays hidden while you watch and point elsewhere.
 
 On controllers with a trackpad instead of a stick, click its edge. If that
-click is also the select action, as on Daydream, use the timeline to seek.
+click is also the select action, as on Daydream, use the timeline to seek
+and the scroll bar to move through the film browser.
 Browsers offer the menu on A or X only, because WebXR reserves the
-controllers' own menu buttons. **Open film** there leaves VR for the
-page's film list.
+controllers' own menu buttons.
 
 ### NixOS and SteamVR
 

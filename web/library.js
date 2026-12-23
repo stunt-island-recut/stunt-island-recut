@@ -156,6 +156,15 @@ function availableFilms() {
   return {films, missing};
 }
 
+function sortFilms(films) {
+  const order = sortKeys[ui.sort.value];
+  return films.sort(([, a], [, b]) => {
+    const x = order(a.info);
+    const y = order(b.info);
+    return x === y ? collator.compare(a.info.title, b.info.title) : x - y;
+  });
+}
+
 function listFilms() {
   const {films, missing} = availableFilms();
   for (const [key, film] of films)
@@ -165,12 +174,7 @@ function listFilms() {
     const text = [name, info.title, info.byline, info.description].join(" ").toLowerCase();
     return words.every(word => text.includes(word));
   });
-  const order = sortKeys[ui.sort.value];
-  shown.sort(([, a], [, b]) => {
-    const x = order(a.info);
-    const y = order(b.info);
-    return x === y ? collator.compare(a.info.title, b.info.title) : x - y;
-  });
+  sortFilms(shown);
   ui.films.textContent = "";
   for (const [, film] of shown) {
     const item = document.createElement("li");
@@ -210,16 +214,6 @@ async function scanFilms() {
 }
 
 ui.filter.oninput = ui.sort.onchange = listFilms;
-
-async function chooseFilm() {
-  // Finish rendering the current XR frame before leaving its session.
-  const xr = frame?.contentWindow.filmXR;
-  if (xr?.session) queueMicrotask(() => xr.exit());
-  if (document.fullscreenElement) await document.exitFullscreen();
-  ui.filter.focus();
-  ui.filter.select();
-  ui.filter.scrollIntoView({block: "start"});
-}
 
 function localFile(file, name) {
   return {name, read: async () => new Uint8Array(await file.arrayBuffer())};
@@ -360,43 +354,71 @@ function companion(name, filename) {
     [...library].find(([key]) => key.endsWith("/" + filename))?.[1];
 }
 
-const play = name => working(async () => {
-  finished(0);
+// Reads a film and what it needs, by path below a directory of its own.
+// Only copy selected resources, under fixed paths. ZIP names never
+// become paths in the player's filesystem.
+async function loadFilm(name) {
   const film = library.get(name) || game.get(name);
-  ui.title.textContent = film.info.title;
-  ui.byline.textContent = [film.info.seconds !== undefined && clock(film.info.seconds), film.info.byline]
-    .filter(Boolean).join(" · ");
-  ui.description.textContent = film.info.description;
-  ui.watch.hidden = ui.screen.hidden = false;
-  current = film.card;
-  current.setAttribute("aria-current", "true");
-  window.scrollTo(0, 0);
-  report("Loading " + film.name + "…");
+  if (!film) throw new Error("This film is no longer open.");
   const pack = library.get(name.replace(filmName, ".ALL"));
-  // Only copy selected resources, under fixed paths. ZIP names never
-  // become paths in the player's filesystem.
-  const path = "/film/VAULT/MOVIE" + name.slice(-4);
-  const files = new Map();
-  const args = [path];
-  files.set(path, await film.read());
+  const path = "VAULT/MOVIE" + name.slice(-4);
+  const files = new Map([[path, await film.read()]]);
   if (pack) {
-    files.set("/film/VAULT/MOVIE.ALL", await pack.read());
+    files.set("VAULT/MOVIE.ALL", await pack.read());
     for (const filename of ["PLAYONE.EXE", "PFONT.BIN"]) {
       const file = companion(name, filename);
-      if (file) files.set("/film/" + filename, await file.read());
+      if (file) files.set(filename, await file.read());
     }
   } else {
     for (const [key, file] of game)
-      if (gameFile.test(key)) files.set("/film/" + key, await file.read());
-    args.push("/film");
+      if (gameFile.test(key)) files.set(key, await file.read());
   }
   const setName = name.split("/").pop().replace(filmName, ".SET");
   const set = library.get(name.replace(filmName, ".SET")) || game.get("SETS/" + setName);
-  if (set) files.set("/film/SETS/MOVIE.SET", await set.read());
+  if (set) files.set("SETS/MOVIE.SET", await set.read());
+  return {film, path, files};
+}
 
+function describe({name, info, card}) {
+  ui.title.textContent = info.title;
+  ui.byline.textContent = [info.seconds !== undefined && clock(info.seconds), info.byline]
+    .filter(Boolean).join(" · ");
+  ui.description.textContent = info.description;
+  if (current) current.removeAttribute("aria-current");
+  current = card;
+  current.setAttribute("aria-current", "true");
+  if (frame) frame.title = name;
+}
+
+// The player's own film list, which also works in the headset. It has
+// the page's order but not its search, since there is no way to type.
+// The game's font covers ASCII only.
+function filmList() {
+  const plain = text => text.normalize("NFKD").replace(/ · /g, ", ").replace(/[‘’]/g, "'")
+    .replace(/[“”]/g, '"').replace(/[–—]/g, "-").replace(/[^ -~]/g, "");
+  return sortFilms(availableFilms().films).map(([key, {name, info, card}]) => ({
+    key, title: plain(info.title) || name.split("/").pop(),
+    length: info.seconds === undefined ? "" : clock(info.seconds),
+    detail: plain(info.byline), current: card === current
+  }));
+}
+
+// The player has switched to a film from its list.
+function showFilm({film}) {
+  describe(film);
+  report(film.name);
+}
+
+const play = name => working(async () => {
+  finished(0);
+  const film = library.get(name) || game.get(name);
+  describe(film);
+  ui.watch.hidden = ui.screen.hidden = false;
+  window.scrollTo(0, 0);
+  report("Loading " + film.name + "…");
   // A fresh document owns SDL's callbacks, WebGL context, audio and
   // linear memory. Removing it releases the entire previous session.
-  window.playback = {args, files};
+  window.playback = await loadFilm(name);
   frame = document.createElement("iframe");
   frame.title = film.name;
   frame.allow = "autoplay; fullscreen; xr-spatial-tracking";

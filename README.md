@@ -82,8 +82,9 @@ Nix build remains independent of the mirror.
   may still be missing. The browser cannot unpack a GOG installer.
 
 Click the picture to return keyboard focus to the player. Space
-pauses, the arrow keys seek, M opens the menu and O focuses the film
-search. Films start in 4:3. Press **W** in film view to switch between
+pauses, the arrow keys seek, M opens the menu and O opens the player's
+own film list, which switches films in fullscreen and in VR too. It holds
+every playable film with its length, in the page's sort order. Films start in 4:3. Press **W** in film view to switch between
 4:3 and the window's aspect ratio. Hover along the bottom to see times
 and frame counts, or click there to seek. The timeline hides after one
 second. Use the page's **Full screen** button for browser fullscreen.
@@ -94,7 +95,8 @@ GeneralUser GS SoundFont from the same site.
 On a WebXR headset, open the player over HTTPS, start a film and
 choose **Enter VR**. Look around from the film camera, use the trigger
 to pause or resume, point at the timeline to seek, and squeeze the grip
-to recenter. **Exit VR** returns
+to recenter. A or X opens the menu, where **Open film** switches to
+another film without leaving VR. **Exit VR** returns
 to the same film on the page. See [WebXR playback](docs/vr.md#webxr-playback).
 
 ### Play from another device
