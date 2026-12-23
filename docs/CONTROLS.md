@@ -178,8 +178,7 @@ list and press **Play**. The page also has **Stop** and **Full screen**
 buttons. Browsers can reserve keys such as Escape and the function keys.
 
 On a compatible headset, start playback and choose **Enter VR**.
-The controller's select action (usually the trigger) pauses or resumes.
-Squeeze the grip or press R to recenter. Choose **Exit VR** or end the
+The controllers work as described under [VR controllers](#vr-controllers). Choose **Exit VR** or end the
 session from the headset to return to the page.
 
 ### Film
@@ -249,6 +248,22 @@ timeline does not seek.
 | Home, End |  | Convergence nearer, farther |
 | R | Y | VR: center where the head looks |
 | H |  | VR: follow camera pitch and roll |
+
+### VR controllers
+
+Either hand works, with OpenXR and in WebXR browsers.
+
+| Control | Action |
+| --- | --- |
+| Trigger on the timeline | Seek, drag to scrub |
+| Trigger elsewhere | Pause and resume |
+| Stick or clicked trackpad, left or right | Seek two seconds |
+| A, X or menu button | Open or close the menu (A or X in a browser) |
+| Trigger in the menu or film browser | Pick |
+| Stick or clicked trackpad, up or down | Scroll the film browser |
+| Grip | Center where the head looks |
+
+Point at the lower part of the panel to show the timeline and the laser.
 
 ### Menu
 

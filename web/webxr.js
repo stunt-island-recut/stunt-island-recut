@@ -11,7 +11,8 @@ class FilmXR {
     this.layer = null;
     this.pending = null;
     this.request = null;
-    this.selected = false;
+    this.presses = new Map();
+    this.inputs = [];
     this.frame = this.frame.bind(this);
     if (!window.isSecureContext) {
       this.reason = "WebXR needs a secure connection. Open the player over HTTPS or on localhost.";
@@ -77,8 +78,17 @@ class FilmXR {
       this.local = this.space = local;
       this.recenter = true;
       local.addEventListener("reset", () => { this.recenter = true; });
-      session.addEventListener("select", () => {
-        if (this.session === session) this.selected = !this.selected;
+      // Hold a quick tap until the player has sampled it once.
+      session.addEventListener("selectstart", ({inputSource}) => {
+        if (this.session === session) this.presses.set(inputSource, {down: true, seen: false});
+      });
+      session.addEventListener("selectend", ({inputSource}) => {
+        const press = this.presses.get(inputSource);
+        if (press) press.down = false;
+        if (press && press.seen) this.presses.delete(inputSource);
+      });
+      session.addEventListener("visibilitychange", () => {
+        if (session.visibilityState !== "visible") this.presses.clear();
       });
       session.addEventListener("squeeze", () => {
         if (this.session === session) this.recenter = true;
@@ -106,15 +116,43 @@ class FilmXR {
   reset() {
     this.session = this.layer = this.local = this.space = null;
     this.request = null;
-    this.selected = false;
+    this.presses.clear();
+    this.inputs = [];
     this.schedule();
     this.update();
   }
 
-  takeSelect() {
-    const selected = this.selected;
-    this.selected = false;
-    return selected;
+  // Slot 0 is the left hand and slot 1 the right. A source without a
+  // hand, such as a headset button, takes whichever slot is free.
+  readInputs(frame) {
+    const inputs = [];
+    for (const source of frame.session.inputSources || []) {
+      let slot = source.handedness === "left" ? 0 : 1;
+      if (inputs[slot]) slot = 1 - slot;
+      if (inputs[slot]) break;
+      const press = this.presses.get(source);
+      if (press) {
+        press.seen = true;
+        if (!press.down) this.presses.delete(source);
+      }
+      const pose = frame.getPose(source.targetRaySpace, this.space);
+      const pad = source.gamepad && source.gamepad.mapping === "xr-standard" ? source.gamepad : null;
+      const button = i => !!(pad && pad.buttons[i] && pad.buttons[i].pressed);
+      // Some controllers select by clicking the pad, so that click must
+      // not seek as well. An idle thumb on the pad does nothing.
+      let at = -1;
+      if (pad && pad.axes.length >= 4 && !button(2)) at = 2;
+      else if (button(2) && !press) at = 0;
+      inputs[slot] = {
+        matrix: pose ? pose.transform.matrix : null,
+        select: press ? 1 : 0,
+        menu: button(4) ? 1 : 0,
+        gaze: source.targetRayMode === "tracked-pointer" ? 0 : 1,
+        // Gamepad axes point down. OpenXR sticks point up.
+        stick: at < 0 ? [0, 0] : [pad.axes[at] || 0, -(pad.axes[at + 1] || 0)]
+      };
+    }
+    return inputs;
   }
 
   // At most one suspended player loop. Transfer its pending callback
@@ -151,6 +189,7 @@ class FilmXR {
     if (frame) {
       try {
         this.views = this.pose(frame)?.views;
+        if (this.views?.length) this.inputs = this.readInputs(frame);
       } catch (error) {
         this.exit();
         parent.report("VR tracking stopped. " + error.message);

@@ -65,13 +65,19 @@ void vr_mirror(Vr *vr, int w, int h, int eyes, int crop, int top_down, VrTile ti
 
 /* Enable before the session starts. Sample during VR_RENDER, in the
  * same space and at the same predicted display time as the eyes.
- * Inactive hands have a zero direction. */
+ * Hands without tracking have a zero direction but keep their buttons.
+ * The trigger is always available. playback adds the other inputs,
+ * which stay zero for the game. */
 typedef struct {
     float origin[3], direction[3];
     int pressed;
+    int menu, squeeze;
+    int gaze;       /* The ray starts at the head, so draw no beam. */
+    float stick[2]; /* x right, y up, from a stick or a clicked pad. */
 } VrRay;
-void vr_enable_pointer(Vr *vr);
-void vr_pointers(Vr *vr, VrRay rays[2]);
+void vr_enable_pointer(Vr *vr, int playback);
+/* Returns 0 while another program or the system menu has the input. */
+int vr_pointers(Vr *vr, VrRay rays[2]);
 
 void vr_recenter(Vr *vr);
 /* The runtime asked the program to quit. */

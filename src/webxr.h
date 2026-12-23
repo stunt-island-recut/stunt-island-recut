@@ -10,7 +10,6 @@
 void webxr_enable(int enabled);
 void webxr_next_frame(void);
 Vr *webxr_current(void);
-int webxr_take_select(void);
 int webxr_views(VrEye eyes[2]);
 
 #endif

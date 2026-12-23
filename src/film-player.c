@@ -3559,6 +3559,21 @@ static void step_frame(double *film_time, int dir, int *paused)
     *paused = 1;
 }
 
+/* Fires when a direction is first held, and repeats after a delay. */
+static bool hold_repeat(int dir, double dt, int *held, double *until)
+{
+    if (dir != *held) {
+        *held = dir;
+        *until = 0.40;
+        return dir != 0;
+    }
+    *until -= dt;
+    if (!dir || *until > 0)
+        return false;
+    *until = 0.12;
+    return true;
+}
+
 /* The d-pad seeks two seconds, then repeats while it is held. */
 static void seek_pad(SDL_Gamepad *pad, double *film_time, double dt,
                      int *held, double *until)
@@ -3570,21 +3585,8 @@ static void seek_pad(SDL_Gamepad *pad, double *film_time, double dt,
         if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT))
             dir--;
     }
-    if (dir == 0) {
-        *held = 0;
-        return;
-    }
-    if (dir != *held) {
-        *held = dir;
-        *until = 0.40;
+    if (hold_repeat(dir, dt, held, until))
         *film_time += (double)dir * TICK_HZ * 2.0;
-        return;
-    }
-    *until -= dt;
-    if (*until <= 0) {
-        *film_time += (double)dir * TICK_HZ * 2.0;
-        *until = 0.12;
-    }
 }
 
 /* LB and RB step one frame, then repeat while held. */
@@ -3598,21 +3600,8 @@ static void step_pad(SDL_Gamepad *pad, double *film_time, double dt,
         if (SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER))
             dir--;
     }
-    if (dir == 0) {
-        *held = 0;
-        return;
-    }
-    if (dir != *held) {
-        *held = dir;
-        *until = 0.40;
+    if (hold_repeat(dir, dt, held, until))
         step_frame(film_time, dir, paused);
-        return;
-    }
-    *until -= dt;
-    if (*until <= 0) {
-        step_frame(film_time, dir, paused);
-        *until = 0.12;
-    }
 }
 
 /* The game projects with the same 256-pixel focal length on both
@@ -5650,6 +5639,12 @@ static void draw_overlay(int count)
 
 enum { TIMELINE_MARGIN = 12, TIMELINE_HEIGHT = 44, TIMELINE_MS = 1000 };
 
+/* A horizontal pixel position as a fraction of the film. */
+static float timeline_fraction(float x, float w)
+{
+    return SDL_clamp((x - TIMELINE_MARGIN) / fmaxf(1.f, w - 2 * TIMELINE_MARGIN), 0.f, 1.f);
+}
+
 /* Hover and click share the same strip, even when the bar is hidden.
  * SDL mouse positions are in window coordinates, the HUD uses pixels. */
 static float timeline_position(SDL_Window *window, float x, float y)
@@ -5658,14 +5653,14 @@ static float timeline_position(SDL_Window *window, float x, float y)
     if (!SDL_GetWindowSize(window, &ww, &wh) || !SDL_GetWindowSizeInPixels(window, &pw, &ph) ||
         x < 0 || x >= ww || y < 0 || y >= wh || (wh - y) * ph / wh > TIMELINE_HEIGHT)
         return -1.f;
-    float span = fmaxf(1.f, pw - 2 * TIMELINE_MARGIN);
-    return SDL_clamp((x * pw / ww - TIMELINE_MARGIN) / span, 0.f, 1.f);
+    return timeline_fraction(x * pw / ww, (float)pw);
 }
 
 /* Lay out time, frames and camera details above the bar. Wrap whole
- * fields on narrow windows so the frame count stays visible. */
+ * fields on narrow windows so the frame count stays visible. hover
+ * marks a fraction of the film with its time, unless it is negative. */
 static int build_hud(float *hud, int cap, const Film *film, double film_time, const char *label,
-                     float w)
+                     float w, float hover)
 {
     int frame = (int)film_time;
     int elapsed = frame / TICK_HZ, total = film->frames / TICK_HZ;
@@ -5704,6 +5699,17 @@ static int build_hud(float *hud, int cap, const Film *film, double film_time, co
         if (film->frames > 0)
             x += bar_w * ((float)film->shots[s].time / (float)film->frames);
         nhud = push_quad(hud, nhud, cap, x, 8, 2, 12, 1.f, 1.f, 1.f);
+    }
+    if (hover >= 0) {
+        int at = (int)(hover * film->frames) / TICK_HZ;
+        snprintf(time, sizeof time, "%02d:%02d", at / 60, at % 60);
+        float width = 12.f * strlen(time);
+        float mark = TIMELINE_MARGIN + bar_w * hover;
+        float left = SDL_clamp(mark - width / 2, TIMELINE_MARGIN,
+                               fmaxf(TIMELINE_MARGIN, w - TIMELINE_MARGIN - width));
+        nhud = push_quad(hud, nhud, cap, mark - 1, 6, 3, 16, 1.f, 0.15f, 0.1f);
+        nhud = push_quad(hud, nhud, cap, left - 4, y + 21, width + 6, 20, 0.08f, 0.08f, 0.08f);
+        nhud = push_text(hud, nhud, cap, left, y + 24, time);
     }
     return nhud;
 }
@@ -6010,6 +6016,186 @@ static void panel_mvp(float *out, const VrEye *xr, Panel screen)
     panel[14] = -screen.distance;
     panel[15] = 1.f;
     multiply(out, pv, panel);
+}
+
+/* Where the ray meets the plane used by panel_mvp, as fractions of the
+ * panel from its top left. Returns false if the ray points away. */
+static bool panel_point(const VrRay *ray, Panel screen, float *u, float *v)
+{
+    if (ray->direction[2] >= 0)
+        return false;
+    float t = (-screen.distance - ray->origin[2]) / ray->direction[2];
+    *u = 0.5f + (ray->origin[0] + t * ray->direction[0]) / screen.width;
+    *v = 0.5f - (ray->origin[1] + t * ray->direction[1]) * PANEL_W /
+                (screen.width * PANEL_H);
+    return t > 0;
+}
+
+static LivePointer panel_hit(const VrRay *ray, Panel screen)
+{
+    float u, v;
+    if (!panel_point(ray, screen, &u, &v) || !(u >= 0 && u < 1 && v >= 0 && v < 1))
+        return (LivePointer){0};
+    return (LivePointer){.hit = true, .pressed = ray->pressed, .u = u, .v = v};
+}
+
+/* Keep the hand in use until only the other one points at the panel or
+ * the other one pulls its trigger. */
+static LivePointer panel_pick(const VrRay rays[2], Panel screen, int *hand)
+{
+    LivePointer current = panel_hit(&rays[*hand], screen);
+    LivePointer other = panel_hit(&rays[1 - *hand], screen);
+    if (other.hit && (!current.hit || (other.pressed && !current.pressed))) {
+        *hand = 1 - *hand;
+        return other;
+    }
+    return current;
+}
+
+/* The panel matrix is still bound. Its x/y units are panel pixels,
+ * while its z axis is in metres relative to the screen. */
+static void draw_laser(const VrRay *ray, LivePointer hit, Panel screen)
+{
+    float scale = PANEL_W / screen.width;
+    float x = hit.u * PANEL_W, y = (1 - hit.v) * PANEL_H;
+    if (!ray->gaze) {
+        const float line[2 * 6] = {
+            PANEL_W / 2 + scale * ray->origin[0], PANEL_H / 2 + scale * ray->origin[1],
+            screen.distance + ray->origin[2], 1, 0.15f, 0.1f,
+            x, y, 0, 1, 0.15f, 0.1f,
+        };
+        bind_vertices(line, 2, 3);
+        glDrawArrays(GL_LINES, 0, 2);
+    }
+    float dot[12 * 6];
+    int n = push_quad(dot, 0, 12, x - 6, y - 6, 12, 12, 1, 1, 1);
+    n = push_quad(dot, n, 12, x - 4, y - 4, 8, 8, 1, hit.pressed ? 0.7f : 0, 0);
+    draw_tris(dot, n);
+}
+
+/* The film player's use of the controllers. The buttons are those of the
+ * previous frame. Only a new press acts. */
+typedef struct {
+    VrRay ray;
+    LivePointer hit;
+    int hand;
+    bool pressed[2], menu[2], squeeze[2];
+    bool scrubbing;
+    float hover; /* Fraction of the film under the laser, or negative. */
+    int seek, scroll;
+    double seek_until, scroll_until;
+} VrControls;
+
+/* Panel pixels. The bar is easier to hit than with a mouse, and pointing
+ * anywhere near it brings the hidden timeline up. */
+enum { VR_TIMELINE_HEIGHT = 64, VR_TIMELINE_REVEAL = 192 };
+
+static void push_key(SDL_Keycode key)
+{
+    SDL_Event event = {.key = {.type = SDL_EVENT_KEY_DOWN, .key = key, .down = true}};
+    SDL_PushEvent(&event);
+}
+
+/* The menu and the browser take window coordinates in a 4:3 frame. */
+static void push_panel_mouse(SDL_Window *window, LivePointer at, bool click)
+{
+    int w, h;
+    if (!SDL_GetWindowSize(window, &w, &h))
+        return;
+    float unit = SDL_min(w / 4.f, h / 3.f);
+    float x = w / 2.f + (at.u - 0.5f) * 4 * unit;
+    float y = h / 2.f + (at.v - 0.5f) * 3 * unit;
+    SDL_Event event = {.motion = {.type = SDL_EVENT_MOUSE_MOTION, .x = x, .y = y}};
+    SDL_PushEvent(&event);
+    if (click) {
+        event = (SDL_Event){.button = {.type = SDL_EVENT_MOUSE_BUTTON_DOWN,
+                                       .button = SDL_BUTTON_LEFT, .down = true, .x = x, .y = y}};
+        SDL_PushEvent(&event);
+    }
+}
+
+/* Samples both hands for the frame about to be drawn. Menu input goes
+ * through the event queue and acts on the next frame. Returns true while
+ * the timeline should be visible. */
+static bool vr_controls(VrControls *c, Vr *vr, Panel screen, SDL_Window *window,
+                        const Film *film, bool menu_open, bool browser_open, double dt,
+                        double *film_time, int *paused)
+{
+    VrRay rays[2];
+    c->hit = (LivePointer){0};
+    c->hover = -1.f;
+    if (!vr_pointers(vr, rays)) {
+        /* The press that closes the system menu is not for the film. */
+        *c = (VrControls){.hand = c->hand, .hover = -1.f, .pressed = {true, true},
+                          .menu = {true, true}, .squeeze = {true, true}};
+        return false;
+    }
+    bool click[2], menu = false, center = false;
+    float x = 0.f, y = 0.f;
+    for (int i = 0; i < 2; i++) {
+        click[i] = rays[i].pressed && !c->pressed[i];
+        menu |= rays[i].menu && !c->menu[i];
+        center |= rays[i].squeeze && !c->squeeze[i];
+        c->pressed[i] = rays[i].pressed;
+        c->menu[i] = rays[i].menu;
+        c->squeeze[i] = rays[i].squeeze;
+        if (fabsf(rays[i].stick[0]) > fabsf(x))
+            x = rays[i].stick[0];
+        if (fabsf(rays[i].stick[1]) > fabsf(y))
+            y = rays[i].stick[1];
+    }
+    const float threshold = 0.6f;
+    int seek = fabsf(x) > threshold && fabsf(x) > fabsf(y) ? (x > 0 ? 1 : -1) : 0;
+    int scroll = fabsf(y) > threshold && !seek ? (y > 0 ? 1 : -1) : 0;
+    if (center)
+        vr_recenter(vr);
+
+    if (menu_open || browser_open || menu)
+        c->scrubbing = false;
+    if (!c->scrubbing)
+        c->hit = panel_pick(rays, screen, &c->hand);
+    c->ray = rays[c->hand];
+    if (menu) {
+        push_key(browser_open ? SDLK_O : SDLK_M);
+        return false;
+    }
+    if (menu_open || browser_open) {
+        c->seek = 0;
+        if (c->hit.hit)
+            push_panel_mouse(window, c->hit, click[c->hand]);
+        if (hold_repeat(scroll, dt, &c->scroll, &c->scroll_until)) {
+            SDL_Event event = {.wheel = {.type = SDL_EVENT_MOUSE_WHEEL, .y = (float)scroll}};
+            SDL_PushEvent(&event);
+        }
+        return false;
+    }
+
+    if (hold_repeat(seek, dt, &c->seek, &c->seek_until))
+        *film_time += seek * TICK_HZ * 2.0;
+    float height = (1.f - c->hit.v) * PANEL_H;
+    bool on_bar = c->hit.hit && height <= VR_TIMELINE_HEIGHT && film->frames > 0;
+    if (c->scrubbing) {
+        c->scrubbing = c->ray.pressed;
+    } else if (on_bar && click[c->hand]) {
+        c->scrubbing = true;
+    } else if (click[0] || click[1]) {
+        *paused = !*paused;
+    }
+    if (c->scrubbing) {
+        /* The drag may leave the bar and the panel. Without tracking the
+         * film stays where it is. */
+        float u, v;
+        if (!panel_point(&c->ray, screen, &u, &v))
+            return true;
+        c->hover = timeline_fraction(u * PANEL_W, PANEL_W);
+        c->hit = (LivePointer){.hit = true, .pressed = true, .u = SDL_clamp(u, 0.f, 1.f),
+                               .v = 1.f - 14.f / PANEL_H};
+        *film_time = c->hover * (double)film->frames;
+        return true;
+    }
+    if (on_bar)
+        c->hover = timeline_fraction(c->hit.u * PANEL_W, PANEL_W);
+    return seek || (c->hit.hit && height <= VR_TIMELINE_REVEAL);
 }
 
 static void stereo_label(char *label, size_t size, const View3d *v3d, int vr_live,
@@ -6331,6 +6517,8 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
     render_menus(&menu, &settings, &v3d.aspect43, &v3d.game_pixels, &fullscreen,
                  &wire, &full_bright, NULL);
     VrSettings headset = {0};
+    /* The trigger that picked this film may still be held. */
+    VrControls controls = {.hand = 1, .hover = -1.f, .pressed = {!capturing, !capturing}};
 #ifdef __EMSCRIPTEN__
     /* WebXR sessions come and go without reopening the film. */
     headset.scale = 1.f;
@@ -6367,8 +6555,6 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         }
 #ifdef __EMSCRIPTEN__
         vr = webxr_current();
-        if (vr && webxr_take_select())
-            paused = !paused;
 #endif
         bool seeking = false;
         bool show_timeline = false;
@@ -6601,15 +6787,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
             show_timeline = now < timeline_until;
             if (!paused)
                 film_time += dt * TICK_HZ;
-            if (film_time < 0)
-                film_time = 0;
-            if (film->frames > 0 && film_time > film->frames)
-                film_time = film->frames;
-            /* The game stops its sound when the film ends. */
-            film_audio_update(audio, film_time,
-                              !paused && (film->frames <= 0 || film_time < film->frames));
         }
-
 
         VrEye xr[2];
 #ifdef __EMSCRIPTEN__
@@ -6626,6 +6804,23 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         int view_count = vr_state == VR_RENDER ? 2 : 0;
 #endif
         int vr_live = view_count > 0;
+        if (!vr_live) {
+            /* A trigger held on the way back must be released first. */
+            controls = (VrControls){.hand = controls.hand, .hover = -1.f, .pressed = {true, true},
+                                    .menu = {true, true}, .squeeze = {true, true}};
+        } else if (vr_controls(&controls, vr, panel_geometry(&headset), window, film, menu.open,
+                               browser.open, dt, &film_time, &paused)) {
+            timeline_until = SDL_GetTicks() + TIMELINE_MS;
+            show_timeline = true;
+        }
+        if (film_time < 0)
+            film_time = 0;
+        if (film->frames > 0 && film_time > film->frames)
+            film_time = film->frames;
+        /* The game stops its sound when the film ends. Hold it during a
+         * drag instead of restarting it at every position. */
+        film_audio_update(audio, film_time, !paused && !controls.scrubbing &&
+                          (film->frames <= 0 || film_time < film->frames));
 
         Shot shot = shot_at(film, film_time);
         if (chase < 0 || !followable(&film->slots[chase], film_time))
@@ -6784,9 +6979,13 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                 if (!cam.on && external.mode == CAM_FILM)
                     draw_overlay(build_title(film, film_time, PANEL_W, PANEL_H));
                 if (show_timeline)
-                    draw_tris(hud, build_hud(hud, HUD_CAP, film, film_time, label, PANEL_W));
+                    draw_tris(hud, build_hud(hud, HUD_CAP, film, film_time, label, PANEL_W,
+                                             controls.hover));
                 draw_overlay(build_menu(&menu, PANEL_W, PANEL_H));
                 draw_overlay(build_browser(&browser, PANEL_W, PANEL_H));
+                /* Keep the laser out of the picture while the film plays. */
+                if (controls.hit.hit && (menu.open || browser.open || show_timeline))
+                    draw_laser(&controls.ray, controls.hit, panel_geometry(&headset));
 #ifndef __EMSCRIPTEN__
                 vr_finish_eye(vr, e);
 #endif
@@ -6842,7 +7041,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         ortho(hud_m, (float)w, (float)h);
         glUniformMatrix4fv(mvp_loc, 1, GL_FALSE, hud_m);
         if (show_timeline)
-            draw_tris(hud, build_hud(hud, HUD_CAP, film, film_time, label, (float)w));
+            draw_tris(hud, build_hud(hud, HUD_CAP, film, film_time, label, (float)w, -1.f));
         draw_overlay(build_menu(&menu, w, h));
         draw_overlay(build_browser(&browser, w, h));
         present_window(window);
@@ -8395,7 +8594,8 @@ static void print_help(void)
          "  --vr             Show the film on an OpenXR headset (SteamVR,\n"
          "                   Monado, WiVRn). The window shows the left eye.\n"
          "                   STUNT_VR_SIM=1 uses a simulated headset, which\n"
-         "                   also works with --frame.\n"
+         "                   also works with --frame. STUNT_VR_SIM_AIM=X,Y,Z[,1]\n"
+         "                   aims a controller, and 1 holds its trigger.\n"
          "  --shot FILE      Draw the viewer into a 640x480 BMP, print the\n"
          "                   HUD lines on stderr, and exit.\n"
          "  --               Treat all remaining arguments as paths.\n"
@@ -8442,6 +8642,15 @@ static void print_help_input(void)
          "  Home, End                                   Convergence nearer, farther\n"
          "  R                       Y                   VR: center where the head looks\n"
          "  H                                           VR: follow camera pitch and roll\n"
+         "\n"
+         "VR controllers (either hand)\n"
+         "  Trigger on the timeline                     Seek, drag to scrub\n"
+         "  Trigger elsewhere                           Pause and resume\n"
+         "  Stick or clicked trackpad, left or right    Seek two seconds\n"
+         "  A, X or menu button                         Open or close the menu\n"
+         "  Trigger in the menu or film browser         Pick\n"
+         "  Stick or clicked trackpad, up or down       Scroll the film browser\n"
+         "  Grip                                        Center where the head looks\n"
          "\n"
          "Menu\n"
          "  Keyboard, mouse         Gamepad             Action\n"
@@ -8874,6 +9083,7 @@ int film_main(int argc, char **argv)
             gl_close(&gl);
             return 1;
         }
+        vr_enable_pointer(vr, 1);
         fprintf(stderr, "stunt-film: VR: %s\n", vr_description(vr));
         /* xrWaitFrame paces the frames. */
         if (!capturing)
@@ -9122,7 +9332,7 @@ FilmRenderer *film_renderer_open(const char *directory, bool vr, GameMenu *game,
             film_renderer_close(r);
             return NULL;
         }
-        vr_enable_pointer(r->vr);
+        vr_enable_pointer(r->vr, 0);
         fprintf(stderr, "stunt-sdl3: VR: %s\n", vr_description(r->vr));
     }
     glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &r->max_size);
@@ -9382,21 +9592,6 @@ static void draw_guest_panel(FilmRenderer *r, const VrEye *eye, Panel screen)
     draw_panel_strip(r, quad, SDL_arraysize(quad));
 }
 
-/* Intersect the OpenXR aim ray with the very same plane used by panel_mvp.
- * The panel's origin is bottom left, the guest cursor's is top left. */
-static LivePointer panel_hit(const VrRay *ray, Panel screen)
-{
-    if (ray->direction[2] >= 0)
-        return (LivePointer){0};
-    float t = (-screen.distance - ray->origin[2]) / ray->direction[2];
-    float u = 0.5f + (ray->origin[0] + t * ray->direction[0]) / screen.width;
-    float v = 0.5f - (ray->origin[1] + t * ray->direction[1]) * PANEL_W /
-                     (screen.width * PANEL_H);
-    if (!(t > 0 && u >= 0 && u < 1 && v >= 0 && v < 1))
-        return (LivePointer){0};
-    return (LivePointer){.hit = true, .pressed = ray->pressed, .u = u, .v = v};
-}
-
 /* Use the pose and crop of the displayed frame. A desktop click in
  * either eye becomes a seat-space ray, just like a controller aim. */
 LivePointer film_mirror_hit(const FilmRenderer *r, float x, float y)
@@ -9419,28 +9614,6 @@ LivePointer film_mirror_hit(const FilmRenderer *r, float x, float y)
         return panel_hit(&ray, r->mirror_panel);
     }
     return (LivePointer){0};
-}
-
-/* The guest panel matrix is still bound. Its x/y units are panel pixels,
- * while its z axis is in metres relative to the screen. */
-static void draw_laser(const VrRay *ray, LivePointer hit, Panel screen)
-{
-    float scale = PANEL_W / screen.width;
-    float x = hit.u * PANEL_W, y = (1 - hit.v) * PANEL_H;
-    float line[][3] = {
-        {PANEL_W / 2 + scale * ray->origin[0], PANEL_H / 2 + scale * ray->origin[1],
-         screen.distance + ray->origin[2]},
-        {x, y, 0},
-    };
-    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, line);
-    glDisableVertexAttribArray(1);
-    glVertexAttrib3f(1, 1, 0.15f, 0.1f);
-    glDrawArrays(GL_LINES, 0, 2);
-    glEnableVertexAttribArray(1);
-    float dot[12 * 6];
-    int n = push_quad(dot, 0, 12, x - 6, y - 6, 12, 12, 1, 1, 1);
-    n = push_quad(dot, n, 12, x - 4, y - 4, 8, 8, 1, hit.pressed ? 0.7f : 0, 0);
-    draw_tris(dot, n);
 }
 
 typedef struct {
@@ -9540,13 +9713,7 @@ static bool draw_headset(FilmRenderer *r, const uint8_t *panel, const FlightDeck
         VrRay rays[2];
         if (pointer) {
             vr_pointers(r->vr, rays);
-            int hand = r->pointer_hand;
-            LivePointer current = panel_hit(&rays[hand], screen);
-            LivePointer other = panel_hit(&rays[1 - hand], screen);
-            if (other.hit && (!current.hit || (other.pressed && !current.pressed))) {
-                r->pointer_hand = 1 - hand;
-                current = other;
-            }
+            LivePointer current = panel_pick(rays, screen, &r->pointer_hand);
             /* Leaving the screen releases the mouse, but keeping the
              * trigger held must not click again on re-entry. */
             current.pressed = rays[r->pointer_hand].pressed;

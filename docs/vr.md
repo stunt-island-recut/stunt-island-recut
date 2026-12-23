@@ -41,11 +41,15 @@ the timeline appear on a panel in front of you.
 
 | Action | Control |
 | --- | --- |
-| Pause or resume | Select (usually the trigger) or Space |
+| Pause or resume | Select (usually the trigger) away from the timeline, or Space |
+| Seek | Select on the timeline and drag, or push the stick left or right |
+| Open or close the menu | A or X, or M |
 | Recenter position and heading | Squeeze the grip or press R |
 | Follow camera pitch and roll | H |
 | Grow or shrink the world | Page Up or Page Down |
 | Return to the page at the current film position | **Exit VR** or the headset's exit control |
+
+See [VR controllers](#vr-controllers) for the laser pointer.
 
 During immersive playback the page shows **Playing in headset**.
 Stopping, switching films or opening the model viewer ends the session.
@@ -145,6 +149,31 @@ The timeline shows for one second at the start and after a seek or
 frame step. Hover along the bottom of the desktop window to keep it
 visible. The window still takes the mouse and keyboard.
 
+### VR controllers
+
+These work with either hand, on OpenXR and in WebXR browsers.
+
+| Control | Action |
+| --- | --- |
+| Trigger on the timeline | Seek there. Hold and drag to scrub |
+| Trigger elsewhere | Pause or resume |
+| Stick left or right | Seek two seconds, repeating while held |
+| A or X, or the menu button | Open or close the menu |
+| Trigger in the menu or film browser | Pick the row under the laser |
+| Stick up or down | Scroll the film browser |
+| Grip | Center the view where the head looks now |
+
+Point at the lower quarter of the panel to bring up the timeline and the
+laser. A red mark shows the time under the pointer. A drag continues when
+the laser leaves the bar, and the sound pauses until you let go. The laser
+stays hidden while you watch and point elsewhere.
+
+On controllers with a trackpad instead of a stick, click its edge. If that
+click is also the select action, as on Daydream, use the timeline to seek.
+Browsers offer the menu on A or X only, because WebXR reserves the
+controllers' own menu buttons. **Open film** there leaves VR for the
+page's film list.
+
 ### NixOS and SteamVR
 
 SteamVR's `vrclient` is built for other distributions. It loads
@@ -165,6 +194,10 @@ ahead. The window shows both eyes side by side by default, and `--frame` works:
 STUNT_VR_SIM=1 nix run .#film-player -- --vr --frame 900 /tmp/vr.bmp \
   ../StuntIsl/VAULT/PLANES.FLM ../StuntIsl
 ```
+
+Add `STUNT_VR_SIM_AIM=X,Y,Z` to aim a right controller at a point in the
+seat's space, in metres. A fourth value of 1 holds its trigger. With the
+default panel, `0.5,-1.16,-2.5` is on the timeline.
 
 Monado's null compositor runs the real OpenXR path with no headset
 and no display. Its IPC socket lives in `XDG_RUNTIME_DIR`, which must

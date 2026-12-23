@@ -70,6 +70,8 @@ struct Vr {
     XrSpace local, head;
     XrActionSet actions;
     XrAction aim, select;
+    /* Playback only. */
+    XrAction menu, squeeze, stick, pad, pad_click;
     XrPath hands[2];
     XrSpace rays[2];
     int pointer_enabled;
@@ -639,26 +641,60 @@ static XrPath input_path(Vr *vr, const char *path)
     return XR_SUCCEEDED(xrStringToPath(vr->instance, path, &result)) ? result : XR_NULL_PATH;
 }
 
-static int suggest_pointer(Vr *vr, const char *profile, const char *button)
+/* Inputs below /user/hand/<hand>/input. NULL where a controller has none.
+ * A pad counts only while clicked, since a thumb rests on it. */
+typedef struct {
+    const char *name, *trigger, *menu[2], *squeeze, *stick, *pad, *pad_click;
+} Profile;
+
+static const Profile profiles[] = {
+    {.name = "khr/simple_controller", .trigger = "select/click",
+     .menu = {"menu/click", "menu/click"}},
+    {.name = "oculus/touch_controller", .trigger = "trigger/value",
+     .menu = {"x/click", "a/click"}, .squeeze = "squeeze/value", .stick = "thumbstick"},
+    {.name = "valve/index_controller", .trigger = "trigger/click",
+     .menu = {"a/click", "a/click"}, .squeeze = "squeeze/force", .stick = "thumbstick"},
+    {.name = "htc/vive_controller", .trigger = "trigger/click",
+     .menu = {"menu/click", "menu/click"}, .squeeze = "squeeze/click",
+     .pad = "trackpad", .pad_click = "trackpad/click"},
+    {.name = "microsoft/motion_controller", .trigger = "trigger/value",
+     .menu = {"menu/click", "menu/click"}, .squeeze = "squeeze/click", .stick = "thumbstick"},
+};
+
+static int suggest_pointer(Vr *vr, const Profile *profile, int playback)
 {
-    XrActionSuggestedBinding bindings[4];
+    XrActionSuggestedBinding bindings[14];
+    uint32_t count = 0;
+    char path[XR_MAX_PATH_LENGTH];
     for (int i = 0; i < 2; ++i) {
-        const char *hand = i ? "/user/hand/right" : "/user/hand/left";
-        char path[XR_MAX_PATH_LENGTH];
-        snprintf(path, sizeof path, "%s/input/aim/pose", hand);
-        bindings[2 * i] = (XrActionSuggestedBinding){vr->aim, input_path(vr, path)};
-        snprintf(path, sizeof path, "%s/input/%s", hand, button);
-        bindings[2 * i + 1] = (XrActionSuggestedBinding){vr->select, input_path(vr, path)};
+        const struct {
+            XrAction action;
+            const char *input;
+        } inputs[] = {
+            {vr->aim, "aim/pose"}, {vr->select, profile->trigger},
+            {vr->menu, profile->menu[i]}, {vr->squeeze, profile->squeeze},
+            {vr->stick, profile->stick}, {vr->pad, profile->pad},
+            {vr->pad_click, profile->pad_click},
+        };
+        size_t used = playback ? sizeof inputs / sizeof inputs[0] : 2;
+        for (size_t k = 0; k < used; ++k) {
+            if (!inputs[k].input)
+                continue;
+            snprintf(path, sizeof path, "/user/hand/%s/input/%s", i ? "right" : "left",
+                     inputs[k].input);
+            bindings[count++] = (XrActionSuggestedBinding){inputs[k].action, input_path(vr, path)};
+        }
     }
+    snprintf(path, sizeof path, "/interaction_profiles/%s", profile->name);
     XrInteractionProfileSuggestedBinding info = {
         .type = XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING,
-        .interactionProfile = input_path(vr, profile),
-        .countSuggestedBindings = 4, .suggestedBindings = bindings,
+        .interactionProfile = input_path(vr, path),
+        .countSuggestedBindings = count, .suggestedBindings = bindings,
     };
     return XR_SUCCEEDED(xrSuggestInteractionProfileBindings(vr->instance, &info));
 }
 
-void vr_enable_pointer(Vr *vr)
+void vr_enable_pointer(Vr *vr, int playback)
 {
     if (vr->sim)
         return;
@@ -671,27 +707,36 @@ void vr_enable_pointer(Vr *vr)
         goto fail;
     vr->hands[0] = input_path(vr, "/user/hand/left");
     vr->hands[1] = input_path(vr, "/user/hand/right");
-    XrActionCreateInfo aim = {
-        .type = XR_TYPE_ACTION_CREATE_INFO, .actionType = XR_ACTION_TYPE_POSE_INPUT,
-        .actionName = "aim", .localizedActionName = "Point at screen",
-        .countSubactionPaths = 2, .subactionPaths = vr->hands,
+    const struct {
+        XrAction *action;
+        XrActionType type;
+        const char *name, *label;
+    } actions[] = {
+        {&vr->aim, XR_ACTION_TYPE_POSE_INPUT, "aim", "Point at screen"},
+        {&vr->select, XR_ACTION_TYPE_BOOLEAN_INPUT, "click",
+         playback ? "Select, or pause the film" : "Left mouse button"},
+        {&vr->menu, XR_ACTION_TYPE_BOOLEAN_INPUT, "menu", "Menu"},
+        {&vr->squeeze, XR_ACTION_TYPE_BOOLEAN_INPUT, "recenter", "Recenter"},
+        {&vr->stick, XR_ACTION_TYPE_VECTOR2F_INPUT, "seek", "Seek and scroll"},
+        {&vr->pad, XR_ACTION_TYPE_VECTOR2F_INPUT, "pad", "Seek and scroll with the pad"},
+        {&vr->pad_click, XR_ACTION_TYPE_BOOLEAN_INPUT, "pad_click", "Use the pad"},
     };
-    XrActionCreateInfo click = {
-        .type = XR_TYPE_ACTION_CREATE_INFO, .actionType = XR_ACTION_TYPE_BOOLEAN_INPUT,
-        .actionName = "click", .localizedActionName = "Left mouse button",
-        .countSubactionPaths = 2, .subactionPaths = vr->hands,
-    };
-    result = xrCreateAction(vr->actions, &aim, &vr->aim);
-    if (XR_FAILED(result))
-        goto fail;
-    result = xrCreateAction(vr->actions, &click, &vr->select);
-    if (XR_FAILED(result))
-        goto fail;
-    int supported = suggest_pointer(vr, "/interaction_profiles/khr/simple_controller", "select/click");
-    supported |= suggest_pointer(vr, "/interaction_profiles/oculus/touch_controller", "trigger/value");
-    supported |= suggest_pointer(vr, "/interaction_profiles/valve/index_controller", "trigger/click");
-    supported |= suggest_pointer(vr, "/interaction_profiles/htc/vive_controller", "trigger/click");
-    supported |= suggest_pointer(vr, "/interaction_profiles/microsoft/motion_controller", "trigger/value");
+    size_t used = playback ? sizeof actions / sizeof actions[0] : 2;
+    for (size_t i = 0; i < used; ++i) {
+        XrActionCreateInfo info = {
+            .type = XR_TYPE_ACTION_CREATE_INFO, .actionType = actions[i].type,
+            .countSubactionPaths = 2, .subactionPaths = vr->hands,
+        };
+        snprintf(info.actionName, sizeof info.actionName, "%s", actions[i].name);
+        snprintf(info.localizedActionName, sizeof info.localizedActionName, "%s",
+                 actions[i].label);
+        result = xrCreateAction(vr->actions, &info, actions[i].action);
+        if (XR_FAILED(result))
+            goto fail;
+    }
+    int supported = 0;
+    for (size_t i = 0; i < sizeof profiles / sizeof profiles[0]; ++i)
+        supported |= suggest_pointer(vr, &profiles[i], playback);
     if (!supported) {
         fprintf(stderr, "OpenXR: no supported pointer profile\n");
         return;
@@ -718,18 +763,71 @@ fail:
     xr_fail(vr, "controller setup", result);
 }
 
-void vr_pointers(Vr *vr, VrRay rays[2])
+static int button_down(Vr *vr, XrAction action, int hand)
+{
+    if (action == XR_NULL_HANDLE)
+        return 0;
+    XrActionStateGetInfo get = {
+        .type = XR_TYPE_ACTION_STATE_GET_INFO, .action = action, .subactionPath = vr->hands[hand],
+    };
+    XrActionStateBoolean state = {.type = XR_TYPE_ACTION_STATE_BOOLEAN};
+    return XR_SUCCEEDED(xrGetActionStateBoolean(vr->session, &get, &state)) &&
+           state.isActive && state.currentState;
+}
+
+static void read_stick(Vr *vr, XrAction action, int hand, float out[2])
+{
+    if (action == XR_NULL_HANDLE)
+        return;
+    XrActionStateGetInfo get = {
+        .type = XR_TYPE_ACTION_STATE_GET_INFO, .action = action, .subactionPath = vr->hands[hand],
+    };
+    XrActionStateVector2f state = {.type = XR_TYPE_ACTION_STATE_VECTOR2F};
+    if (XR_SUCCEEDED(xrGetActionStateVector2f(vr->session, &get, &state)) && state.isActive) {
+        out[0] = state.currentState.x;
+        out[1] = state.currentState.y;
+    }
+}
+
+/* STUNT_VR_SIM_AIM=X,Y,Z[,TRIGGER] aims a right controller at a point
+ * in the seat's space, in metres. */
+static void sim_pointer(VrRay *ray)
+{
+    const char *aim = getenv("STUNT_VR_SIM_AIM");
+    float x, y, z;
+    int trigger = 0;
+    if (!aim || sscanf(aim, "%f,%f,%f,%d", &x, &y, &z, &trigger) < 3)
+        return;
+    *ray = (VrRay){.origin = {0.2f, -0.3f, -0.3f}, .pressed = trigger != 0};
+    ray->direction[0] = x - ray->origin[0];
+    ray->direction[1] = y - ray->origin[1];
+    ray->direction[2] = z - ray->origin[2];
+}
+
+int vr_pointers(Vr *vr, VrRay rays[2])
 {
     memset(rays, 0, 2 * sizeof *rays);
+    if (vr->sim) {
+        sim_pointer(&rays[1]);
+        return 1;
+    }
     if (!vr->pointer_enabled)
-        return;
+        return 0;
     XrActiveActionSet active = {vr->actions, XR_NULL_PATH};
     XrActionsSyncInfo sync = {
         .type = XR_TYPE_ACTIONS_SYNC_INFO, .countActiveActionSets = 1, .activeActionSets = &active,
     };
     if (xrSyncActions(vr->session, &sync) != XR_SUCCESS)
-        return;
+        return 0;
     for (int i = 0; i < 2; ++i) {
+        VrRay *ray = &rays[i];
+        ray->pressed = button_down(vr, vr->select, i);
+        ray->menu = button_down(vr, vr->menu, i);
+        ray->squeeze = button_down(vr, vr->squeeze, i);
+        read_stick(vr, vr->stick, i, ray->stick);
+        if (button_down(vr, vr->pad_click, i))
+            read_stick(vr, vr->pad, i, ray->stick);
+
         XrActionStateGetInfo get = {
             .type = XR_TYPE_ACTION_STATE_GET_INFO, .action = vr->aim, .subactionPath = vr->hands[i],
         };
@@ -743,13 +841,11 @@ void vr_pointers(Vr *vr, VrRay rays[2])
             continue;
         float m[9];
         quat_matrix(&loc.pose.orientation, m);
-        XrVector3f p = loc.pose.position;
-        rays[i] = (VrRay){.origin = {p.x, p.y, p.z}, .direction = {-m[2], -m[5], -m[8]}};
-        get.action = vr->select;
-        XrActionStateBoolean click = {.type = XR_TYPE_ACTION_STATE_BOOLEAN};
-        if (XR_SUCCEEDED(xrGetActionStateBoolean(vr->session, &get, &click)))
-            rays[i].pressed = click.isActive && click.currentState;
+        const XrVector3f *p = &loc.pose.position;
+        memcpy(ray->origin, (float[]){p->x, p->y, p->z}, sizeof ray->origin);
+        memcpy(ray->direction, (float[]){-m[2], -m[5], -m[8]}, sizeof ray->direction);
     }
+    return 1;
 }
 
 /* Start in unmodified LOCAL. Only an explicit user request moves the

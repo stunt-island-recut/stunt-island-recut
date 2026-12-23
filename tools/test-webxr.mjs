@@ -25,6 +25,8 @@ class Clock extends EventTarget {
 }
 
 class Session extends Clock {
+  inputSources = [];
+
   async requestReferenceSpace(type) {
     assert.equal(type, "local");
     const space = new EventTarget();
@@ -116,9 +118,60 @@ assert.equal(draws.length, 1);
 const transform = {matrix: [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]};
 session.tick({session, getViewerPose: () => ({views: [{}, {}], transform})});
 assert.equal(draws[1], session.target);
-session.dispatchEvent(new Event("select"));
-assert.equal(player.takeSelect(), true);
-assert.equal(player.takeSelect(), false);
+
+// Controllers reach the player as a left and a right slot per frame.
+const button = (pressed = false) => ({pressed});
+const controller = (handedness, gamepad) => ({
+  handedness, gamepad, targetRayMode: "tracked-pointer", targetRaySpace: {}
+});
+const select = (type, inputSource) =>
+  session.dispatchEvent(Object.assign(new Event(type), {inputSource}));
+const sample = () => {
+  session.tick({
+    session, getViewerPose: () => ({views: [{}, {}], transform}), getPose: () => ({transform})
+  });
+  return player.inputs;
+};
+const right = controller("right", {
+  mapping: "xr-standard", axes: [0, 0, 0.75, -0.5],
+  buttons: [button(), button(), button(), button(), button(true)]
+});
+const left = controller("left");
+session.inputSources = [right, left];
+let inputs = sample();
+assert.equal(inputs[1].menu, 1);
+assert.deepEqual([...inputs[1].stick], [0.75, 0.5]);
+assert.equal(inputs[1].matrix, transform.matrix);
+assert.equal(inputs[0].select, 0);
+
+// A tap between two frames is pressed for exactly one of them. A held
+// trigger lasts until its release.
+select("selectstart", left);
+select("selectend", left);
+assert.equal(sample()[0].select, 1);
+assert.equal(sample()[0].select, 0);
+select("selectstart", right);
+assert.equal(sample()[1].select, 1);
+assert.equal(sample()[1].select, 1);
+select("selectend", right);
+assert.equal(sample()[1].select, 0);
+
+// A clicked pad seeks unless the same click is the select action.
+const pad = controller("none", {
+  mapping: "xr-standard", axes: [-1, 0], buttons: [button(), button(), button()]
+});
+session.inputSources = [pad];
+assert.deepEqual([...sample()[1].stick], [0, 0]);
+pad.gamepad.buttons[2].pressed = true;
+assert.equal(sample()[1].stick[0], -1);
+select("selectstart", pad);
+assert.deepEqual([...sample()[1].stick], [0, 0]);
+
+// Losing focus releases the trigger without waiting for selectend.
+session.visibilityState = "visible-blurred";
+session.dispatchEvent(new Event("visibilitychange"));
+assert.equal(sample()[1].select, 0);
+draws.length = 2;
 session.dispatchEvent(new Event("squeeze"));
 assert.ok(player.recenter);
 

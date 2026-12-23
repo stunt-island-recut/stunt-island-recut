@@ -49,10 +49,6 @@ Vr *webxr_current(void)
     return headset.target ? &headset : NULL;
 }
 
-EM_JS(int, webxr_take_select, (), {
-    return window.filmXR.takeSelect();
-});
-
 EM_JS(void, vr_recenter, (Vr *vr), {
     window.filmXR.recenter = true;
 });
@@ -67,6 +63,37 @@ EM_JS(int, read_view, (int i, float *pose, float *projection, int *rect), {
     HEAP32.set([vp.x, vp.y, vp.width, vp.height], rect >> 2);
     return 1;
 });
+
+EM_JS(int, read_input, (int i, float *pose, float *stick, int *buttons), {
+    const input = window.filmXR.inputs[i];
+    if (!input) return 0;
+    HEAPF32.set(input.stick, stick >> 2);
+    HEAP32.set([input.select, input.menu, input.gaze], buttons >> 2);
+    if (input.matrix) HEAPF32.set(input.matrix, pose >> 2);
+    return 1;
+});
+
+/* The page recenters on the session's squeeze event. That also covers
+ * controllers without a gamepad, so squeeze stays zero here. */
+int vr_pointers(Vr *vr, VrRay rays[2])
+{
+    (void)vr;
+    for (int i = 0; i < 2; i++) {
+        float m[16] = {0};
+        int buttons[3];
+        rays[i] = (VrRay){0};
+        if (!read_input(i, m, rays[i].stick, buttons))
+            continue;
+        rays[i].pressed = buttons[0];
+        rays[i].menu = buttons[1];
+        rays[i].gaze = buttons[2];
+        for (int k = 0; k < 3; k++) {
+            rays[i].origin[k] = m[12 + k];
+            rays[i].direction[k] = -m[8 + k];
+        }
+    }
+    return 1;
+}
 
 /* WebXR and OpenXR use the same metre units and axes. The transforms
  * are column-major. Invert frustum() to retain asymmetric lenses. */

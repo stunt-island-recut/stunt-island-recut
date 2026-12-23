@@ -87,7 +87,8 @@ GeneralUser GS SoundFont from the same site.
 
 On a WebXR headset, open the player over HTTPS, start a film and
 choose **Enter VR**. Look around from the film camera, use the trigger
-to pause or resume and squeeze the grip to recenter. **Exit VR** returns
+to pause or resume, point at the timeline to seek, and squeeze the grip
+to recenter. **Exit VR** returns
 to the same film on the page. See [WebXR playback](docs/vr.md#webxr-playback).
 
 ### Play from another device
