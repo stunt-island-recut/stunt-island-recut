@@ -12,6 +12,10 @@ and sound names such as "SNDFX2:Machine Gun #1" are looked up in the
 name tables of its RES files. The film format is in
 docs/formats/film.txt.
 
+A film with "models" also gets a pack, OUTPUT.ALL, which holds just
+its own shapes. stunt-film reads the pack beside the film and takes all
+other shapes from the game.
+
 Times are seconds. Positions are [x, y, alt]: feet east and north of
 "origin" ([WE, SN] island feet) and feet above sea level. The
 altitude is that of the model's lowest point: the models are built
@@ -25,12 +29,18 @@ The description:
     {
       "title": "Window title",       the first title card's top line
       "origin": [WE, SN],
+      "north": DEG,                  y points to this compass heading,
+                                     and headings count from it
       "time": "15:30",               time of day
+      "models": "SCRIPT.py",         custom shapes, next to this file
       "length": SECONDS,             the film ends here
       "step": 0.16,                  seconds between pose packets
       "steps": [[T, STEP], ...],     a different step from T on
       "fade": [[T, LEVEL], ...],     brightness 0..1, interpolated
       "propeller": [ID, ...],        objects whose propellers turn
+      "gear": [[T, DEG], ...],       the landing gear angle, which custom
+                                     shapes can use for any part, or
+                                     {"low", "high", "period"} to swing
       "objects": { ID: OBJECT, ... },
       "cuts": [[T, CAMERA_ID], ...],
       "titles": [[T, TOP, BOTTOM], [T, null], ...],
@@ -45,6 +55,10 @@ An OBJECT:
 
     "shape"      "LIBRARY:Member name", a hex id, or [[T, SHAPE], ...]
                  to change it; a null shape hides the object
+                 CUSTOM:NAME is a shape of the "models" script
+    "param"      turns of the shape's own animation, as keys or as
+                 {"travel": FEET} for a turn per so many feet moved;
+                 negative feet turn the other way
     "slot"       film slot; cameras get 2..7, others 8 and up
     "camera"     true for a camera; it is never drawn
     "shadow"     true to cast a shadow (planes in flight)
@@ -92,6 +106,8 @@ FEET = 6553.6
 TICKS = 50
 SNAPSHOT = 0x80
 CAMERA_ZOOM = 0x2000
+# An archive id that neither the game nor the known fan films use.
+CUSTOM_BANK = 0x50
 
 spec = importlib.util.spec_from_file_location(
     "make_set", Path(__file__).with_name("make-set.py"))
@@ -101,6 +117,28 @@ spec.loader.exec_module(make_set)
 
 def fail(message: str) -> None:
     sys.exit(f"make-film: {message}")
+
+
+def custom_models(path: Path) -> dict[str, bytes]:
+    """The shapes of a model script: its models() returns bytes by name."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    script_spec = importlib.util.spec_from_file_location("film_models", path)
+    script = importlib.util.module_from_spec(script_spec)
+    script_spec.loader.exec_module(script)
+    models = script.models()
+    if len(models) > 254:
+        fail("more than 254 custom models")
+    return models
+
+
+def pack_bytes(members: dict[int, bytes]) -> bytes:
+    """A MAKEONE pack, see docs/formats/all.txt."""
+    keys = sorted(members)
+    offsets = [6 + 6 * len(keys)]
+    for key in keys:
+        offsets.append(offsets[-1] + len(members[key]))
+    return (struct.pack(f"<H{len(keys)}H{len(offsets)}I", len(keys), *keys, *offsets)
+            + b"".join(members[key] for key in keys))
 
 
 def model_bounds(game: Path, film_player: str | None) -> dict[int, tuple]:
@@ -269,6 +307,10 @@ class Object:
         self.blend = desc.get("blend", 1.0)
         self.aim = desc.get("aim", [0, 0, 0])
         self.zoom = Keys(desc.get("zoom", 1))
+        param = desc.get("param")
+        self.travel = param["travel"] if isinstance(param, dict) else None
+        self.param = Keys(param) if param is not None and self.travel is None else None
+        self._distance = [0.0]
         self._heading_cache = {}
 
     def angle_track(self, key: str):
@@ -315,6 +357,22 @@ class Object:
         a = self.position(t - dt)
         b = self.position(t + dt)
         return tuple((q - p) / (2 * dt) for p, q in zip(a, b))
+
+    def turns(self, t: float) -> float:
+        """Turns of the shape's own animation since the film's start."""
+        if self.param:
+            return self.param(t)
+        # Add up the distance once per tick.
+        while len(self._distance) <= t * TICKS + 1:
+            i = len(self._distance)
+            self._distance.append(self._distance[-1] + math.dist(
+                self.position((i - 1) / TICKS), self.position(i / TICKS)))
+        i = int(t * TICKS)
+        a, b = self._distance[i:i + 2]
+        return (a + (b - a) * (t * TICKS - i)) / self.travel
+
+    def animated(self) -> bool:
+        return self.param is not None or self.travel is not None
 
     def heading_at(self, t: float) -> float:
         if self.heading != "path":
@@ -411,6 +469,7 @@ class Film:
         self.shape_names = shapes
         self.sound_names = sounds
         self.origin = desc.get("origin", [100000, 100000])
+        self.north = float(desc.get("north", 0))
         self.length = float(desc["length"])
         self.objects: dict[str, Object] = {}
         self.params: dict[str, list] = {}
@@ -601,7 +660,7 @@ class Film:
             flags |= 0x04
         if obj.moves():
             flags |= 0x18
-        if obj.name in self.params:
+        if obj.name in self.params or obj.animated():
             flags |= 0x20
         return flags
 
@@ -643,22 +702,37 @@ class Film:
     def position_bytes(self, obj: Object, t: float) -> bytes:
         x, y, alt = obj.position(t)
         alt += self.lift(obj, t)
-        we = self.origin[0] + x
-        sn = self.origin[1] + y
+        n = math.radians(self.north)
+        we = self.origin[0] + x * math.cos(n) + y * math.sin(n)
+        sn = self.origin[1] - x * math.sin(n) + y * math.cos(n)
         return struct.pack("<iii", round((we - 100000) * FEET),
                            round(-alt * FEET), round((sn - 100000) * FEET))
 
     def angle_bytes(self, obj: Object, t: float) -> bytes:
         roll, pitch, heading = obj.angles(t)
         return struct.pack("<HHH", angle_word(roll), angle_word(pitch),
-                           angle_word(-heading))
+                           angle_word(-heading - self.north))
 
-    def param(self, obj: Object, t: float) -> int:
+    def param(self, obj: Object, t: float, before: bool = False) -> int:
+        """The extra keyframe word. before gives the value just before a
+        turn completes at t."""
+        if obj.animated():
+            if before and self.turned(obj, t):
+                return 0xFFFF if obj.turns(t) > obj.turns(t - 1 / TICKS) else 0
+            return int(obj.turns(t) % 1 * 65536) & 0xFFFF
         start, duration, *frames = self.params[obj.name]
         f = min(max((t - start) / duration, 0.0), 0.999) * (frames[0] if frames else 1.0)
         return int(f * 65536) & 0xFFFF
 
-    def keyframe(self, slot: int, t: float) -> bytes | None:
+    @staticmethod
+    def turned(obj: Object | None, t: float) -> bool:
+        """Whether the object's animation completes a turn in the tick up
+        to t. Players interpolate the word without wrapping it, so such a
+        tick needs a key at the end of the turn and one at its start."""
+        return (obj is not None and obj.animated() and t >= 1 / TICKS
+                and math.floor(obj.turns(t)) != math.floor(obj.turns(t - 1 / TICKS)))
+
+    def keyframe(self, slot: int, t: float, before: bool = False) -> bytes | None:
         obj = self.owner(slot, t)
         if obj is None:
             return None
@@ -673,7 +747,7 @@ class Film:
         if flags & 0x10:
             out += self.angle_bytes(obj, t)
         if flags & 0x20:
-            out += struct.pack("<H", self.param(obj, t))
+            out += struct.pack("<H", self.param(obj, t, before))
         return bytes(out)
 
     def camera_at(self, t: float) -> str:
@@ -703,6 +777,12 @@ class Film:
         values[cam.slot] = min(round(cam.zoom(t) * CAMERA_ZOOM), 0xFFFF)
         if self.desc.get("propeller"):
             values[10] = round(t * TICKS * 24) & 0xFFFF
+        gear = self.desc.get("gear")
+        if isinstance(gear, dict):
+            swing = 0.5 - 0.5 * math.cos(2 * math.pi * t / gear["period"])
+            values[12] = angle_word(gear["low"] + (gear["high"] - gear["low"]) * swing)
+        elif gear:
+            values[12] = angle_word(Keys(gear)(t))
         fade = Keys(self.desc.get("fade", [[0, 1]]))
         values[14] = min(round(fade(t) * 0x8000), 0xFFFF)
         values[15] = 0x8000
@@ -732,6 +812,10 @@ class Film:
             if isinstance(obj.shapes, list):
                 for start, _ in obj.shapes:
                     events.setdefault(tick(start), []).append("def")
+            if obj.animated():
+                for t in range(1, end + 1):
+                    if obj.visible(t / TICKS) and self.turned(obj, t / TICKS):
+                        events.setdefault(t, []).append("turn")
         times |= {t for t in events if 0 <= t <= end}
         times = sorted(times)
         # The step routine reads dt as a byte; split long gaps.
@@ -794,7 +878,9 @@ class Film:
                 cmds += self.sound_bytes(sounds)
                 self.packet(out, 0, cmds)
             else:
-                discrete = changed or cam != previous_cam or title != previous_title
+                wrapped = [s for s in keys if s not in changed
+                           and self.turned(self.owner(s, seconds), seconds)]
+                discrete = wrapped or changed or cam != previous_cam or title != previous_title
                 pose = bytearray()
                 for c, v in sorted(new_channels.items()):
                     pose += struct.pack("<BH", SNAPSHOT | c, v)
@@ -817,7 +903,7 @@ class Film:
                     cmds += pose
                     for s in sorted(moved):
                         if s not in changed:
-                            cmds += keys[s]
+                            cmds += self.keyframe(s, seconds, before=True)
                     self.packet(out, t - last, cmds)
                     cmds = bytearray()
                     if title != previous_title:
@@ -827,7 +913,7 @@ class Film:
                     for s in changed:
                         cmds += state[s]
                     cmds += self.sound_bytes(sounds)
-                    for s in changed:
+                    for s in changed + wrapped:
                         if s in keys:
                             cmds += keys[s]
                     self.packet(out, 0, cmds)
@@ -891,10 +977,20 @@ def main() -> None:
                         help="the stunt-film that lists the model bounds")
     args = parser.parse_args()
     desc = json.loads(args.film.read_text())
-    film = Film(desc, make_set.shape_table(args.game), sound_table(args.game),
+    shapes = make_set.shape_table(args.game)
+    members = {}
+    if "models" in desc:
+        models = custom_models(args.film.parent / desc["models"])
+        for index, (name, data) in enumerate(models.items()):
+            key = CUSTOM_BANK << 8 | (index + 2)
+            shapes[f"custom:{name}".lower()] = key
+            members[key] = data
+    film = Film(desc, shapes, sound_table(args.game),
                 model_bounds(args.game, args.film_player))
     data = film.build()
     args.output.write_bytes(data)
+    if members:
+        args.output.with_suffix(".ALL").write_bytes(pack_bytes(members))
     if args.list:
         print(film.listing())
         print(f"{len(data)} bytes, {tick(film.length)} ticks")

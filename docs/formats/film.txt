@@ -86,7 +86,9 @@ The step routine reads command bytes until 0xFF.
             The game keeps two copies and interpolates between them for
             the ticks inside dt. A part this packet omits stays at the
             previous packet's value, and the next packet that includes
-            it interpolates from that held value. A tracking camera and
+            it interpolates from that held value. The model parameter
+            does not wrap, so a turn that passes 65535 needs a key of
+            65535 and one of 0 on the same tick. A tracking camera and
             a spinning prop key angles every packet and position only
             in the definition.
 
@@ -167,6 +169,9 @@ byte of each RS archive id is unique:
     0x3B  ACTORS.RES       0x3C  LETTERS.RES
     0x3D  MARKERS.RES      0x3E  MILITARY.RES
     0x3F  MISCELLA.RES     0x02–0x07  SCENERY1–6.RES
+
+Other high bytes are custom shapes, which come from the film's .ALL
+pack (all.txt). The film itself never contains a mesh.
 
 The name table uses the same model index. INTRO slot 0 is 0x7F04,
 name "Pitts Special", RS member 2. BALLOON's slot 10 is 0x412D,

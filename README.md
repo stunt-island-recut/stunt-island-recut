@@ -78,8 +78,8 @@ Nix build remains independent of the mirror.
   and `PFONT.BIN` together. See [MAKEONE films](#playing-makeone-films).
 - **Add game folder** makes unpacked films and takes available too.
   Choose an extracted game directory containing `STUNT.EXE` and
-  `RES/PLANES.RES`. Custom models or sounds absent from the game
-  may still be missing. The browser cannot unpack a GOG installer.
+  `RES/PLANES.RES`. A film's `.ALL` pack beside it adds custom models.
+  Without the pack, models or sounds absent from the game may be missing. The browser cannot unpack a GOG installer.
 
 Click the picture to return keyboard focus to the player. Space
 pauses, the arrow keys seek, M opens the menu and O opens the player's
@@ -425,6 +425,9 @@ supplies its models, sprites, palette and audio cues. Keep `PLAYONE.EXE` and
 `PFONT.BIN` alongside the pair, one or two levels up, or in a sibling
 `Playone` directory for multipart films. The player reads the island
 from the executable as data and the title font from the BIN file.
+With a game directory, the game supplies the models and the pack only
+adds the ones the game lacks. A pack without a palette holds nothing but
+such models, so it always needs the game.
 Digital cues use the portable PCM decoders and XMIDI uses FluidSynth.
 Without the player or font the island or titles may be missing. A film without a
 pack still needs the game resources for its models.
@@ -450,6 +453,18 @@ a gas truck. Build it and watch it with:
 ```sh
 python3 tools/make-film.py ../StuntIsl films/cropdust.json -o films/CROPDUST.FLM
 nix run .#film-player -- films/CROPDUST.FLM ../StuntIsl
+```
+
+A film can bring its own 3D models. `"models": "SCRIPT.py"` names a
+Python script next to the JSON file that builds them with
+`tools/model.py`, and objects use them as `CUSTOM:NAME`. make-film
+writes these shapes to a pack, `OUTPUT.ALL`, which has to stay beside
+the film. `films/PELICAN.json` and `films/pelican-models.py` are an
+example: a pelican rides a bicycle past a jury and over a ramp.
+
+```sh
+python3 tools/make-film.py ../StuntIsl films/PELICAN.json -o films/PELICAN.FLM
+nix run .#film-player -- films/PELICAN.FLM ../StuntIsl
 ```
 
 Set `"shadow": true` on an object to let it cast a shadow. The player
