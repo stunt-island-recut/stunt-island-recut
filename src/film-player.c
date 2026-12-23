@@ -5772,6 +5772,8 @@ static void draw_overlay(int count)
 }
 
 enum { TIMELINE_MARGIN = 12, TIMELINE_HEIGHT = 44, TIMELINE_MS = 1000 };
+/* Pixels the pointer may move during a click. */
+#define CLICK_TRAVEL 4.f
 
 /* A horizontal pixel position as a fraction of the film. */
 static float timeline_fraction(float x, float w)
@@ -6658,6 +6660,9 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
     reset_external(&external);
     double film_time = 0;
     int paused = 0;
+    /* A left press that has not become a drag, and how far it moved. */
+    bool click = false;
+    float click_travel = 0;
     int pad_seek = 0;
     double pad_seek_until = 0;
     int pad_step = 0;
@@ -6728,6 +6733,7 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                 continue;
             }
             if (menu.open || browser.open) {
+                click = false;
                 if (event.type == SDL_EVENT_GAMEPAD_REMOVED ||
                     event.type == SDL_EVENT_GAMEPAD_ADDED) {
                     /* Handled below. */
@@ -6836,8 +6842,14 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                 if (event.key.key == SDLK_H && !event.key.repeat && vr)
                     headset.level = !headset.level;
             }
+            /* A drag orbits the external cameras, so a click counts on
+             * release. The free camera looks around without a button. */
+            if (event.type == SDL_EVENT_MOUSE_MOTION && click && !cam.on) {
+                click_travel += hypotf(event.motion.xrel, event.motion.yrel);
+                click = click_travel <= CLICK_TRAVEL;
+            }
             if (!cam.on && external.mode != CAM_FILM) {
-                if (event.type == SDL_EVENT_MOUSE_MOTION &&
+                if (event.type == SDL_EVENT_MOUSE_MOTION && !click &&
                     (event.motion.state & SDL_BUTTON_LMASK) && external.mode != CAM_FLYBY) {
                     external.orbit.yaw += event.motion.xrel * FREE_MOUSE;
                     external.orbit.pitch -= event.motion.yrel * FREE_MOUSE;
@@ -6884,13 +6896,22 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                 if (event.gbutton.button == SDL_GAMEPAD_BUTTON_NORTH && vr)
                     vr_recenter(vr);
             }
-            if (!cam.on && event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
-                event.button.button == SDL_BUTTON_LEFT && film->frames > 0) {
-                float t = timeline_position(window, event.button.x, event.button.y);
+            if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN &&
+                event.button.button == SDL_BUTTON_LEFT) {
+                float t = cam.on || film->frames <= 0 ? -1.f :
+                          timeline_position(window, event.button.x, event.button.y);
                 if (t >= 0) {
                     film_time = t * (double)film->frames;
                     seeking = true;
                 }
+                click = t < 0;
+                click_travel = 0;
+            }
+            if (event.type == SDL_EVENT_MOUSE_BUTTON_UP &&
+                event.button.button == SDL_BUTTON_LEFT) {
+                if (click)
+                    paused = !paused;
+                click = false;
             }
         }
         if (running && browse_take(&browser, next)) {
@@ -8766,7 +8787,7 @@ static void print_help_input(void)
          "\n"
          "Film\n"
          "  Keyboard, mouse         Gamepad             Action\n"
-         "  Space                   A                   Pause and resume\n"
+         "  Space, click            A                   Pause and resume\n"
          "  Left, Right             D-pad               Seek two seconds\n"
          "  Comma, Period           LB, RB              Step one frame and pause\n"
          "  Hover at bottom                             Show time and frames (also for 1s after seeking)\n"

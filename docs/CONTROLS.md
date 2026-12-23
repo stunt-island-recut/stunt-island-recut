@@ -186,7 +186,7 @@ session from the headset to return to the page.
 
 | Keyboard, mouse | Gamepad | Action |
 | --- | --- | --- |
-| Space | A | Pause and resume |
+| Space, click the picture | A | Pause and resume |
 | Left, Right | D-pad | Seek two seconds |
 | Comma, Period | LB, RB | Step one frame and pause |
 | Hover at the bottom |  | Show elapsed and total time and frame counts |
@@ -209,6 +209,8 @@ session from the headset to return to the page.
 The timeline appears for one second when a film starts or you seek
 or step. Hover along the bottom to keep it visible, even when paused.
 It hides one second after the pointer leaves.
+
+A click pauses or resumes when the button is released. Dragging does not.
 
 ### External cameras
 
@@ -238,7 +240,7 @@ Use the wheel to change distance and Shift+wheel to change lens zoom.
 | Shift | X | Move faster |
 
 While the free camera is on, title cards stay off and a click on the
-timeline does not seek.
+timeline pauses or resumes instead of seeking.
 
 ### 3D (`--stereo`) and VR (`--vr`)
 

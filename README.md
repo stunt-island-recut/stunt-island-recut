@@ -83,8 +83,8 @@ Nix build remains independent of the mirror.
   `RES/PLANES.RES`. A film's `.ALL` pack beside it adds custom models.
   Without the pack, models or sounds absent from the game may be missing. The browser cannot unpack a GOG installer.
 
-Click the picture to return keyboard focus to the player. Space
-pauses, the arrow keys seek, M opens the menu and O opens the player's
+Click the picture or press Space to pause and resume. A click also
+returns keyboard focus to the player. The arrow keys seek, M opens the menu and O opens the player's
 own film list, which switches films in fullscreen and in VR too. It holds
 every playable film with its length, in the page's sort order. Films start in 4:3. Press **W** in film view to switch between
 4:3 and the window's aspect ratio. Hover along the bottom to see times
