@@ -144,9 +144,17 @@ const sortKeys = {
   shortest: info => known(info.seconds, 1)
 };
 
+// The archive's GAME.ALL holds the game's models and sounds for its films
+// that came without a pack. A game folder is more complete.
+function findPack(key) {
+  const name = key.replace(filmName, ".ALL");
+  return library.get(name) || game.get(name) ||
+    (!game.size && library === archive ? archive.get("GAME.ALL") : undefined);
+}
+
 function availableFilms() {
   const available = [...new Map([...game, ...library])].filter(([key]) => filmName.test(key));
-  const playable = ([key]) => game.size || library.has(key.replace(filmName, ".ALL"));
+  const playable = ([key]) => game.size || findPack(key);
   // The archive holds some films more than once. Show the first playable copy.
   const seen = new Set();
   const distinct = ([, film]) =>
@@ -367,8 +375,7 @@ function packKeys(data) {
 async function loadFilm(name) {
   const film = library.get(name) || game.get(name);
   if (!film) throw new Error("This film is no longer open.");
-  const packName = name.replace(filmName, ".ALL");
-  const pack = library.get(packName) || game.get(packName);
+  const pack = findPack(name);
   const packed = pack && await pack.read();
   // A pack without a palette only adds a film's own models to the game.
   const whole = packed && packKeys(packed).includes(0x8042);

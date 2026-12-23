@@ -69,8 +69,10 @@ the generated library at `/stunt-island-archive/files/`. The standalone
 Nix build remains independent of the mirror.
 
 - The archive has 566 films. 286 have matching MAKEONE packs, and
-  two takes also share those packs. These entries appear immediately,
-  with identical copies listed once.
+  two takes also share those packs. The other films and takes use packs
+  built with [`tools/make-pack.py`](#building-packs). All of them appear
+  immediately, with identical copies listed once. A few lack custom
+  sounds or models that the archive does not have.
   The player finds the closest `PLAYONE.EXE` and `PFONT.BIN` in the
   collection, falling back to the shared NewPLAY files. The archive's
   `BRIEFING.ALL` has a truncated final cue, which the player skips.
@@ -431,6 +433,16 @@ such models, so it always needs the game.
 Digital cues use the portable PCM decoders and XMIDI uses FluidSynth.
 Without the player or font the island or titles may be missing. A film without a
 pack still needs the game resources for its models.
+
+### Building packs
+
+`tools/make-pack.py GAME_DIRECTORY FILM... -o OUTPUT.ALL` replaces the
+original MAKEONE. It packs the models, sprites and sounds the films use,
+the palette and the island's scenery. Name the pack after its film to
+play that film without the game. Several films can share one pack, which
+is how the film library covers its films without packs. RS archives
+beside a film, such as `USERSND1.SMP`, supply its custom sounds. Ids
+that neither those nor the game have are listed on stderr.
 
 ### Custom films
 

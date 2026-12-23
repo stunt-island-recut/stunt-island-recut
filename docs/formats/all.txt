@@ -34,6 +34,12 @@ FASTSPR sprites 0x1F01–0x1F0C, SPRITES members 0x801E and 0x8042,
 and sound cues 0xC002 (MUSIC1.ESS), 0xC41F, 0xC427, and 0xC439
 (SNDFX1.SMP).
 
+tools/make-pack.py writes such packs too. It adds all of SCENERY1-6
+instead of only the parts a film shows. Index 1 of each scenery archive
+(0x0201 to 0x0701) is a model the island uses, not a name table. The
+film library has one shared pack, GAME.ALL, for the films that came
+without their own.
+
 Custom models
 -------------
 
