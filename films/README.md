@@ -4,10 +4,27 @@ Each film pairs an editable JSON script with a playable Stunt Island film.
 
 | Film | Inspiration | Model | Script |
 | --- | --- | --- | --- |
+| [PelicanBench](PELICAN.FLM) | The pelican riding a bicycle that language models get asked to draw | Opus 5.6 | [PELICAN.json](PELICAN.json), [pelican-models.py](pelican-models.py) |
 | [Cropduster](CROPDUST.FLM) | The cropduster chase in *North by Northwest* (1959) | Opus 5.5 | [cropdust.json](cropdust.json) |
 | [Needle's Eye](ASTRA63.FLM) | *North by Northwest* (1959), reimagined as a flight between two drifting balloons | GPT-6 (Codex) | [cropduster-astra63.json](cropduster-astra63.json) |
 | [The Last Span](TRESTLE.FLM) | The burning bridge stunt in Buster Keaton and Clyde Bruckman's *The General* (1926) | GPT-6 (Codex) | [TRESTLE.json](TRESTLE.json) |
 | [The Fowl Guy](FOWLGUY.FLM) | The opening credits of *The Fall Guy* (1982) | — | [FOWLGUY.json](FOWLGUY.json) |
+
+## PelicanBench
+
+Three contestants ride for a jury of ducks. The first is made of boxes,
+its wheels included. The second has a proper pelican and a bicycle, but
+not in the right places. The third has practiced.
+
+The bicycles, birds, arch, ramp, table and score cards are custom
+models. A `.FLM` holds only shape ids and motion, so the shapes are in
+the pack [PELICAN.ALL](PELICAN.ALL) and the two files belong together.
+The pack holds nothing from the game, which still supplies the island,
+ducks, people and sounds. `stunt-film` turns the wheels and cranks with
+the model's rotation opcodes, picks one of 24 leg poses per turn, and
+flaps the wings with the landing gear channel. PLAYONE cannot play the
+film, since it needs every resource in the pack, and the game itself
+does not read packs.
 
 ## The Fowl Guy
 
@@ -45,6 +62,9 @@ and title cards.
 python3 tools/make-film.py ../StuntIsl films/TRESTLE.json -o films/TRESTLE.FLM
 nix run .#film-player -- --dump films/TRESTLE.FLM ../StuntIsl
 ```
+
+For a film with custom models this writes the `.ALL` pack too. The
+model scripts use [tools/model.py](../tools/model.py).
 
 The [film builder](../tools/make-film.py) documents the script fields.
 The [film format notes](../docs/formats/film.txt) describe the binary packets.

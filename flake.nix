@@ -182,7 +182,7 @@ HELP
           website = pkgs.runCommand "stunt-island-recut-website" { } ''
             install -Dm644 ${./website}/* -t "$out"
             cp -r ${wasm.site} "$out/film-player"
-            install -Dm644 ${./films}/*.FLM ${./sets}/*.SET -t "$out/downloads"
+            install -Dm644 ${./films}/*.{FLM,ALL} ${./sets}/*.SET -t "$out/downloads"
             for file in "$out"/{index.html,film-player/index.html} \
                 "$out"/film-player/assets-*/{library.js,zip.min.js,player.html,webxr.js,player.js,player.wasm,GeneralUser-GS.sf2}; do
               test -s "$file"
