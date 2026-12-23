@@ -25,8 +25,8 @@ CHANNEL_NEGATED = 0x1a
 
 # Opcodes. The file stores a word as opcode * 9.
 TRANSLATE_PUSH, TRANSLATE_POP, TRANSLATE = 14, 15, 16
-POINTS, LINE_START, LINE_COLOR, LINE_TO = 13, 18, 20, 21
-POLYGON, DISC, COLOR, FLAT, NORMALS, SMOOTH = 26, 30, 33, 36, 38, 40
+POINTS, PROJECT, LINE_START, LINE_COLOR, LINE_TO = 13, 17, 18, 20, 21
+POLYGON, DISC, COLOR, FLAT, NORMALS, SMOOTH = 27, 30, 33, 36, 38, 40
 RETURN = 45
 MATRIX_PUSH, MATRIX_POP = 54, 55
 BRANCH_LE, BRANCH_GE = 84, 85
@@ -98,6 +98,9 @@ class Model:
         self.op(POINTS, len(slots), 0)
         for key in slots:
             self.code += struct.pack("<hhh", *key)
+        # The original draws from the screen positions this stores in the
+        # slots. Without it, polygons take those of the previous model.
+        self.op(PROJECT, len(slots), 0)
         return {p: slots[tuple(self.coordinate(v) for v in (p[0], -p[1], p[2]))]
                 for p in points}
 

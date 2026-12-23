@@ -65,9 +65,16 @@ ES:2). The drawn coordinate is that high word shifted by the amount
 the interpreter keeps at 806f. In world feet that coordinate is
 V*10/2^(byte 6). Opcodes 14 and 15 push and pop the current
 translation. Opcode 16 reads one slot and adds its vector to the
-translation. Opcodes 26 and
+translation. Opcode 17 takes a count and a first slot and stores
+the screen position of those slots. Polygons and lines are drawn from
+the stored positions, so a program that omits it draws at those of an
+earlier model. stunt-film projects by itself and does not show the
+mistake. Opcodes 26 and
 27 draw a flat polygon: a count, then that many slot words. The color
-is the low byte last stored at 41e8. Opcode 33 writes that word.
+is the low byte last stored at 41e8. Opcode 27 clips to the view when
+the object needs it. Opcode 26 never clips, and no game model uses it.
+The slot table has room for 1026 records and the normal table for 1024
+normals, neither of which is checked. Opcode 33 writes that word.
 Opcodes 36, 37, and 77 write it from one shared normal: a byte offset
 into the table opcode 38 fills, then a word whose low byte is the
 unlit ramp index. 37 uses the negated shade. 36 and 37 shift the
