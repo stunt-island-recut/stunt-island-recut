@@ -12,7 +12,7 @@
 const screenCanvas = document.querySelector("canvas");
 screenCanvas.addEventListener("webglcontextlost", () => {
   // Switching graphics adapters for XR can invalidate all GL resources.
-  parent.report("Graphics context lost. Press Play to reload the film.");
+  parent.report("Graphics context lost. Choose the film again to reload it.");
   parent.finished(1);
 });
 var Module = {

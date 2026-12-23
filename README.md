@@ -48,10 +48,15 @@ or run `nix run .#film-player-wasm` and open [the local player](http://127.0.0.1
 Run `nix run .#film-player-wasm -- --help` for server options.
 Both `--port 8080` and a single `8080` change the port.
 
-Filter by filename or directory, select a film and press **Play**.
+Click a thumbnail to play a film. Each one shows the film's length,
+director, year and description. Search by any of these or by filename,
+and sort by title, year or length.
 When the [archive mirror](https://github.com/stunt-island-recut/stunt-island-archive)
 is available, the player loads its index automatically and fetches only
 the selected film and resources, checking their SHA-256 digests.
+The thumbnails and film details come from the mirror's `catalog.json`.
+Films you open yourself get them too if the archive has the same file.
+Others show their filename and length.
 Use **Open ZIP or files** to select the original
 [Stunt Island Archive 2026](https://armknechted.com/sicentral/newpage/SIArchive.html)
 ZIP instead. The player extracts individual entries locally. No files
@@ -64,7 +69,8 @@ the generated library at `/stunt-island-archive/files/`. The standalone
 Nix build remains independent of the mirror.
 
 - The archive has 566 films. 286 have matching MAKEONE packs, and
-  two takes also share those packs. These entries appear immediately.
+  two takes also share those packs. These entries appear immediately,
+  with identical copies listed once.
   The player finds the closest `PLAYONE.EXE` and `PFONT.BIN` in the
   collection, falling back to the shared NewPLAY files. The archive's
   `BRIEFING.ALL` has a truncated final cue, which the player skips.

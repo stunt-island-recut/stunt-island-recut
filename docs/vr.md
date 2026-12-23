@@ -13,7 +13,7 @@ current position and uses its horizontal heading for this session.
 ## WebXR playback
 
 Open the [film player](https://stunt-island-recut.github.io/film-player/)
-in a WebXR browser, pick a film and press **Play**. **Enter VR** appears
+in a WebXR browser and pick a film. **Enter VR** appears
 below the picture once the film is ready and the browser reports support
 for immersive VR. Allow the headset request. Use HTTPS for a hosted site.
 The local launcher also works on the same machine via `127.0.0.1`.

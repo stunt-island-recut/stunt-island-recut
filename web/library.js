@@ -7,9 +7,13 @@ const filmName = /\.(FLM|TKE)$/i;
 const gameFile = /^(STUNT\.EXE|PFONT\.BIN|RES\/[A-Z0-9_~-]+\.(RES|SMP|XMM))$/;
 let library = new Map();
 let archive;
+// Titles, lengths and thumbnails of known films, keyed by checksum.
+let catalog = {};
+const archiveBase = new URL("../stunt-island-archive/files/", document.baseURI);
 let game = new Map();
 let reader;
 let frame;
+let current;
 let busy = false;
 
 function report(message) {
@@ -19,9 +23,7 @@ function report(message) {
 function controls() {
   ui.archive.disabled = busy || library === archive;
   ui.open.disabled = ui.folder.disabled = busy;
-  ui.play.disabled = ui.film.disabled = busy || !ui.film.value;
-  ui.filter.disabled = busy || !(library.size || game.size);
-  ui.stop.disabled = !frame;
+  ui.filter.disabled = ui.sort.disabled = !(library.size || game.size);
   ui.full.disabled = !frame || ui.screen.classList.contains("immersive");
 }
 
@@ -47,36 +49,167 @@ function finished(code) {
   frame?.remove();
   frame = null;
   window.playback = null;
-  ui.empty.hidden = false;
-  if (!code) report("Playback stopped.");
+  // Leave the film's description beside a failure message.
+  ui.screen.hidden = true;
+  if (!code) {
+    ui.watch.hidden = true;
+    listFilms();
+  }
+  if (current) current.removeAttribute("aria-current");
   if (document.fullscreenElement) document.exitFullscreen();
   controls();
 }
 
+function clock(seconds) {
+  const s = Math.round(seconds);
+  const two = n => String(n).padStart(2, "0");
+  return s < 3600 ? Math.floor(s / 60) + ":" + two(s % 60) :
+    Math.floor(s / 3600) + ":" + two(Math.floor(s / 60) % 60) + ":" + two(s % 60);
+}
+
+// Each packet ends with its size, so the times can be added up without
+// decoding any commands. See docs/formats/film.txt. Bytes that only look
+// like a link skip real packets, and some films have stray bytes after the
+// end mark, so the end mark with the longest chain is the real one.
+function filmSeconds(data) {
+  if (String.fromCharCode(...data.subarray(0, 4)) !== "FILM") return undefined;
+  const packets = new Uint32Array(data.length);
+  const ticks = new Uint32Array(data.length);
+  packets[6] = 1;
+  let end = 0;
+  for (let at = 10; at < data.length; at++) {
+    const from = at - (data[at - 2] | data[at - 1] << 8);
+    if (from < 6 || from > at - 4 || !packets[from]) continue;
+    // The first packet's time byte has no pose before it.
+    if (from > 6 && data[from] >= 0x80) continue;
+    packets[at] = packets[from] + 1;
+    ticks[at] = ticks[from] + (from > 6 ? data[from] : 0);
+    if (data[at] >= 0x80 && packets[at] > packets[end]) end = at;
+  }
+  return end ? ticks[end] / 50 : undefined;
+}
+
+function details(film) {
+  const info = catalog[film.integrity] || {};
+  const file = film.name.split("/").pop();
+  const title = info.title || file.replace(filmName, "");
+  return {
+    title: info.part ? title + " · " + info.part : title,
+    byline: [info.director, info.year, /\.TKE$/i.test(file) && "Take", !info.title && !info.director &&
+      film.name.split("/").slice(0, -1).join("/")].filter(Boolean).join(" · "),
+    description: info.description || "",
+    year: +info.year || 0,
+    seconds: info.seconds === undefined ? film.seconds : info.seconds,
+    thumb: /^[0-9a-f]{16}\.webp$/.test(info.thumb) ? new URL("thumbs/" + info.thumb, archiveBase).href : ""
+  };
+}
+
+function element(tag, className, text) {
+  const e = document.createElement(tag);
+  e.className = className;
+  if (text) e.textContent = text;
+  return e;
+}
+
+// Fill in a card, again once a local file's details are known.
+function drawCard(key, film) {
+  const info = film.info = details(film);
+  const card = film.card || (film.card = element("button", "card"));
+  card.title = film.name;
+  card.onclick = () => busy || play(key);
+  const thumb = element("span", "thumb");
+  if (info.thumb) {
+    const image = element("img", "");
+    image.alt = "";
+    image.loading = "lazy";
+    image.onerror = () => image.remove();
+    image.src = info.thumb;
+    thumb.append(image);
+  }
+  if (info.seconds !== undefined) thumb.append(element("span", "length", clock(info.seconds)));
+  card.textContent = "";
+  card.append(thumb, element("span", "title", info.title));
+  if (info.byline) card.append(element("span", "byline", info.byline));
+  if (info.description) card.append(element("span", "about", info.description));
+}
+
+const collator = new Intl.Collator("en", {numeric: true});
+// Films without a known year or length go last in either direction.
+const known = (value, sign) => value ? sign * value : Infinity;
+const sortKeys = {
+  title: () => 0,
+  newest: info => known(info.year, -1),
+  oldest: info => known(info.year, 1),
+  longest: info => known(info.seconds, -1),
+  shortest: info => known(info.seconds, 1)
+};
+
+function availableFilms() {
+  const available = [...new Map([...game, ...library])].filter(([key]) => filmName.test(key));
+  const playable = ([key]) => game.size || library.has(key.replace(filmName, ".ALL"));
+  // The archive holds some films more than once. Show the first playable copy.
+  const seen = new Set();
+  const distinct = ([, film]) =>
+    !film.integrity || !seen.has(film.integrity) && seen.add(film.integrity);
+  const films = available.filter(playable).filter(distinct);
+  const missing = available.filter(entry => !playable(entry)).filter(distinct).length;
+  return {films, missing};
+}
+
 function listFilms() {
-  ui.prompt.textContent = library === archive ? "Choose a film from the Stunt Island Archive 2026" :
-    library.size || game.size ? "Choose a film and press Play" : "Open the Stunt Island Archive ZIP";
-  const available = new Map([...game, ...library]);
-  const all = [...available.keys()].filter(name => filmName.test(name));
-  const playable = all.filter(name => game.size || library.has(name.replace(filmName, ".ALL")));
-  const query = ui.filter.value.trim().toUpperCase();
-  const names = playable.filter(name => name.includes(query));
-  names.sort(new Intl.Collator("en", {numeric: true}).compare);
-  const current = ui.film.value;
-  ui.film.options.length = 0;
-  for (const name of names)
-    ui.film.add(new Option(available.get(name).name, name));
-  if (names.includes(current)) ui.film.value = current;
-  if (!names.length) ui.film.add(new Option("No playable films", ""));
-  const missing = all.length - playable.length;
-  report(names.length + " of " + all.length + " films and takes listed." +
+  const {films, missing} = availableFilms();
+  for (const [key, film] of films)
+    if (!film.card) drawCard(key, film);
+  const words = ui.filter.value.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = films.filter(([, {name, info}]) => {
+    const text = [name, info.title, info.byline, info.description].join(" ").toLowerCase();
+    return words.every(word => text.includes(word));
+  });
+  const order = sortKeys[ui.sort.value];
+  shown.sort(([, a], [, b]) => {
+    const x = order(a.info);
+    const y = order(b.info);
+    return x === y ? collator.compare(a.info.title, b.info.title) : x - y;
+  });
+  ui.films.textContent = "";
+  for (const [, film] of shown) {
+    const item = document.createElement("li");
+    item.append(film.card);
+    ui.films.append(item);
+  }
+  ui.empty.hidden = !!(library.size || game.size);
+  if (!ui.empty.hidden) return;
+  report((words.length ? shown.length + " of " + films.length : films.length) +
+    (films.length === 1 ? " film or take." : " films and takes.") +
     (missing ? " Add a game folder for " + missing + " without packs." : ""));
 }
 
-ui.filter.oninput = () => {
+// Local files have no index. Read them in the background for their length,
+// and recognize those from the archive by checksum.
+async function scanFilms() {
+  const collections = [library, game];
+  const pending = availableFilms().films.filter(([, film]) => !film.integrity && !film.scanned);
+  if (!pending.length) return;
+  for (const [key, film] of pending) {
+    try {
+      const data = await film.read();
+      film.seconds = filmSeconds(data);
+      // Only HTTPS and localhost pages can compute digests.
+      if (crypto.subtle) {
+        const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+        film.integrity = "sha256-" + btoa(String.fromCharCode(...digest));
+      }
+    } catch (error) {
+      console.warn(film.name, error);
+    }
+    if (library !== collections[0] || game !== collections[1]) return;
+    film.scanned = true;
+    drawCard(key, film);
+  }
   listFilms();
-  controls();
-};
+}
+
+ui.filter.oninput = ui.sort.onchange = listFilms;
 
 async function chooseFilm() {
   // Finish rendering the current XR frame before leaving its session.
@@ -85,6 +218,7 @@ async function chooseFilm() {
   if (document.fullscreenElement) await document.exitFullscreen();
   ui.filter.focus();
   ui.filter.select();
+  ui.filter.scrollIntoView({block: "start"});
 }
 
 function localFile(file, name) {
@@ -94,7 +228,10 @@ function localFile(file, name) {
 // An independently hosted library is optional. Standalone builds and
 // offline sessions can still open local files without waiting for it.
 async function loadArchive() {
-  const base = new URL("../stunt-island-archive/files/", document.baseURI);
+  const base = archiveBase;
+  const described = fetch(new URL("catalog.json", base))
+    .then(r => r.ok ? r.json() : {})
+    .catch(() => ({}));
   const response = await fetch(new URL("index.json", base));
   if (response.status === 404) return;
   if (!response.ok) throw new Error("Cannot read the archive index.");
@@ -106,7 +243,7 @@ async function loadArchive() {
       throw new Error("Invalid archive entry: " + name);
     // Names such as WOW#1.FLM must reach the server literally.
     const url = new URL(parts.map(encodeURIComponent).join("/"), base);
-    entries.set(name.toUpperCase(), {name, read: async () => {
+    entries.set(name.toUpperCase(), {name, integrity, read: async () => {
       try {
         const file = await fetch(url, {integrity});
         if (!file.ok) throw new Error(file.statusText);
@@ -117,13 +254,17 @@ async function loadArchive() {
     }});
   }
   if (!entries.size) return;
+  catalog = await described;
   archive = entries;
   ui.archive.hidden = false;
   // Never replace a collection the user opened while the request ran.
   if (!library.size && !busy) {
     library = archive;
-    listFilms();
   }
+  // The catalog may also describe files opened in the meantime.
+  for (const [key, film] of [...library, ...game])
+    if (film.card) drawCard(key, film);
+  listFilms();
   controls();
 }
 
@@ -203,6 +344,7 @@ for (const [button, input, load] of [[ui.open, ui.files, openLibrary], [ui.folde
     await load(files);
     ui.filter.value = "";
     listFilms();
+    scanFilms();
   });
 }
 
@@ -218,17 +360,25 @@ function companion(name, filename) {
     [...library].find(([key]) => key.endsWith("/" + filename))?.[1];
 }
 
-ui.play.onclick = () => working(async () => {
+const play = name => working(async () => {
   finished(0);
-  const name = ui.film.value;
-  report("Loading " + name + "…");
+  const film = library.get(name) || game.get(name);
+  ui.title.textContent = film.info.title;
+  ui.byline.textContent = [film.info.seconds !== undefined && clock(film.info.seconds), film.info.byline]
+    .filter(Boolean).join(" · ");
+  ui.description.textContent = film.info.description;
+  ui.watch.hidden = ui.screen.hidden = false;
+  current = film.card;
+  current.setAttribute("aria-current", "true");
+  window.scrollTo(0, 0);
+  report("Loading " + film.name + "…");
   const pack = library.get(name.replace(filmName, ".ALL"));
   // Only copy selected resources, under fixed paths. ZIP names never
   // become paths in the player's filesystem.
   const path = "/film/VAULT/MOVIE" + name.slice(-4);
   const files = new Map();
   const args = [path];
-  files.set(path, await (library.get(name) || game.get(name)).read());
+  files.set(path, await film.read());
   if (pack) {
     files.set("/film/VAULT/MOVIE.ALL", await pack.read());
     for (const filename of ["PLAYONE.EXE", "PFONT.BIN"]) {
@@ -247,13 +397,12 @@ ui.play.onclick = () => working(async () => {
   // A fresh document owns SDL's callbacks, WebGL context, audio and
   // linear memory. Removing it releases the entire previous session.
   window.playback = {args, files};
-  ui.empty.hidden = true;
   frame = document.createElement("iframe");
-  frame.title = name;
+  frame.title = film.name;
   frame.allow = "autoplay; fullscreen; xr-spatial-tracking";
   frame.src = playerURL.href;
   ui.screen.append(frame);
-  report(name);
+  report(film.name);
 });
 ui.stop.onclick = () => finished(0);
 ui.vr.onclick = () => {
