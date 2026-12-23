@@ -51,6 +51,10 @@ takes a pack without the palette as an addition to the game's RES. It
 looks there for a shape id that RES does not have, and it does the same
 with a full pack when a game directory is given.
 
+PLAYONE does not check for missing resources. Given such a partial pack
+it garbles its screen while loading the film. tools/make-pack.py merges
+the custom shapes with the game's into a pack that PLAYONE plays.
+
 Payload
 -------
 

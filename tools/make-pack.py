@@ -8,13 +8,19 @@
 This replaces the original MAKEONE.EXE. The pack holds the shapes and
 sounds the films name, the sprites those shapes draw, the palette, and all
 of the island's scenery. Several films can share one pack. RS archives
-beside a film, such as USERSND1.SMP, supply ids the game lacks. Ids found
-nowhere are listed on stderr. See docs/formats/all.txt.
+beside a film, such as USERSND1.SMP, and the film's own .ALL supply ids the
+game lacks. Ids found nowhere are listed on stderr. See docs/formats/all.txt.
+
+make-film.py writes a .ALL with only a film's custom shapes. PLAYONE needs
+the complete pack that this tool makes of it. Write that to another
+directory, so that it does not replace the first. Films that exceed the
+fixed buffers of the original programs get a warning.
 """
 
 import argparse
 import importlib.util
 import re
+import struct
 import sys
 from pathlib import Path
 
@@ -56,6 +62,19 @@ def read_archives(directory: Path) -> dict[int, bytes]:
     return members
 
 
+def read_pack(film: Path) -> dict[int, bytes]:
+    """The members of the .ALL pack beside a film, if it has one."""
+    for path in film.parent.iterdir():
+        if path.stem.lower() == film.stem.lower() and path.suffix.upper() == ".ALL":
+            data = path.read_bytes()
+            count, = struct.unpack_from("<H", data)
+            keys = struct.unpack_from(f"<{count}H", data, 2)
+            offsets = struct.unpack_from(f"<{count + 1}I", data, 2 + 2 * count)
+            return {key: data[start:end]
+                    for key, start, end in zip(keys, offsets, offsets[1:])}
+    return {}
+
+
 def film_references(data: bytes) -> tuple[set[int], list[str]]:
     listing, errors = assets.convert_film(data)
     return {int(key, 16) for key in FILM_REFERENCE.findall(listing)} - {0}, errors
@@ -85,12 +104,16 @@ def main() -> None:
     for film in args.films:
         if film.parent not in own:
             own[film.parent] = read_archives(film.parent)
-        keys, errors = film_references(film.read_bytes())
+        data = film.read_bytes()
+        keys, errors = film_references(data)
         for error in errors:
             print(f"{film}: {error}", file=sys.stderr)
+        if not errors:
+            make_film.warn_limits(film, data)
+        pack = read_pack(film)
         missing = []
         for key in sorted(keys):
-            blob = game.get(key) or own[film.parent].get(key)
+            blob = game.get(key) or own[film.parent].get(key) or pack.get(key)
             if not blob:
                 missing.append(f"{key:04x}")
             elif members.setdefault(key, blob) != blob:

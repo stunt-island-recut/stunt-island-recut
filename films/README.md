@@ -22,9 +22,20 @@ the pack [PELICAN.ALL](PELICAN.ALL) and the two files belong together.
 The pack holds nothing from the game, which still supplies the island,
 ducks, people and sounds. `stunt-film` turns the wheels and cranks with
 the model's rotation opcodes, picks one of 24 leg poses per turn, and
-flaps the wings with the landing gear channel. PLAYONE cannot play the
-film, since it needs every resource in the pack, and the game itself
+flaps the wings with the landing gear channel. The game itself
 does not read packs.
+
+PLAYONE needs every resource in the pack. With this one it garbles its
+screen while loading. With a complete pack it plays the film up to entry
+two, 21 seconds in, and hangs there: the riders move, turn and animate at
+once, which does not fit the original's keyframes. The Last Span uses 46
+slots, and the original has room for 40. The other films stay within the
+[limits of the original](../docs/formats/film.txt). To build a complete
+pack, write it to another directory and copy the film next to it:
+
+```sh
+python3 tools/make-pack.py ../StuntIsl films/PELICAN.FLM -o /path/to/VAULT/PELICAN.ALL
+```
 
 ## The Fowl Guy
 

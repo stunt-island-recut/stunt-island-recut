@@ -454,8 +454,11 @@ original MAKEONE. It packs the models, sprites and sounds the films use,
 the palette and the island's scenery. Name the pack after its film to
 play that film without the game. Several films can share one pack, which
 is how the film library covers its films without packs. RS archives
-beside a film, such as `USERSND1.SMP`, supply its custom sounds. Ids
-that neither those nor the game have are listed on stderr.
+beside a film, such as `USERSND1.SMP`, supply its custom sounds, and the
+film's own `.ALL` its custom models. Ids that neither those nor the game
+have are listed on stderr. The original `PLAYONE.EXE` needs such a
+complete pack: one with only custom models, as `make-film.py` writes,
+garbles its screen.
 
 ### Custom films
 
