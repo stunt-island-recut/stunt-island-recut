@@ -73,6 +73,8 @@ h3 { font-size: 1.32rem }
 ul { padding: 0; list-style: none; margin-top: auto }
 li { border-top: 1px solid var(--line) }
 li a { padding-block: .7rem; justify-content: space-between }
+.film { display: flex; gap: 1rem }
+.film a:first-child { flex: 1 }
 small { font: bold .81rem monospace; color: var(--accent); text-transform: uppercase }
 .about a { display: inline-block; margin-right: 1.3rem }
 footer { font-size: .86rem; padding: 1.6rem 0; color: #425764 }
