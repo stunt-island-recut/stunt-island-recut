@@ -174,8 +174,8 @@ fullscreen in the film and in the model viewer.
 
 In the WebAssembly player, click the canvas to give it keyboard focus.
 O or **Open film** opens the [film browser](#film-browser), which lists
-the films on the page. You can also click a film's thumbnail to play it. The page also has **Close** and **Full screen**
-buttons. Browsers can reserve keys such as Escape and the function keys.
+the films on the page. You can also click a film's thumbnail to play it. The page also has **Close**, **Full screen**,
+**Copy link** and **Copy link at current time** buttons. Browsers can reserve keys such as Escape and the function keys.
 
 On a compatible headset, start playback and choose **Enter VR**.
 Click the button while it is greyed out to see why VR is unavailable.

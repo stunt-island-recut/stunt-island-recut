@@ -1,0 +1,36 @@
+{
+  "PELICAN": {
+    "title": "PelicanBench",
+    "director": "Opus 5.6",
+    "year": "2026",
+    "seconds": 98,
+    "description": "Three pelicans ride a bicycle past a jury of ducks"
+  },
+  "FOWLGUY": {
+    "title": "The Fowl Guy",
+    "year": "2026",
+    "seconds": 103,
+    "description": "Lee Mallards does his own stunts, after The Fall Guy (1982)"
+  },
+  "TRESTLE": {
+    "title": "The Last Span",
+    "director": "GPT-6 (Codex)",
+    "year": "2026",
+    "seconds": 90,
+    "description": "Two trains and a burning viaduct, after Buster Keaton's The General (1926)"
+  },
+  "CROPDUST": {
+    "title": "Cropduster",
+    "director": "Opus 5.5",
+    "year": "2026",
+    "seconds": 180,
+    "description": "A biplane chases a man at a prairie bus stop, after North by Northwest (1959)"
+  },
+  "ASTRA63": {
+    "title": "Needle's Eye",
+    "director": "GPT-6 (Codex)",
+    "year": "2026",
+    "seconds": 21,
+    "description": "A cropduster flies between two drifting balloons"
+  }
+}

@@ -36,6 +36,7 @@ var Module = {
   canvas: screenCanvas,
   arguments: [],
   preRun: [mod => {
+    window.filmSeek = parent.playback.start;
     mod.arguments.push(mountFilm(parent.playback));
     screenCanvas.focus();
   }],

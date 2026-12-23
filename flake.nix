@@ -184,7 +184,7 @@ HELP
             cp -r ${wasm.site} "$out/film-player"
             install -Dm644 ${./films}/*.{FLM,ALL} ${./sets}/*.SET -t "$out/downloads"
             for file in "$out"/{index.html,film-player/index.html} \
-                "$out"/film-player/assets-*/{library.js,zip.min.js,player.html,webxr.js,player.js,player.wasm,GeneralUser-GS.sf2}; do
+                "$out"/film-player/assets-*/{library.js,zip.min.js,player.html,webxr.js,player.js,player.wasm,GeneralUser-GS.sf2,films/index.json}; do
               test -s "$file"
             done
           '';

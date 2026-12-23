@@ -62,6 +62,7 @@ let
       assets="assets-$(basename "$out" | cut -d- -f1)"
       install -Dm644 browser/player.js player.wasm ${./web}/{player.html,*.js} ${zip}/dist/zip.min.js \
         ${pkgs.soundfont-generaluser-gs}/share/soundfonts/GeneralUser-GS.sf2 -t "$out/$assets"
+      python3 ${./tools/film-index.py} ${./films} "$out/$assets/films"
       substitute ${./web}/index.html "$out/index.html" --replace-fail '@assets@' "$assets"
       install -m644 ${zip}/LICENSE "$out/zip.js-LICENSE"
       install -m644 ${tsf}/LICENSE "$out/TinySoundFont-LICENSE"

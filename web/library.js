@@ -11,9 +11,18 @@ let archive;
 let catalog = {};
 const archiveBase = new URL("../stunt-island-archive/files/", document.baseURI);
 let game = new Map();
+// The films of this project, which come with the player.
+const bundled = new Map();
+const bundledBase = new URL("films/", document.currentScript.src);
 let reader;
 let frame;
 let current;
+// The film in the player section, by its key in the collections.
+let shown;
+// A film from the address that has not been opened yet.
+let pending;
+let rerouted = false;
+const pageTitle = document.title;
 let busy = false;
 // Why VR cannot start, or empty when it can.
 let vrReason = "";
@@ -26,6 +35,7 @@ function controls() {
   ui.archive.disabled = busy || library === archive;
   ui.open.disabled = ui.folder.disabled = busy;
   ui.filter.disabled = ui.sort.disabled = !(library.size || game.size);
+  ui.timeLink.disabled = !frame;
   ui.full.disabled = !frame || ui.screen.classList.contains("immersive");
 }
 
@@ -47,7 +57,13 @@ function vrControls(source, {active, pending, reason}) {
   controls();
 }
 
+// The player has exited, or the user closed it.
 function finished(code) {
+  unload(code);
+  if (!code) address("");
+}
+
+function unload(code) {
   frame?.contentWindow.filmXR?.exit();
   ui.vr.textContent = "Enter VR";
   ui.vr.disabled = false;
@@ -57,10 +73,13 @@ function finished(code) {
   frame?.remove();
   frame = null;
   window.playback = null;
+  ui.start.hidden = true;
   // Leave the film's description beside a failure message.
   ui.screen.hidden = true;
   if (!code) {
     ui.watch.hidden = true;
+    shown = undefined;
+    document.title = pageTitle;
     listFilms();
   }
   if (current) current.removeAttribute("aria-current");
@@ -108,7 +127,8 @@ function details(film) {
     description: info.description || "",
     year: +info.year || 0,
     seconds: info.seconds === undefined ? film.seconds : info.seconds,
-    thumb: /^[0-9a-f]{16}\.webp$/.test(info.thumb) ? new URL("thumbs/" + info.thumb, archiveBase).href : ""
+    thumb: info.image || /^[0-9a-f]{16}\.webp$/.test(info.thumb) &&
+      new URL("thumbs/" + info.thumb, archiveBase).href || ""
   };
 }
 
@@ -124,7 +144,11 @@ function drawCard(key, film) {
   const info = film.info = details(film);
   const card = film.card || (film.card = element("button", "card"));
   card.title = film.name;
-  card.onclick = () => busy || play(key);
+  card.onclick = () => {
+    if (busy) return;
+    address(filmLink(key));
+    play(key);
+  };
   const thumb = element("span", "thumb");
   if (info.thumb) {
     const image = element("img", "");
@@ -152,17 +176,34 @@ const sortKeys = {
   shortest: info => known(info.seconds, 1)
 };
 
+function find(key) {
+  return library.get(key) || game.get(key) || bundled.get(key);
+}
+
+function isBundled(key) {
+  return !!key && bundled.has(key) && find(key) === bundled.get(key);
+}
+
 // The archive's GAME.ALL holds the game's models and sounds for its films
-// that came without a pack. A game folder is more complete.
+// that came without a pack, and for the bundled ones. A game folder is
+// more complete.
+function sharedPack(key) {
+  return !game.size && archive && (library === archive || isBundled(key)) ?
+    archive.get("GAME.ALL") : undefined;
+}
+
 function findPack(key) {
-  const name = key.replace(filmName, ".ALL");
-  return library.get(name) || game.get(name) ||
-    (!game.size && library === archive ? archive.get("GAME.ALL") : undefined);
+  return find(key.replace(filmName, ".ALL")) || sharedPack(key);
+}
+
+// The packs of bundled films only add models to the game's.
+function isPlayable(key) {
+  return !!(game.size || sharedPack(key) || !isBundled(key) && findPack(key));
 }
 
 function availableFilms() {
-  const available = [...new Map([...game, ...library])].filter(([key]) => filmName.test(key));
-  const playable = ([key]) => game.size || findPack(key);
+  const available = [...new Map([...bundled, ...game, ...library])].filter(([key]) => filmName.test(key));
+  const playable = ([key]) => isPlayable(key);
   // The archive holds some films more than once. Show the first playable copy.
   const seen = new Set();
   const distinct = ([, film]) =>
@@ -235,6 +276,31 @@ function localFile(file, name) {
   return {name, read: async () => new Uint8Array(await file.arrayBuffer())};
 }
 
+function remoteFile(url, name, integrity) {
+  return {name, integrity, read: async () => {
+    try {
+      const file = await fetch(url, {integrity});
+      if (!file.ok) throw new Error(file.statusText);
+      return new Uint8Array(await file.arrayBuffer());
+    } catch {
+      throw new Error("Could not download or verify " + name + ". Try reloading the page.");
+    }
+  }};
+}
+
+// See tools/film-index.py.
+async function loadBundled() {
+  const response = await fetch(new URL("index.json", bundledBase));
+  if (!response.ok) throw new Error("Cannot read the index of bundled films.");
+  for (const [file, {integrity, info}] of Object.entries(await response.json())) {
+    const name = "Recut/" + file;
+    bundled.set(name.toUpperCase(), remoteFile(new URL(file, bundledBase), name, integrity));
+    if (info) catalog[integrity] = {...info, image: new URL(info.thumb, bundledBase).href};
+  }
+  listFilms();
+  openPending();
+}
+
 // An independently hosted library is optional. Standalone builds and
 // offline sessions can still open local files without waiting for it.
 async function loadArchive() {
@@ -253,18 +319,10 @@ async function loadArchive() {
       throw new Error("Invalid archive entry: " + name);
     // Names such as WOW#1.FLM must reach the server literally.
     const url = new URL(parts.map(encodeURIComponent).join("/"), base);
-    entries.set(name.toUpperCase(), {name, integrity, read: async () => {
-      try {
-        const file = await fetch(url, {integrity});
-        if (!file.ok) throw new Error(file.statusText);
-        return new Uint8Array(await file.arrayBuffer());
-      } catch {
-        throw new Error("Could not download or verify " + name + ". Try reloading the page.");
-      }
-    }});
+    entries.set(name.toUpperCase(), remoteFile(url, name, integrity));
   }
   if (!entries.size) return;
-  catalog = await described;
+  catalog = {...await described, ...catalog};
   archive = entries;
   ui.archive.hidden = false;
   // Never replace a collection the user opened while the request ran.
@@ -276,6 +334,7 @@ async function loadArchive() {
     if (film.card) drawCard(key, film);
   listFilms();
   controls();
+  openPending();
 }
 
 ui.archive.onclick = () => working(async () => {
@@ -284,6 +343,7 @@ ui.archive.onclick = () => working(async () => {
   library = archive;
   ui.filter.value = "";
   listFilms();
+  rerouted = !!pending;
 });
 
 async function openLibrary(files) {
@@ -341,6 +401,12 @@ async function working(action) {
   } finally {
     busy = false;
     controls();
+    // The address changed meanwhile, or a new collection may have its film.
+    if (rerouted) {
+      rerouted = false;
+      if (pending) openPending();
+      else route();
+    }
   }
 }
 
@@ -355,19 +421,21 @@ for (const [button, input, load] of [[ui.open, ui.files, openLibrary], [ui.folde
     ui.filter.value = "";
     listFilms();
     scanFilms();
+    rerouted = !!pending;
   });
 }
 
 function companion(name, filename) {
+  const files = isBundled(name) ? archive : library;
   const parts = name.split("/");
   parts.pop();
   while (parts.length) {
-    const file = library.get(parts.join("/") + "/" + filename);
+    const file = files.get(parts.join("/") + "/" + filename);
     if (file) return file;
     parts.pop();
   }
-  return library.get(filename) || library.get("FILMS/NEWPLAY/" + filename) ||
-    [...library].find(([key]) => key.endsWith("/" + filename))?.[1];
+  return files.get(filename) || files.get("FILMS/NEWPLAY/" + filename) ||
+    [...files].find(([key]) => key.endsWith("/" + filename))?.[1];
 }
 
 // The resource ids of a MAKEONE pack, see docs/formats/all.txt.
@@ -377,16 +445,47 @@ function packKeys(data) {
   return Array.from({length: count}, (_, i) => view.getUint16(2 + 2 * i, true));
 }
 
+// Combines two packs. The second one's members win.
+function mergePacks(...packs) {
+  const members = new Map();
+  for (const data of packs) {
+    const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const keys = packKeys(data);
+    keys.forEach((key, i) => {
+      const at = 2 + 2 * keys.length + 4 * i;
+      members.set(key, data.subarray(view.getUint32(at, true), view.getUint32(at + 4, true)));
+    });
+  }
+  const sorted = [...members].sort(([a], [b]) => a - b);
+  let end = 6 + 6 * sorted.length;
+  const out = new Uint8Array(sorted.reduce((size, [, member]) => size + member.length, end));
+  const view = new DataView(out.buffer);
+  view.setUint16(0, sorted.length, true);
+  sorted.forEach(([key, member], i) => {
+    view.setUint16(2 + 2 * i, key, true);
+    view.setUint32(2 + 2 * sorted.length + 4 * i, end, true);
+    out.set(member, end);
+    end += member.length;
+  });
+  view.setUint32(2 + 6 * sorted.length, end, true);
+  return out;
+}
+
 // Reads a film and what it needs, by path below a directory of its own.
 // Only copy selected resources, under fixed paths. ZIP names never
 // become paths in the player's filesystem.
 async function loadFilm(name) {
-  const film = library.get(name) || game.get(name);
+  const film = find(name);
   if (!film) throw new Error("This film is no longer open.");
   const pack = findPack(name);
-  const packed = pack && await pack.read();
+  let packed = pack && await pack.read();
   // A pack without a palette only adds a film's own models to the game.
-  const whole = packed && packKeys(packed).includes(0x8042);
+  let whole = packed && packKeys(packed).includes(0x8042);
+  const shared = packed && !whole && sharedPack(name);
+  if (shared) {
+    packed = mergePacks(await shared.read(), packed);
+    whole = true;
+  }
   if (packed && !whole && !game.size)
     throw new Error(film.name + " needs a game folder. Add one to play it.");
   const path = "VAULT/MOVIE" + name.slice(-4);
@@ -404,10 +503,15 @@ async function loadFilm(name) {
   const setName = name.split("/").pop().replace(filmName, ".SET");
   const set = library.get(name.replace(filmName, ".SET")) || game.get("SETS/" + setName);
   if (set) files.set("SETS/MOVIE.SET", await set.read());
-  return {film, path, files};
+  return {key: name, film, path, files};
 }
 
-function describe({name, info, card}) {
+function describe(key) {
+  const film = find(key);
+  if (!film.card) drawCard(key, film);
+  const {name, info, card} = film;
+  shown = key;
+  document.title = info.title + " · " + pageTitle;
   ui.title.textContent = info.title;
   ui.byline.textContent = [info.seconds !== undefined && clock(info.seconds), info.byline]
     .filter(Boolean).join(" · ");
@@ -432,22 +536,122 @@ function filmList() {
 }
 
 // The player has switched to a film from its list.
-function showFilm({film}) {
-  describe(film);
+function showFilm({key, film}) {
+  // The collection may have changed while the film loaded.
+  if (find(key) !== film) return;
+  address(filmLink(key));
+  describe(key);
   report(film.name);
 }
 
-const play = name => working(async () => {
-  finished(0);
-  const film = library.get(name) || game.get(name);
-  describe(film);
+// Links name a film by its path in the collection and may add a time,
+// such as #film=Recut/PELICAN.FLM&t=48.5. The part after the # never
+// reaches the server and does not reload the page.
+function filmLink(key, seconds) {
+  return "#film=" + (find(key)?.name || key).split("/").map(encodeURIComponent).join("/") +
+    (seconds ? "&t=" + seconds : "");
+}
+
+// Accepts 65.5, 65s, 1m5s and 1:05.
+function parseTime(text) {
+  if (/^\d+(:\d+){1,2}(\.\d+)?$/.test(text))
+    return text.split(":").reduce((sum, part) => sum * 60 + +part, 0);
+  const match = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+(?:\.\d+)?)s?)?$/.exec(text);
+  return match ? 3600 * (match[1] || 0) + 60 * (match[2] || 0) + +(match[3] || 0) : 0;
+}
+
+function readLink() {
+  const link = new URLSearchParams(location.hash.slice(1));
+  const name = link.get("film");
+  return name ? {name, key: name.toUpperCase(), start: parseTime(link.get("t") || "")} : undefined;
+}
+
+// Shows a link in the address bar, as a new entry in the history.
+function address(link) {
+  pending = undefined;
+  if (link !== location.hash)
+    history.pushState(null, "", link || location.pathname + location.search);
+}
+
+// Follow the address after an edit, a link, or the back button.
+function route() {
+  if (busy) {
+    rerouted = true;
+    return;
+  }
+  const link = readLink();
+  pending = undefined;
+  if (!link) {
+    if (shown) unload(0);
+  } else if (frame && link.key === shown) {
+    frame.contentWindow.filmSeek = link.start;
+  } else {
+    pending = link;
+    openPending();
+    if (pending) missingFilm();
+  }
+}
+
+// Open the film from the address once a collection has it.
+function openPending() {
+  if (!pending) return;
+  if (busy) {
+    rerouted = true;
+    return;
+  }
+  const {key, start} = pending;
+  if (!filmName.test(key) || !find(key) || !isPlayable(key)) return;
+  pending = undefined;
+  if (navigator.userActivation?.hasBeenActive) {
+    play(key, start);
+    return;
+  }
+  // Browsers keep a page silent until the first click, so ask for one.
+  unload(0);
+  describe(key);
+  ui.watch.hidden = ui.screen.hidden = ui.start.hidden = false;
+  ui.start.textContent = start ? "▶ Play from " + clock(Math.floor(start)) : "▶ Play";
+  ui.start.onclick = () => busy || play(key, start);
+  report(find(key).name);
+}
+
+function missingFilm() {
+  report(find(pending.key) ? "Add a game folder to play " + pending.name + "." :
+    pending.name + " is not in this collection. Open the ZIP, files or game folder that has it.");
+}
+
+async function copyLink(button, seconds) {
+  const link = filmLink(shown, seconds);
+  const label = button.dataset.label = button.dataset.label || button.textContent;
+  try {
+    await navigator.clipboard.writeText(new URL(link, location.href).href);
+    button.textContent = "Link copied";
+  } catch {
+    // Plain HTTP pages have no clipboard.
+    history.replaceState(null, "", link);
+    button.textContent = "Link is in the address bar";
+  }
+  setTimeout(() => { button.textContent = label; }, 2000);
+}
+
+ui.link.onclick = () => copyLink(ui.link);
+ui.timeLink.onclick = () =>
+  copyLink(ui.timeLink, Math.floor((frame.contentWindow.filmTime || 0) * 10) / 10);
+window.addEventListener("hashchange", route);
+
+const play = (name, start) => working(async () => {
+  unload(0);
+  const film = find(name);
+  describe(name);
   ui.watch.hidden = ui.screen.hidden = false;
   window.scrollTo(0, 0);
   report("Loading " + film.name + "…");
   vrBlocked("The film is still loading. Try again once it plays.");
   // A fresh document owns SDL's callbacks, WebGL context, audio and
   // linear memory. Removing it releases the entire previous session.
-  window.playback = await loadFilm(name);
+  const files = await loadFilm(name);
+  if (shown !== name) return;  // Closed meanwhile
+  window.playback = {...files, start};
   frame = document.createElement("iframe");
   frame.title = film.name;
   frame.allow = "autoplay; fullscreen; xr-spatial-tracking";
@@ -468,4 +672,10 @@ ui.full.onclick = async () => {
   frame?.contentDocument.querySelector("canvas")?.focus();
 };
 
-loadArchive().catch(error => console.warn("Local files only.", error));
+pending = readLink();
+Promise.all([
+  loadBundled().catch(error => console.warn(error)),
+  loadArchive().catch(error => console.warn("Local files only.", error))
+]).then(() => {
+  if (pending && !busy) missingFilm();
+});

@@ -57,6 +57,17 @@ the selected film and resources, checking their SHA-256 digests.
 The thumbnails and film details come from the mirror's `catalog.json`.
 Films you open yourself get them too if the archive has the same file.
 Others show their filename and length.
+The films in [`films/`](films/README.md) come with the player. Search
+for `recut` to list them. The build contains no game data, so they need
+the archive's `GAME.ALL` or a game folder for the island and its models.
+
+The address names the film that is playing, so it can be bookmarked or
+shared, and the back button returns to the previous film. **Copy link at
+current time** adds the position. Times can be written by hand too, as
+in `#film=Recut/PELICAN.FLM&t=54`, `t=1:05` or `t=1m5s`. A film opened
+from a link waits for a click, since browsers keep a page silent until
+then. Links to films from a local ZIP or folder work once it is open.
+
 Use **Open ZIP or files** to select the original
 [Stunt Island Archive 2026](https://armknechted.com/sicentral/newpage/SIArchive.html)
 ZIP instead. The player extracts individual entries locally. No files
@@ -132,7 +143,8 @@ directory. Each build has distinct asset URLs so browsers keep the
 JavaScript and WebAssembly versions together. Serve a fresh `index.html`
 on reload. Nix store timestamps are identical across builds.
 
-No game, player executable or film collection is included.
+No game, player executable or archive film is included, only the films
+from `films/`.
 Emscripten, esbuild, SDL3 and GeneralUser GS come from the flake's
 nixpkgs. The sources of [zip.js](https://github.com/gildas-lormeau/zip.js)
 and [TinySoundFont](https://github.com/schellingb/TinySoundFont) are

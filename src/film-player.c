@@ -2412,6 +2412,14 @@ EM_JS(int, poll_film, (char *text, int size), {
     return request.film ? 1 : -1;
 });
 EM_JS(void, show_film, (), { parent.showFilm(window.opened); });
+/* Tells the page the time in the film. Returns the time that the page
+ * wants instead, or -1. Both are in seconds. */
+EM_JS(double, film_clock, (double seconds), {
+    const seek = window.filmSeek;
+    window.filmTime = seconds;
+    window.filmSeek = undefined;
+    return seek === undefined ? -1 : seek;
+});
 #endif
 
 /* Opens on the folder of the current film, else the game's VAULT,
@@ -6720,6 +6728,13 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
 #endif
         bool seeking = false;
         bool show_timeline = false;
+#ifdef __EMSCRIPTEN__
+        double seek = film_clock(film_time / TICK_HZ);
+        if (seek >= 0) {
+            film_time = seek * TICK_HZ;
+            seeking = true;
+        }
+#endif
         SDL_Event event;
         while (!capturing && SDL_PollEvent(&event)) {
             if (event.type == SDL_EVENT_QUIT)

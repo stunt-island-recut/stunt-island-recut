@@ -46,6 +46,16 @@ This 90-second silent comedy uses intertitles and sound effects. The
 viaduct is built from 29 suspension bridge sections. The middle section,
 engine and mail car follow separate paths during the collapse.
 
+## Web player
+
+The [web player](https://stunt-island-recut.github.io/film-player/)
+includes these films. `catalog.json` holds their title, length and
+description, and `thumbs/` a 320×240 picture of each. The build fails if
+a film is missing there. The shared `GAME.ALL` of the
+[archive mirror](https://github.com/stunt-island-recut/stunt-island-archive)
+supplies the game's models and sounds. After adding a film or using new
+ones, rebuild it with that repository's `packs.py`.
+
 ## Playback and editing
 
 Run these commands from the repository root with the game in

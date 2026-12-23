@@ -79,7 +79,7 @@
 <div id="status" role="status">Your files stay in this browser.</div>
 <main>
   <section id="watch" aria-label="Player" hidden>
-    <div id="screen"></div>
+    <div id="screen"><button id="start" hidden></button></div>
     <nav>
       <div id="about">
         <h2 id="title"></h2>
@@ -87,6 +87,8 @@
         <p id="description"></p>
       </div>
       <button id="vr" aria-disabled="true" aria-describedby="vrStatus">Enter VR</button>
+      <button id="link">Copy link</button>
+      <button id="timeLink" disabled>Copy link at current time</button>
       <button id="full" disabled>Full screen</button>
       <button id="stop">Close</button>
     </nav>
