@@ -6,7 +6,7 @@
 class FilmXR {
   constructor() {
     this.enabled = false;
-    this.reason = "Checking for immersive VR…";
+    this.reason = "Still checking for a VR headset. Try again in a moment.";
     this.session = null;
     this.layer = null;
     this.pending = null;
@@ -15,9 +15,11 @@ class FilmXR {
     this.inputs = [];
     this.frame = this.frame.bind(this);
     if (!window.isSecureContext) {
-      this.reason = "WebXR needs a secure connection. Open the player over HTTPS or on localhost.";
+      this.reason = "Browsers allow VR only on secure pages, and this one was loaded over plain HTTP. " +
+        "Open the player over HTTPS or on localhost.";
     } else if (!navigator.xr?.isSessionSupported || !navigator.xr.requestSession) {
-      this.reason = "This browser does not expose the WebXR session API.";
+      this.reason = "This browser does not support WebXR, or has it turned off. " +
+        "Use the headset's own browser, or Chrome or Edge on a PC with a headset.";
     } else if (!window.XRWebGLLayer) {
       this.reason = "This browser lacks WebXR graphics support (XRWebGLLayer).";
     } else {
@@ -29,9 +31,14 @@ class FilmXR {
   async check() {
     try {
       const supported = await navigator.xr.isSessionSupported("immersive-vr");
-      this.reason = supported ? "" : "WebXR is available, but the browser reports no immersive VR support.";
+      this.reason = supported ? "" : "No VR headset detected. This browser supports WebXR but found no headset. " +
+        "Connect one, start its OpenXR runtime (such as SteamVR), then restart the browser." +
+        (/Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) ?
+          " On Linux, Chromium also needs --enable-features=OpenXR." : "");
     } catch (error) {
-      this.reason = "WebXR could not check for immersive VR. " + error.message;
+      this.reason = error.name === "SecurityError" ?
+        "This site or the page embedding the player blocks VR. Its permissions policy must allow xr-spatial-tracking." :
+        "The browser could not check for a VR headset. " + error.message;
     }
     this.update();
   }
@@ -39,9 +46,11 @@ class FilmXR {
   update() {
     let reason = this.reason;
     if (this.enabled && !reason && !this.gl.makeXRCompatible)
-      reason = "This WebGL context lacks WebXR support (makeXRCompatible).";
+      reason = "This browser cannot show WebGL graphics in VR (makeXRCompatible is missing).";
+    if (!this.enabled && !reason)
+      reason = "VR is not available right now. The film may still be loading, or the model viewer is open.";
     parent.vrControls(window, {
-      enabled: this.enabled, active: !!this.layer, pending: !!this.request, reason
+      active: !!this.layer, pending: !!this.request, reason
     });
   }
 

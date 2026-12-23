@@ -178,6 +178,7 @@ the films on the page. You can also click a film's thumbnail to play it. The pag
 buttons. Browsers can reserve keys such as Escape and the function keys.
 
 On a compatible headset, start playback and choose **Enter VR**.
+Click the button while it is greyed out to see why VR is unavailable.
 The controllers work as described under [VR controllers](#vr-controllers). Choose **Exit VR** or end the
 session from the headset to return to the page.
 

@@ -15,6 +15,8 @@ let reader;
 let frame;
 let current;
 let busy = false;
+// Why VR cannot start, or empty when it can.
+let vrReason = "";
 
 function report(message) {
   ui.status.textContent = message;
@@ -27,13 +29,18 @@ function controls() {
   ui.full.disabled = !frame || ui.screen.classList.contains("immersive");
 }
 
-function vrControls(source, {enabled, active, pending, reason}) {
+// The button stays clickable while greyed out, so that it can explain
+// itself. An explanation on display follows later changes.
+function vrBlocked(reason) {
+  vrReason = reason;
+  ui.vr.setAttribute("aria-disabled", String(!!reason));
+  if (ui.vrStatus.textContent) ui.vrStatus.textContent = reason;
+}
+
+function vrControls(source, {active, pending, reason}) {
   if (source !== frame?.contentWindow) return;
   if (pending) report(frame.title);
-  ui.vr.hidden = (!enabled || !!reason) && !active && !pending;
-  ui.vrHelp.hidden = enabled && ui.vr.hidden;
-  ui.vrStatus.hidden = !ui.vrHelp.hidden;
-  ui.vrStatus.textContent = reason;
+  vrBlocked(active || pending ? "" : reason);
   ui.vr.textContent = pending ? "Starting VR…" : active ? "Exit VR" : "Enter VR";
   ui.vr.disabled = pending;
   ui.screen.classList.toggle("immersive", active);
@@ -42,9 +49,10 @@ function vrControls(source, {enabled, active, pending, reason}) {
 
 function finished(code) {
   frame?.contentWindow.filmXR?.exit();
-  ui.vr.hidden = true;
-  ui.vrHelp.hidden = false;
-  ui.vrStatus.hidden = true;
+  ui.vr.textContent = "Enter VR";
+  ui.vr.disabled = false;
+  ui.vrStatus.textContent = "";
+  vrBlocked("No film is playing. Choose a film first, then enter VR.");
   ui.screen.classList.remove("immersive");
   frame?.remove();
   frame = null;
@@ -436,6 +444,7 @@ const play = name => working(async () => {
   ui.watch.hidden = ui.screen.hidden = false;
   window.scrollTo(0, 0);
   report("Loading " + film.name + "…");
+  vrBlocked("The film is still loading. Try again once it plays.");
   // A fresh document owns SDL's callbacks, WebGL context, audio and
   // linear memory. Removing it releases the entire previous session.
   window.playback = await loadFilm(name);
@@ -448,6 +457,8 @@ const play = name => working(async () => {
 });
 ui.stop.onclick = () => finished(0);
 ui.vr.onclick = () => {
+  ui.vrStatus.textContent = vrReason;
+  if (vrReason) return;
   const xr = frame.contentWindow.filmXR;
   if (xr.session) xr.exit();
   else xr.enter();

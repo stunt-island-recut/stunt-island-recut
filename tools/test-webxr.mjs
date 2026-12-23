@@ -70,10 +70,10 @@ xr.isSessionSupported = async mode => {
 };
 xr.requestSession = async () => { throw new Error("denied"); };
 
-// Missing APIs and insecure origins should explain the absent button.
+// Missing APIs and insecure origins should explain the greyed-out button.
 for (const [page, message] of [
   [load(undefined, false), /HTTPS or on localhost/],
-  [load(undefined), /WebXR session API/],
+  [load(undefined), /does not support WebXR/],
   [load(xr, true, null), /XRWebGLLayer/]
 ]) {
   page.filmXR.enable(true, gl);
@@ -87,9 +87,13 @@ await setImmediate();
 assert.match(window.controls.reason, /makeXRCompatible/);
 player.enable(true, gl);
 assert.equal(window.controls.reason, "");
+player.enable(false, gl);
+assert.match(window.controls.reason, /not available right now/);
+player.enable(true, gl);
 for (const [probe, message] of [
-  [async () => false, /no immersive VR support/],
-  [async () => { throw new Error("blocked"); }, /blocked/],
+  [async () => false, /No VR headset detected/],
+  [async () => { throw new Error("broken"); }, /broken/],
+  [async () => { throw new DOMException("", "SecurityError"); }, /permissions policy/],
   [async () => true, /^$/]
 ]) {
   xr.isSessionSupported = probe;

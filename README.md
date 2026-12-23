@@ -99,7 +99,8 @@ choose **Enter VR**. Look around from the film camera, use the trigger
 to pause or resume, point at the timeline to seek, and squeeze the grip
 to recenter. A or X opens the menu, where **Open film** switches to
 another film without leaving VR. **Exit VR** returns
-to the same film on the page. See [WebXR playback](docs/vr.md#webxr-playback).
+to the same film on the page. The button is greyed out while VR is
+unavailable; click it to see why. See [WebXR playback](docs/vr.md#webxr-playback).
 
 ### Play from another device
 

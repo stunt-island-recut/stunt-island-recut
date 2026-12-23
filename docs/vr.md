@@ -13,16 +13,16 @@ current position and uses its horizontal heading for this session.
 ## WebXR playback
 
 Open the [film player](https://stunt-island-recut.github.io/film-player/)
-in a WebXR browser and pick a film. **Enter VR** appears
-below the picture once the film is ready and the browser reports support
+in a WebXR browser and pick a film. **Enter VR** below the picture is
+greyed out until the film is ready and the browser reports support
 for immersive VR. Allow the headset request. Use HTTPS for a hosted site.
 The local launcher also works on the same machine via `127.0.0.1`.
 For another device, see [HTTPS and USB forwarding](../README.md#play-from-another-device).
 When embedding the player, allow `xr-spatial-tracking` in the iframe
 and the site's [permissions policy](https://www.w3.org/TR/webxr/#permissions-policy).
 
-If **Enter VR** is missing during playback, check the message below the
-keyboard shortcuts. A film can play in 2D over plain HTTP on a LAN
+If **Enter VR** stays greyed out during playback, click it to see why.
+A film can play in 2D over plain HTTP on a LAN
 while Chrome withholds WebXR. The local launcher serves HTTP unless
 you pass `--cert`. On a secure page, compare the result with the
 [Immersive VR Session sample](https://immersive-web.github.io/webxr-samples/immersive-vr-session.html)
