@@ -2941,6 +2941,8 @@ static void load_world(const char *res_dir)
 }
 
 static FilmPack *world_pack;
+/* Shapes of the film's own pack that the game tree lacks. */
+static FilmPack *extra_pack;
 /* GAME on the command line serves every film. Otherwise each film picks
  * its own pack or the game tree around it. */
 static bool world_fixed;
@@ -2988,34 +2990,80 @@ static void load_playone(const char *dir)
         fprintf(stderr, "stunt-film: PFONT.BIN unavailable for titles\n");
 }
 
+/* The pack that goes with a film: NAME.ALL beside NAME.FLM. */
+static bool find_pack(char path[PATH_MAX], const char *dir, const char *film_name)
+{
+    char name[NAME_MAX + 5];
+    snprintf(name, sizeof name, "%s", film_name);
+    char *dot = strrchr(name, '.');
+    if (!dot)
+        return false;
+    strcpy(dot, ".ALL");
+    return find_file(path, dir, name);
+}
+
+static void drop_world(void)
+{
+    island_reset();
+    mesh_unload();
+    mesh_set_extra(NULL);
+    film_pack_close(extra_pack);
+    extra_pack = NULL;
+    film_pack_close(world_pack);
+    world_pack = NULL;
+}
+
+/* Loads the game tree at res_dir, which may be world_res_dir, and lets
+ * extra add the shapes it lacks. Takes ownership of extra. */
+static void load_world_with(const char *res_dir, FilmPack *extra)
+{
+    char *res = strdup(res_dir);
+    drop_world();
+    extra_pack = extra;
+    mesh_set_extra(extra);
+    if (res)
+        load_world(res);
+    free(res);
+}
+
 /* Switch resources only after leaving the previous player or viewer.
  * Both the island and the viewer keep pointers into the mesh cache. */
 static int load_film_world(const char *film_path)
 {
-    if (world_fixed)
-        return 0;
     char dir[PATH_MAX];
     if (!realpath(film_path, dir))
-        return 1;
+        return world_fixed ? 0 : 1;
     char *slash = strrchr(dir, '/');
     if (!slash)
         return 1;
-    char name[NAME_MAX + 5];
+    char name[NAME_MAX + 1];
     snprintf(name, sizeof name, "%s", slash + 1);
     if (slash == dir)
         slash++;
     *slash = 0;
-    char *dot = strrchr(name, '.');
-    char pack[PATH_MAX];
-    bool packed = false;
-    if (dot) {
-        strcpy(dot, ".ALL");
-        packed = find_file(pack, dir, name);
+    char path[PATH_MAX];
+    FilmPack *pack = NULL;
+    if (find_pack(path, dir, name)) {
+        pack = film_pack_open(path);
+        if (!pack) {
+            fprintf(stderr, "stunt-film: invalid resource pack %s\n", path);
+            if (!world_fixed)
+                return 1;
+        }
     }
+    if (world_fixed) {
+        if (pack || extra_pack)
+            load_world_with(world_res_dir, pack);
+        return 0;
+    }
+    /* MAKEONE puts the palette in every pack. A pack without it only
+     * holds a film's own models and needs the game for the rest. */
+    size_t size;
+    bool whole = pack && film_pack_get(pack, 0x8042, &size);
     char probe[PATH_MAX + 4], root[PATH_MAX];
     bool found = false;
     snprintf(root, sizeof root, "%s", dir);
-    for (int up = 0; up < 5 && !packed; up++) {
+    for (int up = 0; up < 5 && !whole; up++) {
         snprintf(probe, sizeof probe, "%s/RES", root);
         found = res_has_planes(probe);
         slash = strrchr(root, '/');
@@ -3024,25 +3072,23 @@ static int load_film_world(const char *film_path)
         *slash = 0;
     }
     /* A film without resources of its own keeps the last game tree. */
-    if (!packed && world_res_dir && (!found || strcmp(probe, world_res_dir) == 0))
+    if (!whole && world_res_dir && (!found || strcmp(probe, world_res_dir) == 0)) {
+        if (pack || extra_pack)
+            load_world_with(world_res_dir, pack);
         return 0;
-    island_reset();
-    mesh_unload();
-    film_pack_close(world_pack);
-    world_pack = NULL;
+    }
+    font.ready = 0;
+    if (found) {
+        load_world_with(probe, pack);
+        return 0;
+    }
+    drop_world();
     free(world_res_dir);
     world_res_dir = NULL;
-    font.ready = 0;
-    if (packed) {
-        world_pack = film_pack_open(pack);
-        if (!world_pack) {
-            fprintf(stderr, "stunt-film: invalid resource pack %s\n", pack);
-            return 1;
-        }
+    if (pack) {
+        world_pack = pack;
         mesh_set_pack(world_pack);
         load_playone(dir);
-    } else if (found) {
-        load_world(probe);
     } else {
         fprintf(stderr, "stunt-film: no matching .ALL or game resources, using placeholders\n");
     }
@@ -8637,7 +8683,8 @@ static void print_help(void)
          "  GAME          Game directory, or the GOG setup_stunt_island_*.exe\n"
          "                installer. The installer is unpacked with innoextract\n"
          "                into the XDG cache, the same cache stunt-sdl3 uses.\n"
-         "                Without GAME, a sibling .ALL supplies the models.\n"
+         "                A sibling .ALL adds the models GAME lacks.\n"
+         "                Without GAME, that .ALL supplies all models.\n"
          "                Put PLAYONE.EXE and PFONT.BIN beside it or one level up.\n"
          "                Otherwise RES is sought above the film.\n"
          "                The island and the sky come from\n"

@@ -307,7 +307,7 @@ function addGame(files) {
   for (const file of files) {
     const name = file.webkitRelativePath.split("/").slice(1).join("/");
     const key = name.toUpperCase();
-    if (gameFile.test(key) || filmName.test(key) || key.endsWith(".SET"))
+    if (gameFile.test(key) || filmName.test(key) || /\.(SET|ALL)$/.test(key))
       entries.set(key, localFile(file, name));
   }
   if (!entries.has("RES/PLANES.RES") || !entries.has("STUNT.EXE"))
@@ -354,17 +354,30 @@ function companion(name, filename) {
     [...library].find(([key]) => key.endsWith("/" + filename))?.[1];
 }
 
+// The resource ids of a MAKEONE pack, see docs/formats/all.txt.
+function packKeys(data) {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const count = Math.min(view.getUint16(0, true), (data.byteLength - 2) >> 1);
+  return Array.from({length: count}, (_, i) => view.getUint16(2 + 2 * i, true));
+}
+
 // Reads a film and what it needs, by path below a directory of its own.
 // Only copy selected resources, under fixed paths. ZIP names never
 // become paths in the player's filesystem.
 async function loadFilm(name) {
   const film = library.get(name) || game.get(name);
   if (!film) throw new Error("This film is no longer open.");
-  const pack = library.get(name.replace(filmName, ".ALL"));
+  const packName = name.replace(filmName, ".ALL");
+  const pack = library.get(packName) || game.get(packName);
+  const packed = pack && await pack.read();
+  // A pack without a palette only adds a film's own models to the game.
+  const whole = packed && packKeys(packed).includes(0x8042);
+  if (packed && !whole && !game.size)
+    throw new Error(film.name + " needs a game folder. Add one to play it.");
   const path = "VAULT/MOVIE" + name.slice(-4);
   const files = new Map([[path, await film.read()]]);
-  if (pack) {
-    files.set("VAULT/MOVIE.ALL", await pack.read());
+  if (packed) files.set("VAULT/MOVIE.ALL", packed);
+  if (whole) {
     for (const filename of ["PLAYONE.EXE", "PFONT.BIN"]) {
       const file = companion(name, filename);
       if (file) files.set(filename, await file.read());

@@ -132,6 +132,9 @@ typedef struct {
 int mesh_load(const char *res_dir);
 /* Discard decoded meshes before replacing the current film pack. */
 void mesh_set_pack(const FilmPack *pack);
+/* A pack that supplies the shapes missing from the archives of mesh_load.
+ * Call it after mesh_unload, as decoded meshes are kept. */
+void mesh_set_extra(const FilmPack *pack);
 /* Discard the archives of mesh_load too, before loading another directory. */
 void mesh_unload(void);
 const Mesh *mesh_shape(unsigned shape);

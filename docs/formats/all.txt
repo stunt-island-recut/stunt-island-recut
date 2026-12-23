@@ -34,6 +34,17 @@ FASTSPR sprites 0x1F01–0x1F0C, SPRITES members 0x801E and 0x8042,
 and sound cues 0xC002 (MUSIC1.ESS), 0xC41F, 0xC427, and 0xC439
 (SNDFX1.SMP).
 
+Custom models
+-------------
+
+The key's high byte need not name an archive of the game. Films in the
+2026 archive use shape libraries of their own under ids such as 0x5F
+and 0x7E. tools/make-film.py stores a film's custom shapes under 0x50,
+from 0x5002 on, and writes a pack with only those shapes. stunt-film
+takes a pack without the palette as an addition to the game's RES. It
+looks there for a shape id that RES does not have, and it does the same
+with a full pack when a game directory is given.
+
 Payload
 -------
 

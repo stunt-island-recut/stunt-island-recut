@@ -49,6 +49,7 @@ typedef struct {
 static Archive archives[24];
 static int archive_count;
 static const FilmPack *film_pack;
+static const FilmPack *extra_pack;
 static float palette[256][3];
 static int have_palette;
 static Cache cache[MESH_CACHE];
@@ -2135,6 +2136,11 @@ void mesh_set_pack(const FilmPack *pack)
     }
 }
 
+void mesh_set_extra(const FilmPack *pack)
+{
+    extra_pack = pack;
+}
+
 void mesh_unload(void)
 {
     mesh_set_pack(NULL);
@@ -2245,11 +2251,9 @@ int mesh_load(const char *res_dir)
  * Model 0 is the directory. Model 1 is usually the name table,
  * but GAME and FASTSPR store a drawable resource there. Model
  * N (N >= 2) is RS member N-2. */
-static const uint8_t *shape_bytes(unsigned shape, size_t *size)
+static const uint8_t *archive_bytes(unsigned shape, size_t *size)
 {
     *size = 0;
-    if (film_pack)
-        return shape <= UINT16_MAX ? film_pack_get(film_pack, shape, size) : NULL;
     unsigned id = shape >> 8;
     unsigned index = shape & 0xff;
     if (index < 1)
@@ -2265,6 +2269,17 @@ static const uint8_t *shape_bytes(unsigned shape, size_t *size)
         return archives[i].data + a;
     }
     return NULL;
+}
+
+static const uint8_t *shape_bytes(unsigned shape, size_t *size)
+{
+    *size = 0;
+    if (shape > UINT16_MAX)
+        return NULL;
+    if (film_pack)
+        return film_pack_get(film_pack, shape, size);
+    const uint8_t *data = archive_bytes(shape, size);
+    return data || !extra_pack ? data : film_pack_get(extra_pack, shape, size);
 }
 
 int mesh_bitmap(uint16_t sprite, MeshBitmap *bitmap)
