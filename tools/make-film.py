@@ -840,10 +840,13 @@ class Film:
         bottom = (title[1] if len(title) > 1 and title[1] else "").encode("ascii")
         return b"\x99" + top + b"\0" + bottom + b"\0"
 
+    def zoom_word(self, camera: str, t: float) -> int:
+        return min(round(self.objects[camera].zoom(t) * CAMERA_ZOOM), 0xFFFF)
+
     def channels(self, t: float) -> dict[int, int]:
         values = {}
-        cam = self.objects[self.camera_at(t)]
-        values[cam.slot] = min(round(cam.zoom(t) * CAMERA_ZOOM), 0xFFFF)
+        camera = self.camera_at(t)
+        values[self.objects[camera].slot] = self.zoom_word(camera, t)
         if self.desc.get("propeller"):
             values[10] = round(t * TICKS * 24) & 0xFFFF
         gear = self.desc.get("gear")
@@ -898,6 +901,7 @@ class Film:
         out = bytearray(b"FILM\0\0")
         previous_state = None
         previous_cam = None
+        previous_camera = None
         previous_title = None
         all_keys = []
         all_channels = []
@@ -933,7 +937,8 @@ class Film:
         for i, t in enumerate(times):
             seconds = t / TICKS
             state = self.state(seconds)
-            cam = self.objects[self.camera_at(seconds)].slot
+            camera = self.camera_at(seconds)
+            cam = self.objects[camera].slot
             title = self.title_at(seconds)
             sounds = [s for s in self.desc.get("sounds", []) if tick(s[0]) == t]
             keys = all_keys[i]
@@ -980,6 +985,11 @@ class Film:
                     if cam != previous_cam:
                         cmds.append(0x90 + previous_cam)
                     old_pose = dict(dials)
+                    # A zoom runs on until the cut. This replaces the new
+                    # camera's zoom if both cameras share the slot.
+                    dial = SNAPSHOT | previous_cam
+                    old_pose[dial] = struct.pack(
+                        "<BH", dial, self.zoom_word(previous_camera, seconds))
                     redefine(changed)
                     for s in changed:
                         cmds += previous_state[s]
@@ -1012,6 +1022,7 @@ class Film:
                     self.packet(out, t - last, cmds)
             previous_state = state
             previous_cam = cam
+            previous_camera = camera
             previous_title = title
             last = t
         out.append(0xFF)
