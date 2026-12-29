@@ -74,6 +74,7 @@ enum {
     FILM_FLAGS_OFFSET = 4,
     FILM_HEADER_SIZE = 6,
     FILM_CHANNEL_COUNT = 16,
+    FILM_CAMERA_COUNT = 8,
     FILM_PROPELLER_CHANNEL = 10,
     FILM_GEAR_CHANNEL = 12,
     FILM_SUN_CHANNEL = 13,
@@ -155,16 +156,17 @@ typedef struct {
 
 /* One entry per packet. camera is the slot from the latest 0x90–0x97
  * opcode and holds until the next one. 0 is the subject's own eye.
- * zoom is that camera's channel (camera N reads channel N) after the
- * 0x80 and 0xA0 writes in this packet. 0x2000 is the flight default.
+ * zooms holds the channel snapshots 0-7 (camera N reads channel N),
+ * and shot_zoom blends them between packets. 0x2000 is the flight
+ * default.
  * Brightness and saturation hold the channel snapshots 6599 reads.
  * 0x8000 is full, and brightness 0 leaves the picture black. Sun is
  * the channel 13 snapshot, the time of day as an angle from noon.
- * An immediate 0xA0 write does not feed that palette. */
+ * A 0xA0 write only sets the older value for reverse playback. */
 typedef struct {
     int time;
     int camera;
-    int zoom;
+    uint16_t zooms[FILM_CAMERA_COUNT];
     int brightness;
     int saturation;
     int sun;
@@ -355,9 +357,9 @@ static bool load_film(const uint8_t *data, size_t size, Film *film)
 
     size_t pos = FILM_HEADER_SIZE;
     int clock = 0;
-    int channel[FILM_CHANNEL_COUNT];
-    for (int i = 0; i < FILM_CHANNEL_COUNT; i++)
-        channel[i] = FLIGHT_DEFAULT_ZOOM;
+    uint16_t zooms[FILM_CAMERA_COUNT];
+    for (int i = 0; i < FILM_CAMERA_COUNT; i++)
+        zooms[i] = FLIGHT_DEFAULT_ZOOM;
     /* 6936 copies the channel snapshots into the live table, which
      * starts at 0. Channel 13 is the sun, and channels 14 and 15 are
      * brightness and saturation. */
@@ -432,9 +434,11 @@ static bool load_film(const uint8_t *data, size_t size, Film *film)
                     return false;
                 int n = (int)(op & (FILM_CHANNEL_COUNT - 1));
                 int value = (int)rd16(data + pos);
-                channel[n] = value;
-                /* The palette and model state read the snapshots at +0xBE/+0xDE. */
+                /* 6936 blends the snapshots at +0xBE and +0xDE. The 0xA0
+                 * values at +0x9E are read only in reverse playback. */
                 if (op < FILM_CAMERA_BASE) {
+                    if (n < FILM_CAMERA_COUNT)
+                        zooms[n] = (uint16_t)value;
                     switch (n) {
                     case FILM_PROPELLER_CHANNEL: propeller = value; break;
                     case FILM_GEAR_CHANNEL: gear = value; break;
@@ -504,7 +508,7 @@ static bool load_film(const uint8_t *data, size_t size, Film *film)
         Shot *shot = &film->shots[film->shot_count++];
         shot->time = clock;
         shot->camera = camera;
-        shot->zoom = channel[camera];
+        memcpy(shot->zooms, zooms, sizeof zooms);
         shot->brightness = brightness;
         shot->saturation = saturation;
         shot->sun = sun;
@@ -629,12 +633,35 @@ static int shot_index(const Film *film, double time)
 
 static Shot shot_at(const Film *film, double time)
 {
-    Shot none = {.camera = -1, .zoom = FLIGHT_DEFAULT_ZOOM};
+    Shot none = {.camera = -1};
     if (!film->shot_count)
         return none;
     if (time <= film->shots[0].time)
         return film->shots[0];
     return film->shots[shot_index(film, time)];
+}
+
+static float snapshot_zoom(const Shot *shot, int camera)
+{
+    return shot->zooms[camera] ? shot->zooms[camera] : FLIGHT_DEFAULT_ZOOM;
+}
+
+/* The zoom of the camera on view. 6936 walks each channel from one
+ * packet's snapshot to the next, like the poses. The fraction stays,
+ * so a slow zoom also moves on frames between two film ticks. */
+static float shot_zoom(const Film *film, double time)
+{
+    if (!film->shot_count)
+        return FLIGHT_DEFAULT_ZOOM;
+    int i = shot_index(film, time);
+    const Shot *a = &film->shots[i];
+    float zoom = snapshot_zoom(a, a->camera);
+    if (time <= a->time || i + 1 == film->shot_count)
+        return zoom;
+    /* shot_index returns the last packet of a tick, so b is later. */
+    const Shot *b = a + 1;
+    float t = (float)((time - a->time) / (b->time - a->time));
+    return zoom + (snapshot_zoom(b, a->camera) - zoom) * t;
 }
 
 /* 6599 rounds the high byte with shr/adc, then 668b uses that over 64.
@@ -876,10 +903,10 @@ static int dump_film(const Film *film, unsigned flags)
         shown = camera;
         if (camera == 0)
             printf("  frame %d  cockpit  zoom %d\n",
-                   film->shots[s].time, film->shots[s].zoom);
+                   film->shots[s].time, film->shots[s].zooms[0]);
         else
             printf("  frame %d  camera %d  zoom %d\n",
-                   film->shots[s].time, camera, film->shots[s].zoom);
+                   film->shots[s].time, camera, film->shots[s].zooms[camera]);
     }
     int shown_on = -1;
     const char *shown_top = "";
@@ -3580,7 +3607,7 @@ typedef struct {
     int eat_mouse;
     float x, y, z;
     float yaw, pitch;
-    int zoom;
+    float zoom;
     float mouse_dx, mouse_dy;
 } FreeCam;
 
@@ -3628,7 +3655,7 @@ static void free_forward(float yaw, float pitch, float *fx, float *fy, float *fz
     *fz = cosf(yaw) * level;
 }
 
-static void free_seed(FreeCam *cam, const float *view, float x, float y, float z, int zoom)
+static void free_seed(FreeCam *cam, const float *view, float x, float y, float z, float zoom)
 {
     cam->x = x;
     cam->y = y;
@@ -3757,11 +3784,11 @@ static const float GAME_PIXEL_ASPECT = (320.f / 200.f) / (4.f / 3.f);
 
 /* 67c3 uses a 256-pixel focal length at the default camera zoom
  * and global zoom 0x7fff. The horizontal view spans the VGA width. */
-static float flight_fovy(int zoom, float aspect)
+static float flight_fovy(float zoom, float aspect)
 {
     if (zoom <= 0)
         zoom = FLIGHT_DEFAULT_ZOOM;
-    float focal = FLIGHT_DEFAULT_FOCAL_PIXELS * ((float)zoom / FLIGHT_DEFAULT_ZOOM);
+    float focal = FLIGHT_DEFAULT_FOCAL_PIXELS * (zoom / FLIGHT_DEFAULT_ZOOM);
     if (focal < MIN_FOCAL_PIXELS)
         focal = MIN_FOCAL_PIXELS;
     float hfov = 2.f * atanf((VGA_WIDTH * 0.5f) / focal);
@@ -7051,7 +7078,8 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         float aspect = (float)vw / (float)vh * stretch;
         float view[16];
         float step_dt = dt > 0.1 ? 0.1f : (float)dt;
-        int zoom = shot.zoom;
+        float film_zoom = shot_zoom(film, film_time);
+        float zoom = film_zoom;
         if (use_film) {
             float yaw = hero.has_ang ? hero.yaw * radians_per_turn : 0;
             float pitch = hero.has_ang ? hero.pitch * radians_per_turn : 0;
@@ -7223,8 +7251,8 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
                 result = 1;
                 break;
             }
-            fprintf(stderr, "frame %d camera %d zoom %d -> %s\n",
-                    tick, shot.camera, shot.zoom, capture_path[capture_i]);
+            fprintf(stderr, "frame %d camera %d zoom %.0f -> %s\n",
+                    tick, shot.camera, film_zoom, capture_path[capture_i]);
             if (++capture_i >= capture_n)
                 break;
             continue;

@@ -95,8 +95,12 @@ The step routine reads command bytes until 0xFF.
 
 0x80–0x8F   One u16 written into channel (byte & 15) of the pose
             snapshot. Each packet first copies the previous snapshot,
-            so an omitted channel holds its value.
-0xA0–0xAF   One u16 written straight into channel (byte & 15).
+            so an omitted channel holds its value. The game (6936)
+            moves every channel, camera zooms included, in a straight
+            line from the previous snapshot to this one during dt.
+0xA0–0xAF   One u16 for channel (byte & 15), used only in reverse
+            playback: the value the channel had before a jump in this
+            packet. Forward playback ignores it.
             Sixteen channels. They are not object positions. The
             renderer reads channel N as the zoom of camera N for
             N in 0–7: 0x2000 is the flight default, INTRO's
@@ -118,9 +122,7 @@ The step routine reads command bytes until 0xFF.
             channel 14 at 0 through both countdowns and the
             copyright card, then sets it to 0x8000 as the card
             clears. HIGHWAY fades it from 0 to 0x8000 under
-            "The Highway", and back to 0 under "The End". The
-            0xA0 form of these two channels is not the value
-            6599 reads.
+            "The Highway", and back to 0 under "The End".
 
 0x90–0x97   Camera slot 0–7. No payload. The game stores it only
             while the film object is live, which both playback
@@ -346,7 +348,8 @@ The HUD says BRIGHT. Press B again to follow the film.
 stunt-film interpolates each object between the packets that key it,
 so a pose that holds still has to be keyed where the hold begins and
 again where it ends, or it drifts toward the next key across the
-hold. tools/make-film.py writes films that way.
+hold. tools/make-film.py writes films that way. The zoom of the camera
+on view is interpolated between packets too, like in the game.
 Orientation signs, checked by rendering: positive pitch raises the
 nose, positive roll lowers the right wing, and yaw is the negated
 compass heading. People and vehicles face their heading. A person
