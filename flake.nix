@@ -161,7 +161,7 @@ HELP
             (renderLibraries ++ [ pkgs.libx11 ]) "${renderModules} egl glx").overrideAttrs (old: {
               nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.makeWrapper ];
               postFixup = (old.postFixup or "") + vrRunpath "stunt-island";
-              postInstall = ''
+              postInstall = (import ./nix/launcher.nix { inherit pkgs; game = "stunt-island"; }).install + ''
                 wrapProgram "$out/bin/stunt-island" \
                   --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.innoextract pkgs.coreutils ]} \
                   --set-default STUNT_SOUNDFONT \

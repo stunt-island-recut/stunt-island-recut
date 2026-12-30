@@ -2,6 +2,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
 #define _GNU_SOURCE
+#include "app_icon.h"
 #include "controls.h"
 #include "dos.h"
 #include "flight.h"
@@ -287,6 +288,7 @@ static bool start_video(Trace *trace, uc_engine *cpu)
         trace->video_failed = true;
         return false;
     }
+    app_icon_set(trace->window);
     report_video(trace->window);
     report_renderer(trace->renderer);
     update_side(trace);
@@ -2505,6 +2507,7 @@ int main(int argc, char **argv)
                 if (editor || dos_open_user_dirs(&config_root, &state_root)) {
                     if (vr)
                         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+                    SDL_SetAppMetadata("Stunt Island", STUNT_VERSION, "stunt-island");
                     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
                         ok = run_game(image, &entry, root, config_root, state_root, output, hires, wide,
                                       scene, editor, fps, fix_flight, directory, gl, gl_needed,
