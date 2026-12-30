@@ -7017,9 +7017,10 @@ static int play(const Gl *glp, Vr *vr, Film *film, const int *capture_frame,
         int vr_state = VR_IDLE;
         if (vr) {
             vr_state = vr_begin_frame(vr, xr);
-            if (vr_exit_requested(vr))
-                running = 0;
-            if (!vr_paced(vr) && !capturing && vr_state != VR_RENDER)
+            if (vr_exit_requested(vr)) {
+                vr = NULL; /* The caller closes it. */
+                SDL_GL_SetSwapInterval(1);
+            } else if (!vr_paced(vr) && !capturing && vr_state != VR_RENDER)
                 SDL_Delay(10);
         }
         int view_count = vr_state == VR_RENDER ? 2 : 0;
@@ -9284,11 +9285,7 @@ int film_main(int argc, char **argv)
     }
     if (v3d.vr == 1) {
         vr_preload();
-        /* OpenXR's OpenGL binding wants GLX or EGL on X11. SDL would
-         * pick Wayland where it can. */
-        const char *driver = getenv("SDL_VIDEO_DRIVER");
-        if (!driver || !driver[0])
-            SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11");
+        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     }
 #endif
     /* One window serves the films and the model viewer. OpenXR

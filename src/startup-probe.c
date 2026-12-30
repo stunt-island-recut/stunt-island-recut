@@ -2461,9 +2461,8 @@ int main(int argc, char **argv)
             } else {
                 int config_root = root, state_root = root;
                 if (editor || dos_open_user_dirs(&config_root, &state_root)) {
-                    /* The native OpenXR binding uses GLX or EGL on X11. */
-                    if (vr && !getenv("STUNT_VR_SIM") && !getenv("SDL_VIDEO_DRIVER"))
-                        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "x11");
+                    if (vr)
+                        SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
                     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
                         ok = run_game(image, &entry, root, config_root, state_root, output, hires, wide,
                                       scene, editor, fps, fix_flight, directory, gl, vr, fullscreen);
