@@ -19,6 +19,7 @@ typedef struct {
     int width, height, side, row_start, row_end;
     uint16_t yaw, pitch, roll;
     unsigned count, eye, sun, time, brightness, saturation, gear, propeller;
+    unsigned spin; /* Of the propeller, since the step before */
     /* The live record through the model parameter. Film packets use the same
        position and attitude encoding at offsets 4 through 21. */
     uint8_t objects[LIVE_OBJECTS][24];
@@ -46,6 +47,8 @@ bool film_renderer_draw(FilmRenderer *renderer, LiveView *view, const uint8_t *p
                         uint8_t *rgba, uint32_t *frame, LivePointer *pointer);
 /* The main thread edits settings between draws. */
 void film_renderer_complete(FilmRenderer *renderer);
+/* Whether to show motion between the steps of the game */
+bool film_smooth(const FilmRenderer *renderer);
 void film_layout(FilmRenderer *renderer, SDL_Window *window, LiveView *view);
 void film_renderer_close(FilmRenderer *renderer);
 

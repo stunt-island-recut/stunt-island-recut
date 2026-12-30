@@ -232,7 +232,8 @@ Effects and Debug options. The desktop starts in a resizable
 keeps the original instruments centered. Choose 4:3 to frame the scene
 like the DOS game. Resolution scales both dimensions of the desktop
 render target to 25%, 50% or 100% of the available pixels. Try 50% if
-fullscreen is slow. The headset keeps its OpenXR resolution.
+fullscreen is slow. Motion is smooth between the steps of the game, of which there
+are up to 50 per second, or as in the game. The headset keeps its OpenXR resolution.
 
 Toggle haze, ambient occlusion, dithering, speckles and the shadow
 style under Effects.

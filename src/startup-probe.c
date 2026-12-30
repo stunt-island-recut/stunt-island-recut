@@ -108,6 +108,8 @@ typedef struct {
     uint64_t sound_resume, live_irq_deadline;
     uint64_t last_block;
     bool retrace, palette_changed, redraw, log_interrupts;
+    bool flip_parked; /* The frame limit holds the game at the end of a flip. */
+    bool live_done; /* The live renderer has a new picture. */
     uint64_t next_present;
     uint8_t palette[STUNT_PALETTE_BYTES], indices[STUNT_FRAME_BYTES];
     SDL_Window *window;
@@ -1085,41 +1087,26 @@ static bool check_quit(Trace *trace, uc_engine *cpu)
     return true;
 }
 
-static void present_frame(uc_engine *cpu, uint64_t address, uint32_t size, void *user)
+/* Whether the live renderer has nothing to draw at the moment. Input and the
+   window wait for it, the game does not. */
+static bool live_idle(Trace *trace)
 {
-    (void)size;
-    Trace *trace = user;
-    if (wide_in_pass(trace->wide)) {
-        uint64_t now = guest_time(trace, SDL_GetTicksNS());
-        if (wide_live_if(trace->wide) && due_irq(trace, now)) {
-            wide_request_service(trace->wide, address);
-            uc_emu_stop(cpu);
-        }
-        return;
-    }
-    trace->last_block = address;
-    if (trace->sound_resume && address == trace->sound_resume) {
-        trace->sound_resume = 0;
-        stunt_sound_repeat(&trace->sound, cpu, guest_time(trace, SDL_GetTicksNS()));
-    }
-    if (++trace->blocks % 2048)
-        return;
+    if (live_finish(trace->live))
+        trace->redraw = trace->live_done = true;
+    return !live_drawing(trace->live);
+}
 
-    uint64_t real_now = SDL_GetTicksNS();
-    uint64_t now = guest_time(trace, real_now);
-    bool servicing = wide_in_live(trace->wide);
-    if (servicing && real_now >= trace->live_irq_deadline) {
-        uc_emu_stop(cpu);
-        return;
-    }
-    if (!servicing && (!trace->mode13 || due_irq(trace, now)) && check_quit(trace, cpu))
-        return;
-    if (!servicing)
-        report_set_time(trace->report, now);
-    if (schedule_irq(trace, cpu, now, address) || servicing || live_drawing(trace->live))
-        return;
+static void live_next(Trace *trace)
+{
+    if (trace->live && trace->mode13)
+        live_draw(trace->live, trace->window, trace->palette,
+                  guest_time(trace, SDL_GetTicksNS()));
+}
 
-    if (!update_bios_ticks(trace, cpu, now))
+/* The script, input and the window. May ask to stop the guest. */
+static void host_turn(Trace *trace, uc_engine *cpu, uint64_t now)
+{
+    if (!live_idle(trace))
         return;
 
     if (trace->script) {
@@ -1233,18 +1220,57 @@ static void present_frame(uc_engine *cpu, uint64_t address, uint32_t size, void 
      * as the mouse cursor and screens drawn without a flip, at most at the VGA
      * refresh rate: each present blocks the guest for a time that grows with
      * the window size. */
-    if (SDL_GetTicksNS() >= trace->next_present)
+    if (trace->live_done || SDL_GetTicksNS() >= trace->next_present)
         show_frame(trace, cpu);
+    live_next(trace);
 }
 
-/* Park the guest at the flip RET until both the frame limit and the GL
-   worker allow presentation. Timer and Sound Blaster interrupts resume
-   here, so the game keeps filling DMA blocks even during a slow draw. */
+static void present_frame(uc_engine *cpu, uint64_t address, uint32_t size, void *user)
+{
+    (void)size;
+    Trace *trace = user;
+    if (wide_in_pass(trace->wide)) {
+        uint64_t now = guest_time(trace, SDL_GetTicksNS());
+        if (wide_live_if(trace->wide) && due_irq(trace, now)) {
+            wide_request_service(trace->wide, address);
+            uc_emu_stop(cpu);
+        }
+        return;
+    }
+    trace->last_block = address;
+    if (trace->sound_resume && address == trace->sound_resume) {
+        trace->sound_resume = 0;
+        stunt_sound_repeat(&trace->sound, cpu, guest_time(trace, SDL_GetTicksNS()));
+    }
+    if (++trace->blocks % 2048)
+        return;
+
+    uint64_t real_now = SDL_GetTicksNS();
+    uint64_t now = guest_time(trace, real_now);
+    bool servicing = wide_in_live(trace->wide);
+    if (servicing && real_now >= trace->live_irq_deadline) {
+        uc_emu_stop(cpu);
+        return;
+    }
+    if (!servicing && (!trace->mode13 || due_irq(trace, now)) && check_quit(trace, cpu))
+        return;
+    if (!servicing)
+        report_set_time(trace->report, now);
+    if (schedule_irq(trace, cpu, now, address) || servicing)
+        return;
+
+    if (update_bios_ticks(trace, cpu, now))
+        host_turn(trace, cpu, now);
+}
+
+/* Park the guest at the flip RET until the frame limit allows the next frame.
+   Timer and Sound Blaster interrupts resume here, so the game keeps filling
+   DMA blocks. The view goes on between the steps of the game. */
 static bool pace_flip(Trace *trace, uc_engine *cpu, uint64_t address)
 {
     uint64_t real_now = SDL_GetTicksNS();
     uint64_t now = guest_time(trace, real_now);
-    while (now < trace->next_flip || live_drawing(trace->live)) {
+    while (now < trace->next_flip) {
         if (trace->snapshot_deadline && real_now >= trace->snapshot_deadline) {
             uc_emu_stop(cpu);
             return false;
@@ -1252,12 +1278,12 @@ static bool pace_flip(Trace *trace, uc_engine *cpu, uint64_t address)
         trace->last_block = address;
         if (!update_bios_ticks(trace, cpu, now) || schedule_irq(trace, cpu, now, address))
             return false;
-        if (now < trace->next_flip) {
-            uint64_t delay = (trace->next_flip - now + trace->speed - 1) / trace->speed;
-            SDL_DelayNS(SDL_min(delay, 2 * SDL_NS_PER_MS));
-        } else {
-            live_wait(trace->live);
-        }
+        host_turn(trace, cpu, now);
+        if (trace->quit || trace->video_failed || trace->quick_action != QUICK_NONE ||
+            trace->error != UC_ERR_OK)
+            return false;
+        uint64_t delay = (trace->next_flip - now + trace->speed - 1) / trace->speed;
+        SDL_DelayNS(SDL_min(delay, 2 * SDL_NS_PER_MS));
         real_now = SDL_GetTicksNS();
         now = guest_time(trace, real_now);
     }
@@ -1270,17 +1296,21 @@ static void flip_done(uc_engine *cpu, uint64_t address, uint32_t size, void *use
 {
     (void)size;
     Trace *trace = user;
-    if (trace->live && live_submit(trace->live, trace->window, trace->enhanced, trace->palette))
+    /* After an interrupt, a parked flip comes here again. */
+    if (trace->live && !trace->flip_parked &&
+        live_step(trace->live, trace->enhanced, guest_time(trace, SDL_GetTicksNS())))
         trace->redraw = true;
     bool limited = trace->frame_period && trace->mode13 &&
                    !wide_in_pass(trace->wide) && !wide_in_live(trace->wide);
-    if ((limited || live_drawing(trace->live)) && !pace_flip(trace, cpu, address))
+    trace->flip_parked = limited && !pace_flip(trace, cpu, address);
+    if (trace->flip_parked)
         return;
     if (trace->hires)
         hires_flip_done(trace->hires, cpu);
     if (trace->wide && wide_flip_done(trace->wide))
         trace->redraw = true;
-    if (trace->mode13 && trace->renderer)
+    /* A view of the live renderer is shown when it is drawn. */
+    if (trace->mode13 && trace->renderer && !live_drawing(trace->live))
         show_frame(trace, cpu);
 }
 
@@ -1367,7 +1397,7 @@ static void show_frame(Trace *trace, uc_engine *cpu)
     if (vga)
         memcpy(trace->indices, indices, sizeof indices);
     trace->palette_changed = false;
-    trace->redraw = false;
+    trace->redraw = trace->live_done = false;
     trace->visible_frame |= visible;
 }
 

@@ -15,16 +15,22 @@ void live_destroy(Live *live);
 HudLayer *live_hud(Live *live);
 void live_reset(Live *live);
 bool live_menu_ready(Live *live);
-/* Submit once per flip. Returns true if presentation needs a redraw. */
-bool live_submit(Live *live, SDL_Window *window, bool enhanced, const uint8_t *palette);
+/* Call once per flip, with the time of the guest in nanoseconds. The view is a
+   step of the game that live_draw will show. Never waits for a view. Returns
+   true if presentation needs a redraw without one. */
+bool live_step(Live *live, bool enhanced, uint64_t now);
+/* Let the worker draw the view for this time, between two steps of the game.
+   Does nothing while it is busy or if the picture would stay the same. */
+void live_draw(Live *live, SDL_Window *window, const uint8_t *palette, uint64_t now);
 bool live_mirror_pointer(const Live *live, SDL_Renderer *renderer, const SDL_Event *event,
                          LivePointer *pointer);
 bool live_pointer(Live *live, LivePointer *pointer);
 void live_screen(Live *live, const uint8_t *indices, const uint32_t *colors);
 bool live_needs_vga(const Live *live);
 bool live_drawing(const Live *live);
-/* Wait up to one millisecond, publishing a completed frame if available. */
-void live_wait(Live *live);
+/* Publishes a completed frame if there is one. The rest of this file, except for
+   live_step, needs the worker to be idle: see live_drawing. */
+bool live_finish(Live *live);
 typedef struct {
     int width, height, side;
     uint32_t *pixels;

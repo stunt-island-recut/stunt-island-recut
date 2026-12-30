@@ -1109,12 +1109,25 @@ MT-32 custom timbres and AdLib synthesis are outside this path.
 
 The original driver feeds the engine sound in roughly 18 ms blocks.
 It starts each new transfer from the previous block's interrupt.
-With `--gl` or `--vr`, a single draw and pixel readback can take several
-blocks. The host gives the hidden GL context to a worker and submits a
-copy of the scene and cockpit at the flip's final RET. While the worker
-draws, the main thread services due hardware interrupts on the guest,
-resuming at the same RET after each handler. The main thread presents
-the completed frame once, after any `--fps` wait.
+With `--gl` or `--vr`, a single draw and pixel readback can take 10 to 20 ms.
+The host gives the hidden GL context to a worker, and the game does not wait
+for it.
+
+The game's clock runs at 50 Hz. A frame moves everything by the ticks since the
+last one, while the game can make several hundred frames per second. At the
+flip's final RET, `live_step` keeps a copy of the view as a step, or replaces the
+last step if no tick has passed. Steps are placed on a line of time by their
+ticks, which follows the guest's clock slowly, because they arrive unevenly.
+When the worker is idle, `live_draw` gives it the view for the present moment
+minus a small delay, with the camera and all objects interpolated between
+two steps. Changes of the view, objects that jump and turns of more than 45
+degrees in a step are not interpolated. The instruments are those of the last flip.
+**Display → Motion → Game** shows only the steps.
+
+In a landing with 50 ticks per second, this shows about 60 pictures per second instead of
+47 on a Radeon RX 6700, and the camera is off from an even motion by 2 ms instead of 7 (root mean
+square). `--fps 20` still shows more than 50 pictures. Most of the time goes into
+the terrain (`prepare_scenery`, 6 ms) and the draw calls, on the CPU.
 
 To check engine audio without microphone or speaker latency, capture SDL's
 output during the approach. Run once with `--gl` and once without, keeping

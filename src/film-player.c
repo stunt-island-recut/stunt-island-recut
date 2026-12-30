@@ -9536,7 +9536,7 @@ struct FilmRenderer {
     GameMenu *game;
     RenderMenus settings;
     int aspect43, game_pixels, wire, full_bright, resolution;
-    uint16_t previous_propeller;
+    int stepped; /* Show only the steps of the game. */
 };
 
 FilmRenderer *film_renderer_open(const char *directory, bool vr, GameMenu *game,
@@ -9574,6 +9574,7 @@ FilmRenderer *film_renderer_open(const char *directory, bool vr, GameMenu *game,
     r->game = game;
     render_menus(&game->root, &r->settings, &r->aspect43, &r->game_pixels, &game->fullscreen,
                  &r->wire, &r->full_bright, &r->resolution);
+    menu_option(&r->settings.display, "Motion", &r->stepped, "Smooth", "Game");
     game_debug(game, &r->settings.debug);
     if (vr) {
         game->vr = r->vr;
@@ -9684,6 +9685,11 @@ void game_menu_paint(GameMenu *g, uint32_t *pixels)
     for (int i = 0; i < (int)SDL_arraysize(game_keys); ++i)
         vga_framed_button(0, &f, KEY_X + 2 + i % KEY_COLS * KEY_W, top + 2 + i / KEY_COLS * KEY_H,
                           KEY_W - 4, game_keys[i].label, i == g->selected);
+}
+
+bool film_smooth(const FilmRenderer *r)
+{
+    return !r->stepped;
 }
 
 void film_layout(FilmRenderer *r, SDL_Window *window, LiveView *v)
@@ -10021,13 +10027,11 @@ bool film_renderer_draw(FilmRenderer *r, LiveView *v, const uint8_t *panel,
     Grade grade;
     grade_build(&grade, round_high(v->saturation),
                 r->full_bright ? PALETTE_GRADE_UNITY : round_high(v->brightness), v->sun);
-    unsigned delta = (uint16_t)(v->propeller - r->previous_propeller);
     MeshRuntime runtime = {
         .scene_time = v->time << 12, .gear_angle = v->gear,
-        .propeller_angle = r->previous_propeller << 8,
-        .propeller_speed = SDL_min(delta, 255u) << 8,
+        .propeller_angle = (v->propeller - v->spin) << 8,
+        .propeller_speed = SDL_min(v->spin, 255u) << 8,
     };
-    r->previous_propeller = v->propeller;
     float fy = r->game_pixels ? v->focal : v->focal / GAME_PIXEL_ASPECT;
     int w = v->width, h = v->row_end - v->row_start;
     Scene scene = build_scene(objects, v->count, v->eye, runtime, eye.x, eye.y, eye.z,

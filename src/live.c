@@ -9,6 +9,7 @@
 
 #include <EGL/egl.h>
 #include <GL/glx.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +19,16 @@
 static const Signature attitude = SIGNATURE(
     0x81, 0xc6, 0x00, 0x80, 0xf7, 0xdd, 0xf7, 0xdb,
     0x53, 0x55, 0x9a, ANY, ANY, ANY, ANY);
+
+/* The game's clock runs at 50 Hz, see 1000:998c. Times are in nanoseconds. */
+#define STEP_TICK 20e6
+#define STEP_LOST 150e6
+enum { LIVE_STEPS = 6 };
+
+typedef struct {
+    LiveView view;
+    double at;
+} LiveStep;
 
 struct Live {
     uc_engine *cpu;
@@ -37,6 +48,9 @@ struct Live {
     GLXContext context;
     GameMenu *menu;
     LiveView pending, front;
+    LiveStep steps[LIVE_STEPS]; /* The last ones, without a cut between them */
+    int step_count;
+    double delay;
     LivePointer pointer;
     bool started, oriented, ready, visible;
     HudLayer front_hud;
@@ -211,16 +225,25 @@ static bool finish_screen(Live *l, int timeout)
     return true;
 }
 
+static void complete(Live *l)
+{
+    film_renderer_complete(l->renderer);
+    l->drawing = false;
+    l->visible = l->success;
+    if (!l->visible)
+        fprintf(stderr, "stunt-island: GL frame failed, showing VGA\n");
+}
+
 void live_reset(Live *l)
 {
     if (l)
         finish_screen(l, -1);
     if (live_drawing(l)) {
         SDL_WaitSemaphore(l->done);
-        film_renderer_complete(l->renderer);
-        l->drawing = false;
+        complete(l);
     }
     if (l) {
+        l->step_count = 0;
         l->pointer = (LivePointer){0};
         l->hud.active = false;
         l->started = l->oriented = l->ready = l->visible = false;
@@ -347,7 +370,7 @@ void live_screen(Live *l, const uint8_t *indices, const uint32_t *colors)
     SDL_SignalSemaphore(l->submit);
 }
 
-static bool capture_overlay(Live *l, const uint8_t *palette)
+static bool make_front_overlay(Live *l, const uint8_t *palette)
 {
     uint8_t indices[STUNT_FRAME_BYTES];
     StuntVideo video = {0};
@@ -355,9 +378,7 @@ static bool capture_overlay(Live *l, const uint8_t *palette)
         !stunt_video_set_palette(&video, palette))
         return false;
     memcpy(l->scheme, video.colors + 240, sizeof l->scheme);
-    make_overlay(l, l->overlay, indices, video.colors, true);
-    if (l->panel && !embedded_view(&l->front))
-        pack_panel(l, l->overlay);
+    make_overlay(l, l->next, indices, video.colors, true);
     return true;
 }
 
@@ -366,46 +387,187 @@ bool live_drawing(const Live *l)
     return l && l->drawing;
 }
 
-/* The flip hook runs again after each guest interrupt. Consume the
-   pending scene once and keep its inputs stable until the worker signals. */
-bool live_submit(Live *l, SDL_Window *window, bool enhanced, const uint8_t *palette)
+/* The steps of the game */
+
+static int32_t field(const uint8_t *record, int at)
 {
-    if (l->drawing)
-        return true;
-    l->hud.active = false;
-    if (!l->ready || !enhanced) {
-        bool previous = l->visible;
-        l->ready = l->visible = false;
-        return previous;
+    return (int32_t)(record[at] | record[at + 1] << 8 | record[at + 2] << 16 |
+                     (uint32_t)record[at + 3] << 24);
+}
+
+static uint16_t angle(const uint8_t *record, int at)
+{
+    return record[at] | record[at + 1] << 8;
+}
+
+static void put(uint8_t *record, int at, uint32_t value, int bytes)
+{
+    for (int i = 0; i < bytes; ++i)
+        record[at + i] = value >> 8 * i;
+}
+
+/* Positions are 16.16 numbers at 4, 8 and 12. Angles at 16, 18 and 20 are
+   parts of a circle. */
+enum { JUMP = 16 << 16, TURN = 0x2000 };
+
+static bool near_angle(uint16_t a, uint16_t b)
+{
+    return abs((int16_t)(b - a)) < TURN;
+}
+
+/* Whether an object went from one place to the other, rather than being put there */
+static bool moved(const uint8_t *a, const uint8_t *b)
+{
+    if (memcmp(a, b, 4))
+        return false;
+    for (int at = 4; at < 16; at += 4)
+        if (llabs((int64_t)field(b, at) - field(a, at)) > JUMP)
+            return false;
+    return near_angle(angle(a, 16), angle(b, 16)) && near_angle(angle(a, 18), angle(b, 18)) &&
+           near_angle(angle(a, 20), angle(b, 20));
+}
+
+/* The same camera, without a cut or a look to another side */
+static bool same_camera(const LiveView *a, const LiveView *b)
+{
+    return a->count == b->count && a->eye == b->eye && a->left == b->left && a->top == b->top &&
+           a->right == b->right && a->bottom == b->bottom && a->cx == b->cx && a->cy == b->cy &&
+           moved(a->objects[a->eye], b->objects[b->eye]) && near_angle(a->yaw, b->yaw) &&
+           near_angle(a->pitch, b->pitch) && near_angle(a->roll, b->roll);
+}
+
+static uint16_t between(uint16_t a, uint16_t b, double part)
+{
+    return a + (int)lround((int16_t)(b - a) * part);
+}
+
+/* What the game counts, such as time, stays that of the first step. */
+static LiveView blend(const LiveView *a, const LiveView *b, double part)
+{
+    LiveView v = *a;
+    v.yaw = between(a->yaw, b->yaw, part);
+    v.pitch = between(a->pitch, b->pitch, part);
+    v.roll = between(a->roll, b->roll, part);
+    v.focal = a->focal + (b->focal - a->focal) * (float)part;
+    for (unsigned i = 0; i < v.count; ++i) {
+        const uint8_t *from = a->objects[i], *to = b->objects[i];
+        if (!moved(from, to))
+            continue;
+        for (int at = 4; at < 16; at += 4) {
+            int64_t d = (int64_t)field(to, at) - field(from, at);
+            put(v.objects[i], at, (uint32_t)(field(from, at) + llround((double)d * part)), 4);
+        }
+        for (int at = 16; at < 22; at += 2)
+            put(v.objects[i], at, between(angle(from, at), angle(to, at), part), 2);
     }
-    l->ready = false;
-    l->visible = false;
+    return v;
+}
+
+/* A step is as long as the game says, in whole ticks of its clock, but arrives
+   whenever the game has computed it. So the steps have their own line of time,
+   which follows the clock slowly. The view is shown late enough for the next
+   step to be there, in general. */
+static void add_step(Live *l, uint64_t now)
+{
+    LiveView *v = &l->pending;
+    LiveStep *last = l->step_count ? &l->steps[l->step_count - 1] : NULL;
+    unsigned ticks = last ? (uint16_t)(v->time - last->view.time) : 0;
+    if (last && !ticks) {
+        v->spin = last->view.spin;
+        last->view = *v;
+        return;
+    }
+    v->spin = last ? (uint16_t)(v->propeller - last->view.propeller) : 0;
+    double at = now;
+    if (last) {
+        double next = last->at + ticks * STEP_TICK;
+        if (fabs((double)now - next) < STEP_LOST) {
+            at = next + ((double)now - next) / 16;
+            double needed = (double)now - last->at;
+            l->delay = needed > l->delay ? needed : l->delay + (needed - l->delay) / 64;
+        } else {
+            l->delay = STEP_TICK;
+        }
+        if (at <= last->at || !same_camera(&last->view, v))
+            l->step_count = 0;
+    } else {
+        l->delay = STEP_TICK;
+    }
+    if (l->step_count == LIVE_STEPS)
+        memmove(l->steps, l->steps + 1, --l->step_count * sizeof *l->steps);
+    l->steps[l->step_count++] = (LiveStep){*v, at};
+}
+
+static LiveView shown_view(const Live *l, uint64_t now)
+{
+    const LiveStep *s = l->steps;
+    int last = l->step_count - 1;
+    double at = (double)now - l->delay;
+    if (!film_smooth(l->renderer) || at >= s[last].at)
+        return s[last].view;
+    for (int i = last - 1; i >= 0; --i)
+        if (at >= s[i].at)
+            return blend(&s[i].view, &s[i + 1].view, (at - s[i].at) / (s[i + 1].at - s[i].at));
+    return s[0].view;
+}
+
+/* A flip without a view is one of the 2D screens. */
+bool live_step(Live *l, bool enhanced, uint64_t now)
+{
+    l->hud.active = false;
+    if (l->ready && enhanced) {
+        l->ready = false;
+        add_step(l, now);
+        l->front_hud = l->hud.layer;
+        return false;
+    }
+    if (l->drawing) {
+        SDL_WaitSemaphore(l->done);
+        complete(l);
+    }
+    bool previous = l->visible;
+    l->ready = l->visible = false;
+    l->step_count = 0;
+    return previous;
+}
+
+void live_draw(Live *l, SDL_Window *window, const uint8_t *palette, uint64_t now)
+{
+    if (l->drawing || !l->step_count)
+        return;
+    LiveView view = shown_view(l, now);
+    film_layout(l->renderer, window, &view);
+    view.mirrored = l->front.mirrored;
+    /* A headset needs each of its frames. */
+    bool same = l->visible && !l->panel && !memcmp(&view, &l->front, sizeof view);
     finish_screen(l, -1);
-    l->front = l->pending;
-    film_layout(l->renderer, window, &l->front);
+    l->front = view;
     if (!embedded_view(&l->front))
         l->pointer = (LivePointer){0};
     if (!allocate_frame(l)) {
-        fprintf(stderr, "stunt-island: cannot allocate %dx%d frame\n", l->front.width, l->front.height);
-        return true;
+        fprintf(stderr, "stunt-island: cannot allocate %dx%d frame\n", view.width, view.height);
+        l->visible = false;
+        return;
     }
-    l->front_hud = l->hud.layer;
-    if (!capture_overlay(l, palette))
-        return true;
+    if (!make_front_overlay(l, palette)) {
+        l->visible = false;
+        return;
+    }
+    if (same && !memcmp(l->next, l->overlay, sizeof l->overlay))
+        return;
+    memcpy(l->overlay, l->next, sizeof l->overlay);
+    if (l->panel && !embedded_view(&l->front))
+        pack_panel(l, l->overlay);
     l->drawing = true;
     SDL_SignalSemaphore(l->submit);
-    return true;
 }
 
-void live_wait(Live *l)
+bool live_finish(Live *l)
 {
-    if (!SDL_WaitSemaphoreTimeout(l->done, 1))
-        return;
-    film_renderer_complete(l->renderer);
-    l->drawing = false;
-    l->visible = l->success;
-    if (!l->visible)
-        fprintf(stderr, "stunt-island: GL frame failed, showing VGA\n");
+    if (!live_drawing(l) || !SDL_TryWaitSemaphore(l->done))
+        return false;
+    complete(l);
+    return true;
 }
 
 /* Run the full-resolution pass on the GL worker so the emulation
