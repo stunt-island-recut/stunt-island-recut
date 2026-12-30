@@ -57,6 +57,7 @@ struct Live {
     uint8_t *panel, *rgba;
     uint32_t *frame;
     size_t capacity;
+    int *columns, column_capacity; /* The guest column of each pixel column */
     uint32_t scheme[16];
     uint32_t overlay[STUNT_FRAME_BYTES], next[STUNT_FRAME_BYTES];
 };
@@ -262,6 +263,13 @@ bool live_menu_ready(Live *l)
 
 static bool allocate_frame(Live *l)
 {
+    if (l->front.width > l->column_capacity) {
+        int *columns = realloc(l->columns, l->front.width * sizeof *columns);
+        if (!columns)
+            return false;
+        l->columns = columns;
+        l->column_capacity = l->front.width;
+    }
     size_t pixels = (size_t)l->front.width * l->front.height;
     if (pixels <= l->capacity)
         return true;
@@ -579,26 +587,50 @@ static void compose_pixels(Live *l)
        between the extra columns. */
     Cockpit panel = cockpit_view(v->left, v->top, v->right, v->bottom);
     int logical = STUNT_WIDTH + 2 * v->side;
+    int left = 0, right = 0; /* The columns of the guest's frame */
+    for (int x = 0; x < v->width; ++x) {
+        int u = (int)((int64_t)x * logical / v->width) - v->side;
+        l->columns[x] = u;
+        left += u < 0;
+        right += u < STUNT_WIDTH;
+    }
+    int above = -1;
+    bool inked = false;
     for (int y = 0; y < v->height; ++y) {
         int t = y * STUNT_HEIGHT / v->height;
         uint32_t *out = l->frame + (size_t)y * v->width;
         const uint32_t *overlay = l->overlay + t * STUNT_WIDTH;
-        bool scene = y >= v->row_start && y < v->row_end;
-        const uint8_t *row = scene ? l->rgba + (size_t)(v->row_end - 1 - y) * v->width * 4 : NULL;
-        for (int x = 0; x < v->width; ++x) {
-            int u = (int)((int64_t)x * logical / v->width) - v->side;
-            uint32_t color = (unsigned)u < STUNT_WIDTH ? overlay[u] : 0;
-            if (panel && (unsigned)u >= STUNT_WIDTH) {
-                int d = u < 0 ? -u : u - STUNT_WIDTH + 1;
-                uint8_t ink = cockpit_pixel(panel, u >= STUNT_WIDTH, d, t);
-                if (ink)
-                    color = l->scheme[ink - 240];
-            }
-            if (!color && row) {
+        if (y >= v->row_start && y < v->row_end) {
+            const uint8_t *row = l->rgba + (size_t)(v->row_end - 1 - y) * v->width * 4;
+            for (int x = 0; x < v->width; ++x) {
                 const uint8_t *p = row + 4 * x;
-                color = 0xff000000u | p[0] << 16 | p[1] << 8 | p[2];
+                out[x] = 0xff000000u | p[0] << 16 | p[1] << 8 | p[2];
             }
-            out[x] = color | 0xff000000u;
+        } else {
+            for (int x = 0; x < v->width; ++x)
+                out[x] = 0xff000000u;
+        }
+        if (t != above) {
+            above = t;
+            inked = false;
+            for (int u = 0; u < STUNT_WIDTH && !inked; ++u)
+                inked = overlay[u];
+        }
+        for (int x = left; inked && x < right; ++x) {
+            uint32_t color = overlay[l->columns[x]];
+            if (color)
+                out[x] = color | 0xff000000u;
+        }
+        for (int x = panel ? 0 : v->width; x < v->width; ++x) {
+            if (x == left)
+                x = right;
+            if (x >= v->width)
+                break;
+            int u = l->columns[x];
+            int d = u < 0 ? -u : u - STUNT_WIDTH + 1;
+            uint8_t ink = cockpit_pixel(panel, u >= STUNT_WIDTH, d, t);
+            if (ink && l->scheme[ink - 240])
+                out[x] = l->scheme[ink - 240] | 0xff000000u;
         }
     }
 }
@@ -673,6 +705,7 @@ void live_destroy(Live *l)
     film_renderer_close(l->renderer);
     free(l->rgba);
     free(l->frame);
+    free(l->columns);
     free(l->panel);
     free(l);
 }
