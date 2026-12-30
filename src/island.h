@@ -5,6 +5,7 @@
 #define STUNT_ISLAND_H
 
 #include "mesh.h"
+#include <stdbool.h>
 
 /* The static island stored in STUNT.EXE. Vertices are absolute Y-up
  * feet, six floats each (position, then color). */
@@ -26,6 +27,20 @@ void island_select(float eye_x, float eye_y, float eye_z, float pixel);
 /* Selected models in tree order, starting at index zero. Returns NULL
  * past the last placement. Ground decals are painted before other scenery. */
 const Mesh *island_selected_model(int index, float *x, float *y, float *z, int *decal);
+
+/* What the renderer keeps with a model and with each placement of it.
+ * Both start zeroed. island_reset frees the runs. */
+typedef struct {
+    struct SceneryRun *runs;
+    int run_count;
+    bool ready, lit, stacked;
+} SceneryModelCache;
+typedef struct {
+    unsigned generation, sun;
+    int first;
+} ScenerySlot;
+SceneryModelCache *island_selected_cache(int index, ScenerySlot **slot);
+
 const MeshBillboard *island_billboards(int *count);
 const MeshCircle *island_circles(int *count);
 

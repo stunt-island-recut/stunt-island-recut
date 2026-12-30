@@ -45,13 +45,15 @@ typedef struct {
     const Mesh *mesh;
     int cost;
     MeshCircle cluster;
+    SceneryModelCache cache;
 } SceneryModel;
 
 static SceneryModel *models[256];
 
 typedef struct {
     float x, y, z;
-    const SceneryModel *model;
+    SceneryModel *model;
+    ScenerySlot slot;
     uint16_t shape;
     /* 1 for a flat model on the terrain, such as a field, 0 for any
      * other, -1 until island_select first needs it. */
@@ -235,22 +237,23 @@ static MeshCircle *scenery_circles;
 static int scenery_circle_count;
 static int scenery_circle_cap;
 
-static const SceneryModel *scenery_model(uint16_t shape);
+static SceneryModel *scenery_model(uint16_t shape);
 
-static void place(Instance *item, const Walk *w, unsigned shape, const SceneryModel *model)
+static void place(Instance *item, const Walk *w, unsigned shape, SceneryModel *model)
 {
     int64_t world_y = ((int64_t)w->ty * 65536) + mesh_y_bias(shape);
     item->x = (float)w->tx * 10.f + 100000.f;
     item->y = -(float)world_y / 6553.6f;
     item->z = (float)w->tz * 10.f + 100000.f;
     item->model = model;
+    item->slot = (ScenerySlot){0};
     item->shape = (uint16_t)shape;
     item->decal = -1;
 }
 
 static void emit_model(Walk *w, unsigned shape)
 {
-    const SceneryModel *model = scenery_model(shape);
+    SceneryModel *model = scenery_model(shape);
     if (!model)
         return;
     if (instance_count >= instance_cap) {
@@ -271,7 +274,7 @@ static void walk_sphere(Walk *w, unsigned off)
 {
     int child = u16_at(w->base + off + 8);
     unsigned shape = u16_at(w->base + off + 2);
-    const SceneryModel *model = DETAIL_PIXELS > 0 && shape ? scenery_model(shape) : NULL;
+    SceneryModel *model = DETAIL_PIXELS > 0 && shape ? scenery_model(shape) : NULL;
     if (model && model->mesh->verts) {
         if (lod_count == lod_cap) {
             int next = lod_cap ? lod_cap * 2 : 4096;
@@ -459,6 +462,8 @@ int island_load_exe(const char *exe_path)
 void island_reset(void)
 {
     for (int i = 0; i < 256; i++) {
+        for (int j = 0; models[i] && j < 256; j++)
+            free(models[i][j].cache.runs);
         free(models[i]);
         models[i] = NULL;
     }
@@ -626,7 +631,7 @@ static void compact_cluster(const MeshCircle *c, int count, MeshCircle *out)
                         r / count, g / count, b / count};
 }
 
-static const SceneryModel *scenery_model(uint16_t shape)
+static SceneryModel *scenery_model(uint16_t shape)
 {
     unsigned archive = shape >> 8;
     if (!models[archive]) {
@@ -777,6 +782,13 @@ const Mesh *island_selected_model(int index, float *x, float *y, float *z, int *
     *z = item->z;
     *decal = item->decal;
     return item->model->mesh;
+}
+
+SceneryModelCache *island_selected_cache(int index, ScenerySlot **slot)
+{
+    Instance *item = selected[index].item;
+    *slot = &item->slot;
+    return &item->model->cache;
 }
 
 const MeshBillboard *island_billboards(int *count)

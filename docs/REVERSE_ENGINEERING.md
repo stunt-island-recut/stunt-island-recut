@@ -1126,8 +1126,18 @@ degrees in a step are not interpolated. The instruments are those of the last fl
 
 In a landing with 50 ticks per second, this shows about 60 pictures per second instead of
 47 on a Radeon RX 6700, and the camera is off from an even motion by 2 ms instead of 7 (root mean
-square). `--fps 20` still shows more than 50 pictures. Most of the time goes into
-the terrain (`prepare_scenery`, 6 ms) and the draw calls, on the CPU.
+square). `--fps 20` still shows more than 50 pictures.
+
+Most of the scenery's geometry is the furrows of the fields, which are strokes:
+80000 in a view of `LAND.SET` and 120000 in one of `TRAIN.SET`. The scenery
+never moves, so each placement stays in a vertex buffer from when it is first
+seen, and the vertex shader widens the strokes. `prepare_scenery` only
+runs the facing tests and picks indices, and the GPU tells the front of a polygon from
+its back. On the same machine this takes 1 ms per view instead of 6 to 9, and the
+draw calls 0.4 ms instead of 3 to 4. The first view of a scene takes about 40 ms, as
+does one that finds the buffer full. The stacked rank, lines, wireframe, the
+tinted steps of the model viewer and the browser still place their triangles
+on the CPU.
 
 To check engine audio without microphone or speaker latency, capture SDL's
 output during the approach. Run once with `--gl` and once without, keeping

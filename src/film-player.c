@@ -949,6 +949,12 @@ static const char *vertex_src =
     "precision highp float;\n"
     "attribute vec3 a_pos;\n"
     "attribute vec3 a_color;\n"
+    /* Scenery in the pool, see SceneryVertex. Zero for all else. */
+    "attribute vec3 a_origin;\n"
+    "attribute vec3 a_out;\n"
+    "attribute vec3 a_side;\n"
+    "attribute vec2 a_size;\n"
+    "uniform float u_pixel;\n"
     "uniform mat4 u_mvp;\n"
     "uniform vec3 u_eye;\n"
     "uniform highp float u_depth_bias;\n"
@@ -963,15 +969,24 @@ static const char *vertex_src =
     "varying highp float v_depth;\n"
     "varying highp vec3 v_spk;\n"
     "void main() {\n"
-    "  gl_Position = u_mvp * vec4(a_pos - u_eye, 1.0);\n"
+    "  vec3 rel = (a_origin - u_eye) + a_pos;\n"
+    /* A stroke, as in append_strokes. */
+    "  if (a_size.x > 0.0) {\n"
+    "    vec3 mid = rel - a_out * a_size.y;\n"
+    "    float dist = max(length(mid), 1e-6);\n"
+    "    float across = dot(a_side, mid) / dist;\n"
+    "    float shown = sqrt(max(0.0, 1.0 - across * across));\n"
+    "    rel += (a_out + a_side) * max(a_size.x, 0.5 * u_pixel * dist / max(shown, 0.25));\n"
+    "  }\n"
+    "  gl_Position = u_mvp * vec4(rel, 1.0);\n"
     "  gl_PointSize = 1.0;\n"
     "  v_depth = gl_Position.w;\n"
     "  gl_Position.z -= u_depth_bias * gl_Position.w;\n"
     "  v_color = a_color;\n"
     "  v_rel = u_haze_mode > 1.5 ? u_sky_ray * vec3(a_pos.xy, 1.0)\n"
-    "                            : (a_pos - u_eye) * u_haze_unit;\n"
+    "                            : rel * u_haze_unit;\n"
     "  v_spk = u_speckle > 1.5 && u_speckle < 2.5 ? u_sky_ray * vec3(a_pos.xy, 1.0)\n"
-    "                                             : a_pos - u_eye;\n"
+    "                                             : rel;\n"
     "  v_glow = 0.0;\n"
     "  if (a_color.r > 1.5) {\n"
     "    vec4 c = u_time_colors[int(a_color.g + 0.5)];\n"
@@ -1307,6 +1322,10 @@ static GLuint link_program(const char *vertex_src, const char *fragment_src)
     glAttachShader(program, fs);
     glBindAttribLocation(program, 0, "a_pos");
     glBindAttribLocation(program, 1, "a_color");
+    glBindAttribLocation(program, 2, "a_origin");
+    glBindAttribLocation(program, 3, "a_out");
+    glBindAttribLocation(program, 4, "a_side");
+    glBindAttribLocation(program, 5, "a_size");
     glLinkProgram(program);
     glDeleteShader(vs);
     glDeleteShader(fs);
@@ -4638,6 +4657,25 @@ static int place_lines(float **buffer, int *capacity, const Mesh *mesh,
     return mesh->line_verts;
 }
 
+/* The color of a vertex under sun_light. rgb is the one stored in the mesh. */
+SDL_FORCE_INLINE void shade_vertex(const MeshLight *l, const ObjectRotation *rotation,
+                                   const float *rgb, float *out)
+{
+    if (l->shift) {
+        int nx = l->nx, ny = l->ny, nz = l->nz;
+        if (rotation) {
+            float x, y, z;
+            rotate_point(rotation, nx, ny, nz, &x, &y, &z);
+            nx = clamp_i16(x);
+            ny = clamp_i16(y);
+            nz = clamp_i16(z);
+        }
+        if (mesh_vertex_color(shade_index(nx, ny, nz, l->shift, l->base, l->bias), out))
+            return;
+    }
+    memcpy(out, rgb, 3 * sizeof(float));
+}
+
 /* Route triangles straight to their winding batch while their placed
  * coordinates are still in hand. Both eyes use the same batches. */
 SDL_FORCE_INLINE void append_faces(Faces *faces, int wire, const float *source, int vertices,
@@ -4687,23 +4725,8 @@ SDL_FORCE_INLINE void append_faces(Faces *faces, int wire, const float *source, 
             memcpy(t + 15, s + 15, 3 * sizeof(float));
             continue;
         }
-        for (int k = 0; k < 3; k++) {
-            float *rgb = t + k * 6 + 3;
-            const MeshLight *l = &light[p + k];
-            if (l->shift) {
-                int nx = l->nx, ny = l->ny, nz = l->nz;
-                if (rotation) {
-                    float x, y, z;
-                    rotate_point(rotation, nx, ny, nz, &x, &y, &z);
-                    nx = clamp_i16(x);
-                    ny = clamp_i16(y);
-                    nz = clamp_i16(z);
-                }
-                if (mesh_vertex_color(shade_index(nx, ny, nz, l->shift, l->base, l->bias), rgb))
-                    continue;
-            }
-            memcpy(rgb, s + k * 6 + 3, 3 * sizeof(float));
-        }
+        for (int k = 0; k < 3; k++)
+            shade_vertex(&light[p + k], rotation, s + k * 6 + 3, t + k * 6 + 3);
     }
     faces->count[0] = (int)((front - faces->verts[0]) / 6);
     if (!wire)
@@ -4778,12 +4801,14 @@ SDL_FORCE_INLINE bool stroke_triangle(Faces *faces, int wire, const float *rgb,
  * the decals it outlines. pixel is the height of one pixel at unit
  * distance. The eye is the origin, as in append_faces. */
 static void append_strokes(Faces *faces, int wire,
-                           const Mesh *mesh, const uint8_t *facing, int decal, float pixel,
-                           const ObjectRotation *rotation,
+                           const Mesh *mesh, const uint8_t *facing, int decal, int first_rank,
+                           float pixel, const ObjectRotation *rotation,
                            float ox, float oy, float oz)
 {
     for (int i = 0; i < mesh->stroke_count; i++) {
         const MeshStroke *stroke = &mesh->strokes[i];
+        if (stroke->rank < first_rank)
+            continue;
         if (stroke->facing && (!facing || !facing[stroke->facing - 1]))
             continue;
         float a[3], b[3], n[3];
@@ -5004,6 +5029,9 @@ typedef struct {
     /* Ground decals, then all scenery ranks except the stacked one. */
     Layer layers[MESH_PAINTER_RANKS];
     GLuint vertex_buffer, sky_dome;
+    bool pooled; /* Draws the scenery from the buffers below, see SceneryVertex */
+    GLuint pool, pool_index;
+    GLint pixel;
     GLuint shadow_program;
     GLint shadow_mvp;
     GLuint program;
@@ -5104,11 +5132,14 @@ static int gl_open(Gl *gl, const char *title, int capturing, int desktop, bool e
     glBindBuffer(GL_ARRAY_BUFFER, gl->vertex_buffer);
     for (int i = 0; i < MESH_PAINTER_RANKS; i++)
         glGenBuffers(2, gl->layers[i].buffer);
+#else
+    gl->pooled = desktop || SDL_GL_ExtensionSupported("GL_OES_element_index_uint");
 #endif
     gl->program = program;
     gl->mvp = glGetUniformLocation(program, "u_mvp");
     gl->cut = glGetUniformLocation(program, "u_cut");
     gl->eye = glGetUniformLocation(program, "u_eye");
+    gl->pixel = glGetUniformLocation(program, "u_pixel");
     gl->bias = glGetUniformLocation(program, "u_depth_bias");
     gl->sat = glGetUniformLocation(program, "u_sat");
     gl->bri = glGetUniformLocation(program, "u_bri");
@@ -5148,11 +5179,13 @@ static void gl_close(Gl *gl)
 }
 
 /* Ground decals share one buffer so later placements cover earlier
- * ones, including their strokes. Other surfaces keep their depth ranks.
+ * ones, including their strokes. Other surfaces keep their depth ranks,
+ * and those below first_rank are left out.
  * Inline the placement loop so the compiler can remove all rotation
  * math from the scenery path, where rotation is always NULL. */
 SDL_FORCE_INLINE void append_surfaces(Faces *faces, int wire, const Mesh *mesh,
-                                      int decal, float pixel, const ObjectRotation *rotation,
+                                      int decal, int first_rank, float pixel,
+                                      const ObjectRotation *rotation,
                                       float ox, float oy, float oz)
 {
     const uint8_t *facing = facing_tests(mesh, rotation, ox, oy, oz);
@@ -5160,21 +5193,406 @@ SDL_FORCE_INLINE void append_surfaces(Faces *faces, int wire, const Mesh *mesh,
     for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++) {
         int n = mesh->rank_verts[rank];
         int slot = decal ? 0 : rank;
-        if (n)
+        if (n && rank >= first_rank)
             append_faces(&faces[slot], wire, mesh->xyzrgb + begin * 6, n,
                          mesh->light ? mesh->light + begin : NULL,
                          facing, rotation, ox, oy, oz);
         begin += n;
     }
     if (mesh->stroke_count)
-        append_strokes(faces, wire, mesh, facing, decal, pixel, rotation, ox, oy, oz);
+        append_strokes(faces, wire, mesh, facing, decal, first_rank, pixel, rotation, ox, oy, oz);
 }
+
+/* Right dot (up cross forward) is positive for the game's mirrored
+ * camera basis and negative for a conventional look() camera. */
+static float view_side(const float *view)
+{
+    float r[3] = {view[0], view[4], view[8]};
+    float u[3] = {view[1], view[5], view[9]};
+    float f[3] = {-view[2], -view[6], -view[10]};
+    float det = r[0] * (u[1] * f[2] - u[2] * f[1]) - r[1] * (u[0] * f[2] - u[2] * f[0]) +
+                r[2] * (u[0] * f[1] - u[1] * f[0]);
+    return det > 0.f ? 1.f : -1.f;
+}
+
+/* Scenery never moves, and most of it is strokes, such as the furrows
+ * of the fields: a view can have a hundred thousand. So each placement
+ * stays in a vertex buffer from when it is first seen, and the vertex
+ * shader places it and widens its strokes. A view only picks indices.
+ *
+ * A stroke has four corners. out points away from its other end and
+ * side across it, both as parts of 32767. half is that of
+ * line_half_width, and reach is half the length. All are zero in a
+ * polygon. */
+typedef struct {
+    float pos[3], origin[3], rgb[3];
+    int16_t out[4], side[4];
+    float half, reach;
+} SceneryVertex;
+
+/* Consecutive triangles of a mesh that are drawn under the same
+ * conditions. Vertices count from the first of the placement. Strokes
+ * and the triangles of a polygon opcode show from the front only. */
+typedef struct SceneryRun {
+    int first, count;
+    uint16_t facing;
+    uint8_t rank;
+    bool front_only, stroke;
+} SceneryRun;
+
+typedef struct {
+    uint32_t *index;
+    int count, cap;
+} Indices;
+
+typedef struct {
+    const Mesh *mesh;
+    const SceneryModelCache *cache;
+    ScenerySlot *slot;
+    float x, y, z;
+    int decal;
+} Placement;
 
 static struct {
     Faces ranks[MESH_PAINTER_RANKS], decals;
     float *lines;
     int line_count, line_cap;
+    /* The pool has the decals and then the ranks below the stacked one,
+     * which needs its triangles on the CPU. The second side is the back. */
+    bool pooled;
+    float pixel;
+    Indices layers[MESH_PAINTER_RANKS][2];
+    Placement *seen;
+    int seen_count, seen_cap;
+    SceneryVertex *staged;
+    int staged_cap;
+    unsigned generation, sun;
+    int light[3];
+    int used, capacity;
 } scenery;
+
+static int pool_vertices(const Mesh *mesh)
+{
+    return mesh->verts + 4 * mesh->stroke_count;
+}
+
+static bool add_run(SceneryModelCache *cache, int *cap, SceneryRun run)
+{
+    SceneryRun *last = cache->run_count ? &cache->runs[cache->run_count - 1] : NULL;
+    if (last && last->facing == run.facing && last->rank == run.rank &&
+        last->front_only == run.front_only && last->stroke == run.stroke) {
+        last->count += run.count;
+        return true;
+    }
+    if (cache->run_count == *cap) {
+        int next = *cap ? *cap * 2 : 8;
+        SceneryRun *grown = realloc(cache->runs, (size_t)next * sizeof *grown);
+        if (!grown)
+            return false;
+        cache->runs = grown;
+        *cap = next;
+    }
+    cache->runs[cache->run_count++] = run;
+    return true;
+}
+
+/* In paint order, as append_surfaces */
+static bool find_runs(SceneryModelCache *cache, const Mesh *mesh)
+{
+    if (cache->ready)
+        return true;
+    int cap = 0, p = 0;
+    cache->run_count = 0;
+    for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++) {
+        for (int end = p + mesh->rank_verts[rank]; p < end; p += 3) {
+            const MeshLight *face = mesh->light ? &mesh->light[p + 2] : NULL;
+            uint16_t facing = face ? face->facing : 0;
+            if (!add_run(cache, &cap, (SceneryRun){p, 3, facing, rank,
+                                                   face && !facing && face->sided, false}))
+                return false;
+            for (int k = 0; mesh->light && k < 3; k++)
+                cache->lit |= mesh->light[p + k].shift != 0;
+        }
+    }
+    for (int i = 0; i < mesh->stroke_count; i++) {
+        const MeshStroke *stroke = &mesh->strokes[i];
+        if (!add_run(cache, &cap, (SceneryRun){mesh->verts + 4 * i, 4, stroke->facing,
+                                               stroke->rank, true, true}))
+            return false;
+    }
+    for (int i = 0; i < cache->run_count; i++)
+        cache->stacked |= cache->runs[i].rank == MESH_PAINTER_RANKS - 1;
+    cache->ready = true;
+    return true;
+}
+
+static int16_t part(float v)
+{
+    return (int16_t)lroundf(SDL_clamp(v, -1.f, 1.f) * 32767.f);
+}
+
+static void fill_placement(SceneryVertex *out, const Placement *item)
+{
+    const Mesh *mesh = item->mesh;
+    memset(out, 0, (size_t)pool_vertices(mesh) * sizeof *out);
+    for (int i = 0; i < pool_vertices(mesh); i++) {
+        out[i].origin[0] = item->x;
+        out[i].origin[1] = item->y;
+        out[i].origin[2] = item->z;
+    }
+    for (int i = 0; i < mesh->verts; i++, out++) {
+        const float *s = mesh->xyzrgb + i * 6;
+        memcpy(out->pos, s, sizeof out->pos);
+        if (mesh->light)
+            shade_vertex(&mesh->light[i], NULL, s + 3, out->rgb);
+        else
+            memcpy(out->rgb, s + 3, sizeof out->rgb);
+    }
+    for (int i = 0; i < mesh->stroke_count; i++, out += 4) {
+        const MeshStroke *stroke = &mesh->strokes[i];
+        const float *a = stroke->a, *b = stroke->b, *n = stroke->n;
+        float d[3] = {b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+        float length = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        for (int k = 0; k < 3; k++)
+            d[k] = length > 0.f ? d[k] / length : 0.f;
+        float side[3] = {
+            n[1] * d[2] - n[2] * d[1],
+            n[2] * d[0] - n[0] * d[2],
+            n[0] * d[1] - n[1] * d[0],
+        };
+        /* Counterclockwise from the front of the polygon below */
+        for (int c = 0; c < 4; c++) {
+            SceneryVertex *v = &out[c];
+            float along = c < 2 ? -1.f : 1.f, across = c == 0 || c == 3 ? 1.f : -1.f;
+            memcpy(v->pos, c < 2 ? a : b, sizeof v->pos);
+            memcpy(v->rgb, stroke->rgb, sizeof v->rgb);
+            for (int k = 0; k < 3; k++) {
+                v->out[k] = part(along * d[k]);
+                v->side[k] = part(across * side[k]);
+            }
+            v->half = length > 0.f ? line_half_width(mesh) : 0.f;
+            v->reach = length * 0.5f;
+        }
+    }
+}
+
+static bool add_indices(Indices *out, uint32_t first, const SceneryRun *run)
+{
+    int n = run->stroke ? run->count / 4 * 6 : run->count;
+    if (out->count + n > out->cap) {
+        int next = SDL_max(out->count + n, out->cap ? out->cap * 2 : 65536);
+        uint32_t *grown = realloc(out->index, (size_t)next * sizeof *grown);
+        if (!grown)
+            return false;
+        out->index = grown;
+        out->cap = next;
+    }
+    uint32_t *index = out->index + out->count;
+    out->count += n;
+    first += run->first;
+    if (!run->stroke) {
+        for (int i = 0; i < n; i++)
+            index[i] = first + i;
+        return true;
+    }
+    for (int i = 0; i < n; i += 6, first += 4) {
+        index[i] = first;
+        index[i + 1] = first + 1;
+        index[i + 2] = first + 2;
+        index[i + 3] = first;
+        index[i + 4] = first + 2;
+        index[i + 5] = first + 3;
+    }
+    return true;
+}
+
+static bool see_placement(Placement item)
+{
+    if (scenery.seen_count == scenery.seen_cap) {
+        int next = scenery.seen_cap ? scenery.seen_cap * 2 : 4096;
+        Placement *grown = realloc(scenery.seen, (size_t)next * sizeof *grown);
+        if (!grown)
+            return false;
+        scenery.seen = grown;
+        scenery.seen_cap = next;
+    }
+    scenery.seen[scenery.seen_count++] = item;
+    return true;
+}
+
+static bool reserve_staged(int count)
+{
+    if (count <= scenery.staged_cap)
+        return true;
+    SceneryVertex *grown = realloc(scenery.staged, (size_t)count * sizeof *grown);
+    if (!grown)
+        return false;
+    scenery.staged = grown;
+    scenery.staged_cap = count;
+    return true;
+}
+
+/* Everything selected around the eye, whichever way it looks */
+static int selected_vertices(void)
+{
+    int count = 0, decal;
+    float x, y, z;
+    const Mesh *mesh;
+    for (int i = 0; (mesh = island_selected_model(i, &x, &y, &z, &decal)); i++)
+        count += pool_vertices(mesh);
+    return count;
+}
+
+/* Bring what is seen into the pool. A full pool starts over, with room
+ * for a look all around and some way to go. */
+static void fill_pool(Gl *gl)
+{
+    int total = 0, missing = 0;
+    if (!gl->pool) {
+        glGenBuffers(1, &gl->pool);
+        glGenBuffers(1, &gl->pool_index);
+        scenery.capacity = 0;
+    }
+    if (memcmp(scenery.light, sun_light, sizeof scenery.light)) {
+        memcpy(scenery.light, sun_light, sizeof scenery.light);
+        scenery.sun++;
+    }
+    for (int i = 0; i < scenery.seen_count; i++) {
+        const Placement *item = &scenery.seen[i];
+        int n = pool_vertices(item->mesh);
+        total += n;
+        if (item->slot->generation != scenery.generation)
+            missing += n;
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, gl->pool);
+    if (!scenery.capacity || missing > scenery.capacity - scenery.used) {
+        scenery.capacity = SDL_max(scenery.capacity, selected_vertices() / 2 * 3);
+        scenery.used = 0;
+        scenery.generation++;
+        missing = total;
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)scenery.capacity * sizeof(SceneryVertex), NULL,
+                     GL_DYNAMIC_DRAW);
+    }
+    if (!reserve_staged(missing)) {
+        scenery.seen_count = 0;
+        missing = 0;
+    }
+    int staged = 0;
+    for (int i = 0; i < scenery.seen_count; i++) {
+        const Placement *item = &scenery.seen[i];
+        ScenerySlot *slot = item->slot;
+        int n = pool_vertices(item->mesh);
+        if (slot->generation != scenery.generation) {
+            slot->generation = scenery.generation;
+            slot->sun = scenery.sun;
+            slot->first = scenery.used + staged;
+            fill_placement(scenery.staged + staged, item);
+            staged += n;
+        }
+    }
+    if (staged)
+        glBufferSubData(GL_ARRAY_BUFFER, (GLintptr)scenery.used * sizeof(SceneryVertex),
+                        (GLsizeiptr)staged * sizeof(SceneryVertex), scenery.staged);
+    scenery.used += staged;
+    /* The few shaded models follow the time of day. */
+    for (int i = 0; i < scenery.seen_count; i++) {
+        const Placement *item = &scenery.seen[i];
+        int n = pool_vertices(item->mesh);
+        if (!item->cache->lit || item->slot->sun == scenery.sun || !reserve_staged(n))
+            continue;
+        item->slot->sun = scenery.sun;
+        fill_placement(scenery.staged, item);
+        glBufferSubData(GL_ARRAY_BUFFER, (GLintptr)item->slot->first * sizeof(SceneryVertex),
+                        (GLsizeiptr)n * sizeof(SceneryVertex), scenery.staged);
+    }
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
+
+static void pick_indices(Gl *gl, const float eye[3])
+{
+    for (int i = 0; i < scenery.seen_count; i++) {
+        const Placement *item = &scenery.seen[i];
+        const uint8_t *facing = facing_tests(item->mesh, NULL, item->x - eye[0],
+                                             item->y - eye[1], item->z - eye[2]);
+        for (int r = 0; r < item->cache->run_count; r++) {
+            const SceneryRun *run = &item->cache->runs[r];
+            if ((!item->decal && run->rank == MESH_PAINTER_RANKS - 1) ||
+                (run->facing && (!facing || !facing[run->facing - 1])))
+                continue;
+            Indices *layer = scenery.layers[item->decal ? 0 : run->rank + 1];
+            add_indices(&layer[0], item->slot->first, run);
+            if (!run->front_only)
+                add_indices(&layer[1], item->slot->first, run);
+        }
+    }
+    GLsizeiptr size = 0;
+    for (int i = 0; i < MESH_PAINTER_RANKS; i++)
+        for (int side = 0; side < 2; side++)
+            size += scenery.layers[i][side].count * sizeof(uint32_t);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gl->pool_index);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, size, NULL, GL_STREAM_DRAW);
+    GLintptr at = 0;
+    for (int i = 0; i < MESH_PAINTER_RANKS; i++) {
+        for (int side = 0; side < 2; side++) {
+            const Indices *layer = &scenery.layers[i][side];
+            GLsizeiptr n = layer->count * sizeof(uint32_t);
+            if (n)
+                glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, at, n, layer->index);
+            at += n;
+        }
+    }
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+}
+
+/* Like draw_layered, with the sides told apart by the GPU. Expects the
+ * eye in u_eye. */
+static void draw_pool(const Gl *gl, int layer, int steps, const float *view)
+{
+    const Indices *sides = scenery.layers[layer];
+    if (!sides[0].count && !sides[1].count)
+        return;
+    GLintptr at = 0;
+    for (int i = 0; i < layer; i++)
+        at += (scenery.layers[i][0].count + scenery.layers[i][1].count) * sizeof(uint32_t);
+    const GLsizei stride = sizeof(SceneryVertex);
+    glBindBuffer(GL_ARRAY_BUFFER, gl->pool);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, gl->pool_index);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, stride,
+                          (void *)offsetof(SceneryVertex, pos));
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, stride,
+                          (void *)offsetof(SceneryVertex, rgb));
+    glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, stride,
+                          (void *)offsetof(SceneryVertex, origin));
+    glVertexAttribPointer(3, 3, GL_SHORT, GL_TRUE, stride,
+                          (void *)offsetof(SceneryVertex, out));
+    glVertexAttribPointer(4, 3, GL_SHORT, GL_TRUE, stride,
+                          (void *)offsetof(SceneryVertex, side));
+    glVertexAttribPointer(5, 2, GL_FLOAT, GL_FALSE, stride,
+                          (void *)offsetof(SceneryVertex, half));
+    for (int i = 2; i < 6; i++)
+        glEnableVertexAttribArray(i);
+    glUniform1f(gl->pixel, scenery.pixel);
+    glEnable(GL_CULL_FACE);
+    glFrontFace(view_side(view) > 0.f ? GL_CW : GL_CCW);
+    if (sides[1].count) {
+        glEnable(GL_POLYGON_OFFSET_FILL);
+        glPolygonOffset(steps > 0 ? -(float)(steps - 1) : 0.f, -(float)steps + 2.f);
+        glCullFace(GL_FRONT);
+        glDrawElements(GL_TRIANGLES, sides[1].count, GL_UNSIGNED_INT,
+                       (void *)(at + sides[0].count * (GLintptr)sizeof(uint32_t)));
+    }
+    painter_offset(steps);
+    glCullFace(GL_BACK);
+    glDrawElements(GL_TRIANGLES, sides[0].count, GL_UNSIGNED_INT, (void *)at);
+    glFrontFace(GL_CCW);
+    glDisable(GL_CULL_FACE);
+    for (int i = 2; i < 6; i++) {
+        glDisableVertexAttribArray(i);
+        glVertexAttrib3f(i, 0.f, 0.f, 0.f);
+    }
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+}
 
 /* Selection is cached over short movements. Facing and stroke widths
  * depend on the current camera, so prepare them once per frame. */
@@ -5189,20 +5607,24 @@ static void prepare_scenery(Gl *gl, const float eye[3], float pixel,
         gl->layers[i].stream = stream;
         gl->layers[i].uploaded = false;
     }
-#else
-    (void)gl;
 #endif
     island_select(eye[0], eye[1], eye[2], pixel);
-    for (int i = 0; i < MESH_PAINTER_RANKS; i++)
+    for (int i = 0; i < MESH_PAINTER_RANKS; i++) {
         clear_faces(&scenery.ranks[i]);
+        scenery.layers[i][0].count = scenery.layers[i][1].count = 0;
+    }
     clear_faces(&scenery.decals);
     scenery.line_count = 0;
+    scenery.seen_count = 0;
+    scenery.pixel = pixel;
+    scenery.pooled = gl->pooled && !wire && !tint_steps;
     for (int i = 0; ; i++) {
         float x, y, z;
         int decal;
         const Mesh *mesh = island_selected_model(i, &x, &y, &z, &decal);
         if (!mesh)
             break;
+        Placement item = {.mesh = mesh, .x = x, .y = y, .z = z, .decal = decal};
         x -= eye[0];
         y -= eye[1];
         z -= eye[2];
@@ -5221,14 +5643,25 @@ static void prepare_scenery(Gl *gl, const float eye[3], float pixel,
             e++;
         if (e == eyes)
             continue;
-        if (mesh->verts || mesh->stroke_count)
-            append_surfaces(decal ? &scenery.decals : scenery.ranks, wire,
-                            mesh, decal, pixel, NULL, x, y, z);
+        if (mesh->verts || mesh->stroke_count) {
+            SceneryModelCache *cache = island_selected_cache(i, &item.slot);
+            item.cache = cache;
+            int first_rank = 0;
+            if (scenery.pooled && find_runs(cache, mesh) && see_placement(item))
+                first_rank = cache->stacked && !decal ? MESH_PAINTER_RANKS - 1 : MESH_PAINTER_RANKS;
+            if (first_rank < MESH_PAINTER_RANKS)
+                append_surfaces(decal ? &scenery.decals : scenery.ranks, wire,
+                                mesh, decal, first_rank, pixel, NULL, x, y, z);
+        }
         if (!mesh->line_verts)
             continue;
         int n = place_lines(&lines, &line_cap, mesh, NULL, x, y, z);
         append_wide_lines(&scenery.lines, &scenery.line_count, &scenery.line_cap,
                           lines, n, pixel, line_half_width(mesh), false);
+    }
+    if (scenery.pooled) {
+        fill_pool(gl);
+        pick_indices(gl, eye);
     }
 }
 
@@ -5255,7 +5688,11 @@ static void draw_island(Gl *gl, SpriteView view, const float *mvp, int viewport_
      * game's paint order, with no depth writes. A later decal covers an
      * earlier one, and the stands of a stadium whose floor lies on the
      * same plane still cover them all. */
-    if (scenery.decals.count[0] || scenery.decals.count[1]) {
+    if (scenery.pooled) {
+        glDepthMask(GL_FALSE);
+        draw_pool(gl, 0, model_steps, view.plane);
+        glDepthMask(GL_TRUE);
+    } else if (scenery.decals.count[0] || scenery.decals.count[1]) {
         glUniform3f(gl->eye, 0.f, 0.f, 0.f);
         glDepthMask(wire ? GL_TRUE : GL_FALSE);
         draw_layered(&scenery.decals, model_steps, 0, wire, &gl->layers[0]);
@@ -5275,6 +5712,9 @@ static void draw_island(Gl *gl, SpriteView view, const float *mvp, int viewport_
     }
     if (speckle_mode >= 0)
         glUniform1f(speckle_mode, 3.f);
+    if (scenery.pooled)
+        for (int rank = 0; rank < MESH_PAINTER_RANKS - 1; rank++)
+            draw_pool(gl, rank + 1, model_steps + rank, view.plane);
     glUniform3f(gl->eye, 0.f, 0.f, 0.f);
     for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++)
         draw_layered(&scenery.ranks[rank], model_steps + rank,
@@ -5384,18 +5824,6 @@ static void eye_view(float *out, const StereoEye *e, const float *camera)
     }
     m[15] = 1.f;
     multiply(out, m, camera);
-}
-
-/* Right dot (up cross forward) is positive for the game's mirrored
- * camera basis and negative for a conventional look() camera. */
-static float view_side(const float *view)
-{
-    float r[3] = {view[0], view[4], view[8]};
-    float u[3] = {view[1], view[5], view[9]};
-    float f[3] = {-view[2], -view[6], -view[10]};
-    float det = r[0] * (u[1] * f[2] - u[2] * f[1]) - r[1] * (u[0] * f[2] - u[2] * f[0]) +
-                r[2] * (u[0] * f[1] - u[1] * f[0]);
-    return det > 0.f ? 1.f : -1.f;
 }
 
 /* The camera turned about the vertical only, at the same place. A
@@ -6524,7 +6952,7 @@ static Scene build_scene(const SceneObject *objects, int count, int eye_slot,
             }
             if (eye)
                 continue;
-            append_surfaces(ranks, wire, mesh, 0, pixel, rotation, ox, oy, oz);
+            append_surfaces(ranks, wire, mesh, 0, 0, pixel, rotation, ox, oy, oz);
             if (billboard_count + mesh->billboard_count > billboard_cap) {
                 int next = billboard_cap * 2 + mesh->billboard_count;
                 MeshBillboard *grown = realloc(billboards, (size_t)next * sizeof *grown);
@@ -7501,7 +7929,7 @@ static void draw_model_alone(const Gl *gl, ModelBuffers *mb, const Mesh *mesh,
     for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++)
         clear_faces(&mb->ranks[rank]);
     const float pixel = 2.f * tanf(fovy * 0.5f) / (float)(viewport_h > 0 ? viewport_h : 1);
-    append_surfaces(mb->ranks, wire, mesh, 0, pixel,
+    append_surfaces(mb->ranks, wire, mesh, 0, 0, pixel,
                    NULL, rel[0], rel[1], rel[2]);
     for (int rank = 0; rank < MESH_PAINTER_RANKS; rank++)
         draw_layered(&mb->ranks[rank], model_steps + rank,
