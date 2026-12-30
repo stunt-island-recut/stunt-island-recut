@@ -10,7 +10,7 @@ Disney's reference is [Appendix F of the Stunt Island manual](https://armknechte
 | --- | --- |
 | Shift+F5 | Store a quicksave for this session. |
 | Shift+F8 | Restore the quicksave. |
-| Alt+G | Switch between the enhanced view (`--gl`, `--vr`, `--hires` or `--wide`) and the original 320×200 frame. |
+| Alt+G | Switch between the enhanced view and the original 320×200 frame. |
 | Shift+F11 | Toggle 4× fast-forward. Audio is muted while fast-forward is active. |
 | Shift+F12 | Toggle optional relative mouse capture. Switching to another window releases it. |
 | F12 | Open or close the host menu in any game renderer. |

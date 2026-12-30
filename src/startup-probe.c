@@ -1807,7 +1807,8 @@ static int copy_scene_without_failures(uint8_t *data, size_t size)
 static bool run_game(uint8_t *image, const MzEntry *entry, int root,
                      int config_root, int state_root, const char *snapshot, int hires,
                      bool wide, const char *scene, bool editor, unsigned fps,
-                     bool fix_flight, const char *directory, bool gl, bool vr, bool fullscreen)
+                     bool fix_flight, const char *directory, bool gl, bool gl_needed,
+                     bool original, bool vr, bool fullscreen)
 {
     const char *script = getenv("STUNT_SCRIPT");
     uc_engine *cpu = NULL;
@@ -1844,7 +1845,7 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
         .mouse_max_y = STUNT_HEIGHT - 1,
         .speed = 1,
         .frame_period = fps ? SDL_NS_PER_SECOND / fps : 0,
-        .enhanced = true,
+        .enhanced = !original,
         .fullscreen = fullscreen,
         .editor = editor,
         .log_interrupts = getenv("STUNT_TRACE") != NULL,
@@ -1922,9 +1923,17 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
     if (error == UC_ERR_OK && gl) {
         trace.live = live_create(cpu, image, entry->image_size, image_address, entry->ss,
                                  &trace.render, directory, vr, trace.menu);
-        if (!trace.live) {
+        if (!trace.live && gl_needed) {
             fprintf(stderr, "stunt-island: cannot initialize the live GL renderer\n");
             error = UC_ERR_ARG;
+        } else if (!trace.live) {
+            fprintf(stderr, "stunt-island: no live GL renderer (%s); drawing at 320x200\n",
+                    SDL_GetError());
+            SDL_GL_ResetAttributes();
+            free(trace.menu); /* It has entries for that renderer. */
+            trace.menu = trace.snapshot ? NULL : game_menu_create(directory, false);
+            if (!trace.menu && !trace.snapshot)
+                error = UC_ERR_NOMEM;
         }
     }
     if (error == UC_ERR_OK && hires) {
@@ -2249,11 +2258,15 @@ static void print_help(bool editor)
          "                Run for up to five seconds and save the last visible\n"
          "                frame.\n"
          "  --lod8        Enable the 8x renderer detail patch in memory.\n"
-         "  --hires[=N]   Draw the 3D view at N times 320x200 (2-8, default 4).\n"
-         "  --gl          Render live 3D views (Alt+G original).\n"
+         "  --original    Start with the original 320x200 graphics (Alt+G switches).\n"
+         "  --gl          Require the live 3D views at window resolution, which are the\n"
+         "                default, or use them for --output.\n"
+         "  --hires[=N]   Instead, let the game's own renderer draw at N times 320x200\n"
+         "                (2-8, default 4).\n"
          "  --vr          Show gameplay and DOS screens in OpenXR (implies --gl).\n"
          "  -f, --fullscreen  Start in fullscreen (F11 or Alt+Enter toggles).\n"
-         "  --wide        Extend full-width 3D views into the window's sides.\n"
+         "  --wide        Extend the views of the game's own renderer into the window's\n"
+         "                sides.\n"
          "  --fps N       Limit guest frame flips per guest second (1-1000).\n"
          "  --fix-flight  Preserve fractional pitch and roll rate changes (default).\n"
          "  --no-fix-flight  Use the original pitch and roll rate limiters.\n"
@@ -2275,7 +2288,7 @@ int main(int argc, char **argv)
     const char *output = NULL;
     bool lod8 = false;
     int hires = 0;
-    bool gl = false, vr = false, fullscreen = false;
+    bool gl = false, vr = false, fullscreen = false, original = false;
     bool wide = false;
     unsigned fps = 0;
     bool fix_flight = !editor;
@@ -2303,6 +2316,8 @@ int main(int argc, char **argv)
             wide = true;
         } else if (options && !editor && !strcmp(argument, "--gl")) {
             gl = true;
+        } else if (options && !editor && !strcmp(argument, "--original")) {
+            original = true;
         } else if (options && !editor && (!strcmp(argument, "-f") || !strcmp(argument, "--fullscreen"))) {
             fullscreen = true;
         } else if (options && !editor && !strcmp(argument, "--vr")) {
@@ -2372,6 +2387,10 @@ int main(int argc, char **argv)
         fprintf(stderr, "stunt-island: --gl and --vr cannot be combined with --wide or --hires\n");
         return 2;
     }
+    /* The live renderer is the default. A capture is of the original frame. */
+    bool gl_needed = gl;
+    if (!editor && !output && !wide && !hires)
+        gl = true;
     if (!executable && editor)
         executable = "../sitools/SD.EXE";
     if (!executable) {
@@ -2488,7 +2507,8 @@ int main(int argc, char **argv)
                         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
                     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
                         ok = run_game(image, &entry, root, config_root, state_root, output, hires, wide,
-                                      scene, editor, fps, fix_flight, directory, gl, vr, fullscreen);
+                                      scene, editor, fps, fix_flight, directory, gl, gl_needed,
+                                      original, vr, fullscreen);
                         SDL_Quit();
                     } else {
                         fprintf(stderr, "stunt-island: could not initialize SDL3: %s\n",

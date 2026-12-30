@@ -173,7 +173,7 @@ hyphen.
 
 | Nix app | Arguments |
 | --- | --- |
-| `stunt-island` | `[--lod8] [--hires[=N]] [--wide] [--gl | --vr] [--fullscreen] [--fps N] [--fix-flight \| --no-fix-flight] [--set FILE.SET] [--no-fail] [-o\|--output FILE.bmp] STUNT.EXE`. `STUNT.EXE` may be the executable inside the game directory, or the GOG Inno Setup installer. |
+| `stunt-island` | `[--original] [--gl | --vr] [--lod8] [--hires[=N]] [--wide] [--fullscreen] [--fps N] [--fix-flight \| --no-fix-flight] [--set FILE.SET] [--no-fail] [-o\|--output FILE.bmp] STUNT.EXE`. `STUNT.EXE` may be the executable inside the game directory, or the GOG Inno Setup installer. |
 | `patch3` | `GAME_DIRECTORY SIPatch.zip NEW_GAME_DIRECTORY`. Install Disney's official update into a new copy. The destination's parent must exist. |
 | `frame-viewer` | `FRAME [OUTPUT.bmp]`. Display an indexed VGA frame or export a 320×200 BMP. See the [frame format](docs/REVERSE_ENGINEERING.md#native-sdl3-video). |
 | `film-player` | `[--dump] [--frame N FILE.bmp] [--pixels square|game] [--stereo MODE] [--eye-distance FEET] [--convergence FEET] [--vr] [--show-cameras] [--all-shadows] [--flat-shadows] [--haze FEET] [--speckles FEET] [--ao] [--dither] [--game GAME] FILM [GAME]`, or `--model ID [--cockpit] [--place N] [--orbit YAW,PITCH,DIST] [--steps] [--shot FILE.bmp] [GAME]`, or `--overview [--model ID] [--shot FILE.bmp] [GAME]`, or `--list-models [GAME]`, or `[--game] GAME` alone, which opens the model viewer with the film browser. Play a `.FLM` or `.TKE` with SDL3 and OpenGL ES 2. A film tick is 1/50 s, the same clock the game uses, so the intro countdown lasts 15 seconds. The program name is `stunt-film`. `GAME` is the game directory or the GOG `setup_stunt_island_*.exe` installer, unpacked with innoextract into the same XDG cache as `stunt-island`. Shapes come from that tree's `RES`. The sky is the game's horizon bands, colored and lit for the take's time of day, and the island's terrain and scenery come from `STUNT.EXE`. The view follows the film's camera cuts. F2–F5 switch to chase, orbit, aircraft lock and stationary flyby views. Tab selects the next target and F1 restores the cuts. Sound effects, the spoken lines, and the music play in step with the film. With a native game tree, the digitized cues are decoded by the game's own Sound Blaster driver from `STUNT.EXE`, run in `cpu.c`, and the music goes through FluidSynth like `stunt-island`; `STUNT_SOUNDFONT` works the same way. Title cards are drawn with `PFONT.BIN`, centered on the frame: the intro countdown on its black fade, and lines such as "The Highway" and "The End". The keyboard, mouse, and gamepad controls are listed by `stunt-film --help-input` and in [CONTROLS.md](docs/CONTROLS.md#stunt-film). The game projects with the same focal length on both axes, as if its 320×200 pixels were square, so on its 4:3 screen the scene is stretched up by 1.2. `stunt-film` draws it undistorted by default; `--pixels game`, or Pixel shape Game in the menu's Display submenu, stretches it like the game. `--stereo anaglyph|sbs|cross|off` draws the film in 3D: anaglyph for red and cyan glasses, `sbs` with the left eye on the left for 3D displays and parallel viewing, and `cross` with the left eye on the right for cross-eyed viewing. The eyes are `--eye-distance` feet apart (5 by default, since the island is large) and meet at `--convergence` feet (150 by default), which lies in the plane of the screen. The HUD shows the mode and both values. `--vr` shows the film on an OpenXR headset through SteamVR, Monado, or WiVRn, with the head looking around the film's camera; the window mirrors the left eye by default. The view is level by default. Title cards, the timeline and the menu appear on a panel ahead. `STUNT_VR_SIM=1` replaces the headset with a simulated one that shows both eyes by default and also works with `--frame`. See [vr.md](docs/vr.md). The game draws no camera props in a film and casts shadows only for objects with flag bit 2, such as the planes; `--show-cameras` and `--all-shadows`, or Camera models and Shadows in the menu's Debug submenu, override that for debugging. Shadows are stencil volumes cast along the sun onto terrain, water, scenery and other objects; `--flat-shadows`, or Shadow style Flat in the menu's Effects submenu, drops each one flat onto the ground under its object like the game. Beyond the game, `stunt-film` draws atmospheric haze: distant land, objects, and sea fade toward a pale sky blue that follows the time of day, from the sky colors at dusk to a dark tint at night. `--haze FEET` sets the sea-level distance over which the haze covers about two thirds of a color (20000 by default); it thins with height, so a view down from high up stays clear. `--haze 0`, or Haze Off in the menu's Effects submenu, draws the scene like the game. Ground speckles help show motion at low altitude. The renderer uses the original palette colors to distinguish grass, dry fields and pavement. Grass keeps pronounced light and dark flecks, dry ground has softer variation, and roads and runways get fine grain that fades sooner and leaves bright markings clean. Water catches short glints. The speckle cells grow with the camera's height, so they show from the ground up to a few thousand feet and fade out with distance. `--speckles FEET` sets how far they reach (6000 by default), and `--speckles 0`, or Speckles Off in the menu's Effects submenu, leaves them out. `--ao` or Effects → Ambient occlusion adds soft shading where surfaces meet, such as a wing joining a fuselage or wheels touching pavement. It samples visible geometry within 12 feet before applying haze. Objects outside the view cannot contribute. Two extra geometry passes per eye provide depth and surface normals for 64 rotated samples per pixel. A 5×5 bilateral filter smooths the shading while preserving edges between surfaces. It defaults to off and requires high-precision fragment shaders, standard derivatives and a 24-bit depth buffer. For a retro look, `--dither` or Effects → Dithering applies a fixed 4×4 Bayer pattern to film scenes after lighting and haze. It blends neighboring shades from 32 levels per color channel while keeping polygon edges sharp. It defaults to off and leaves titles, menus, and wireframes alone. `--dump` prints the packet count, length, per-object shape id, each camera change, and each title card. `--frame N FILE.bmp` draws that frame at 640×480 and exits; repeat it for several frames. With no display it uses SDL's offscreen driver and Mesa llvmpipe, then Xvfb. `--model ID` opens a model viewer at the hex shape id (the high byte is the archive, the low byte the model index; `0` is the first shape). `--place N` starts at the Nth island placement, `--orbit` sets the orbit in degrees, and `--steps` tints each painter step. `--shot FILE.bmp` draws one view and exits, printing the HUD lines on stderr. `--overview` opens the model viewer on its overview, a gallery grid of every shape spinning in its own cell, with `--model` as the current one; V toggles it in the viewer. The HUD's top line is the library title and the model's name from the archive's name table, such as "Planes: Pitts Special"; the scenery archives have none. `--list-models` prints each shape's id, archive, index, vertex, line, circle, and sprite counts, size, bounding box in feet (x right, y up, z toward the nose), placement count, and that title and name. See [film.txt](docs/formats/film.txt). |
@@ -198,23 +198,24 @@ Alt+Enter toggles fullscreen.
 
 ### Live OpenGL and VR views
 
-The original DOS renderer is the default. Try the film player's renderer
-during a take with either command below. Alt+G switches between the enhanced
-view and the original frame. Add `--fullscreen` to start fullscreen, or
+The film player's renderer draws the takes by default. Alt+G switches between
+this enhanced view and the original frame, and `--original` starts with the
+original. Without OpenGL the game falls back to it. `--hires` and `--wide`
+select the improved DOS renderer instead. Add `--fullscreen` to start fullscreen, or
 press Alt+Enter to toggle it during play.
 
 ```sh
-nix run .#stunt-island -- --gl --set ../StuntIsl/SETS/LAND.SET ../StuntIsl/STUNT.EXE
+nix run .#stunt-island -- --set ../StuntIsl/SETS/LAND.SET ../StuntIsl/STUNT.EXE
 nix run .#stunt-island -- --vr --set ../StuntIsl/SETS/STALL.SET ../StuntIsl/STUNT.EXE
 ```
 
-`--gl` draws the live island, aircraft, props and sky at window resolution using
+The enhanced view draws the live island, aircraft, props and sky at window resolution using
 the game's camera, zoom and viewport. The host draws cockpit sprites,
 gauges, crosshairs and text on a separate transparent layer at the
 original pixel resolution. The game still runs its cockpit scripts and
 draws the comparison frame for Alt+G. The aircraft's own 3D nose silhouette
 is missing. DOS menus and unsupported views use the original frame.
-These options require a GL-capable SDL video driver and exclude `--hires`
+`--gl` and `--vr` require a GL-capable SDL video driver and exclude `--hires`
 and `--wide`.
 
 Press **F12** or gamepad **Start** in any game renderer. Choose **Views**
@@ -222,7 +223,7 @@ for the spotter and stunt cameras, **Flight** for aircraft commands,
 or **Keyboard** to enter a name or answer a prompt. **Debug → Exit Flight**
 sends Escape to the game. Use **Debug → Quit game** to close the host.
 
-With `--gl` or `--vr`, the menu also has the film player's Display,
+With the enhanced view, the menu also has the film player's Display,
 Effects and Debug options. The desktop starts in a resizable
 960×540 window. The Full option extends the world to the sides and
 keeps the original instruments centered. Choose 4:3 to frame the scene
@@ -301,7 +302,7 @@ original pixels. It slows emulation by roughly a quarter to a half. See
 `--wide` fills the pillarbox beside full-width 3D views with more of
 the scene when the window is wider than 4:3. It opens at 16:9 and
 follows the window's aspect up to 95 extra columns per side. Menus and
-2D screens keep their black sides. In both `--wide` and desktop `--gl`
+2D screens keep their black sides. In both `--wide` and the default view's
 Full mode, all five cockpit families have extended side panels and
 window frames. The original instruments stay centered. The new fittings
 are decorative. The airliner windshield is off-center, so `--wide` can
