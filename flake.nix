@@ -83,7 +83,7 @@ HELP
             buildInputs = libraries;
             buildPhase = ''
               runHook preBuild
-              "$CC" -std=c17 -Wall -Wextra ${pkgs.lib.optionalString (modules != "") "$(pkg-config --cflags ${modules})"} \
+              "$CC" -O2 -std=c17 -Wall -Wextra ${pkgs.lib.optionalString (modules != "") "$(pkg-config --cflags ${modules})"} \
                 -o ${name} ${sources} ${pkgs.lib.optionalString (modules != "") "$(pkg-config --libs ${modules})"} -lm
               runHook postBuild
             '';
@@ -120,10 +120,10 @@ HELP
           stunt-map = mkNative "stunt-map" "island-map.c island.c mesh.c film-pack.c mz.c signature.c" [ ] "";
           frame-viewer = mkNative "stunt-frame-viewer" "frame-viewer.c video.c"
             [ pkgs.sdl3 ] "sdl3";
-          renderSources = "${filmSources} signature.c vr.c";
+          renderSources = "${filmSources} signature.c cpu.c vr.c";
           wasm = wasmFor system;
-          renderLibraries = [ pkgs.sdl3 pkgs.libglvnd pkgs.unicorn pkgs.fluidsynth pkgs.openxr-loader ];
-          renderModules = "sdl3 glesv2 unicorn fluidsynth openxr";
+          renderLibraries = [ pkgs.sdl3 pkgs.libglvnd pkgs.fluidsynth pkgs.openxr-loader ];
+          renderModules = "sdl3 glesv2 fluidsynth openxr";
           # SteamVR loads these libraries by name. vr.c preloads them
           # from the wrapped executable's RUNPATH.
           vrRunpath = name: ''
@@ -227,7 +227,7 @@ HELP
           stunt-editor-sdl3 = {
             type = "app";
             program = nixpkgs.lib.getExe self.packages.${system}.stunt-editor-sdl3;
-            meta.description = "Run the Stunt Island development editor with SDL3 and Unicorn";
+            meta.description = "Run the Stunt Island development editor with SDL3";
           };
           startup-probe = native;
           patch3 = {

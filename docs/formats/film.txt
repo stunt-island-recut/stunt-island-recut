@@ -319,7 +319,7 @@ the clapper (C31C), and "Cut." (C30D), the looped "*Prop" engine
 (C302), and CTRY's "country" theme (C010).
 
 The player plays these cues. It loads STUNT.EXE's resident Sound
-Blaster driver into Unicorn and runs its voice start (06AC in the
+Blaster driver into the CPU and runs its voice start (06AC in the
 driver segment) and its interrupt mixer (0F77) to decode every
 digitized cue to 6944 Hz PCM. Two voices mix as the driver does, a +
 b − 0x80 with saturation. A small XMIDI sequencer at 120 Hz drives

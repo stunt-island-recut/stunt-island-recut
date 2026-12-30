@@ -10,7 +10,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <unicorn/unicorn.h>
+#include "cpu.h"
 
 /* The widest strip the game's frustum factors allow beside a 320-pixel
    view centered at x = 160: the factors hold at most 255 pixels from the

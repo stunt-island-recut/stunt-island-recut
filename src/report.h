@@ -6,7 +6,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
-#include <unicorn/unicorn.h>
+#include "cpu.h"
 
 /* Prints the game's state to stdout: the active mode (the main loop's idle
    and key handlers) and each 3D view's camera, zoom, and viewport. Level 2

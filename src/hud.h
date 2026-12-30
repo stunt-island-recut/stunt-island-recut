@@ -5,7 +5,7 @@
 
 #include "scene.h"
 #include "video.h"
-#include <unicorn/unicorn.h>
+#include "cpu.h"
 
 /* Zero is transparent. Store palette index + 1 so black is opaque. */
 typedef struct {

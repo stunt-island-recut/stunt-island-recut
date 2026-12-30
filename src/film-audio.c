@@ -9,7 +9,7 @@
 #ifndef __EMSCRIPTEN__
 #include "mz.h"
 #include "signature.h"
-#include <unicorn/unicorn.h>
+#include "cpu.h"
 #endif
 
 #include <SDL3/SDL.h>

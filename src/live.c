@@ -52,7 +52,7 @@ static bool embedded_view(const LiveView *v);
 
 /* SDL owns both windows on the main thread. Bind the hidden window's
    detached context to the render thread with the native Linux API.
-   Only the emulation thread touches Unicorn and the SDL renderer. */
+   Only the emulation thread touches the CPU and the SDL renderer. */
 static int SDLCALL draw_frames(void *user)
 {
     Live *l = user;

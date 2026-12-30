@@ -1080,7 +1080,7 @@ nix run .#stunt-sdl3 -- /path/to/StuntIsl/STUNT.EXE
 ```
 
 The host loads and relocates the LZEXE 0.91 image at segment `1000h`.
-Unicorn executes the original 16-bit code. Linux handles early DOS
+The interpreter in `cpu.c` executes the original 16-bit code. Linux handles early DOS
 memory and file services, including resource searches. The SDL3 host
 writes `GAME.VAR` to the XDG configuration directory described in the
 [README](../README.md). SDL3 presents the guest's mode 13h framebuffer and
@@ -1178,14 +1178,6 @@ jumps to a continuation the renderer set before the calculation.
 Forcing a zero divisor at `1f59:2058` resumed at the renderer's
 recovery path and allowed the intro to keep rendering. This is a
 CPU fault, so the interrupt frame contains the faulting IP itself.
-
-Unicorn does not reset QEMU's in-flight exception marker
-(`old_exception`) when a `UC_HOOK_INTR` callback takes a fault. Without
-a reset, the second divide fault arrives as a double fault (vector 8,
-reported as `Unhandled INT 08` at `1f59:2056`), and the third halts the
-CPU as a triple fault. At startup the host locates the marker in the
-saved CPU context with a scratch engine, then clears it after each
-routed fault.
 
 ### Joystick controls
 
@@ -1302,7 +1294,7 @@ handling is separate, at `1000:ac74`–`acfb`.
 
 The trace used a copy of `BILLBRD.SET` with a level start at 4,000 ft
 and its events disabled. The 747 runs substituted shape `7f23h` from
-`MIDAIR.SET` and set the indicated starting speed. A Unicorn code hook
+`MIDAIR.SET` and set the indicated starting speed. A code hook
 supplied fixed elevator and aileron commands of +511 at `1000:ad0f`
 and read the pitch target, both limits in DX, and the resulting pitch
 rate. The table shows early airborne frames at the indicated elapsed
@@ -1325,7 +1317,7 @@ a nonzero roll limit at speed word 3277, about 273 mph. Its pitch
 coefficient of 25 crosses the same threshold at about 218 mph.
 
 With `--fix-flight` (the default), `src/flight.c` replaces the two rate limiters
-with a Unicorn hook at the start of the matched sequence. A short jump
+with a code hook at the start of the matched sequence. A short jump
 then resumes the guest's attitude integration at `1000:ad9c`. The
 replacement preserves the fractional rate for each axis in the host
 and writes the whole part to the existing guest rate words. It clears

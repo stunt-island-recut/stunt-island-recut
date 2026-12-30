@@ -8,7 +8,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <unicorn/unicorn.h>
+#include "cpu.h"
 
 enum { DOS_FILE_HANDLES = 32, DOS_SEARCH_ROOTS = 3 };
 

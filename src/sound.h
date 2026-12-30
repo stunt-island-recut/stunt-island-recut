@@ -5,7 +5,7 @@
 #define STUNT_SOUND_H
 
 #include <SDL3/SDL.h>
-#include <unicorn/unicorn.h>
+#include "cpu.h"
 
 typedef struct {
     SDL_AudioStream *stream;

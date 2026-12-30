@@ -6,7 +6,7 @@
 #include "film-render.h"
 #include "render.h"
 #include "hud.h"
-#include <unicorn/unicorn.h>
+#include "cpu.h"
 
 typedef struct Live Live;
 Live *live_create(uc_engine *cpu, const uint8_t *image, size_t size, uint32_t base, uint16_t ss,

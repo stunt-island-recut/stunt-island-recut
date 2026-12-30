@@ -5,7 +5,7 @@ Guidance for coding agents working in this repository.
 ## Project
 
 An SDL3 host that runs the original 1992 DOS `STUNT.EXE` (Stunt Island) on
-Linux. Unicorn executes the original 16-bit real-mode code. The host emulates
+Linux. `cpu.c` executes the original 16-bit real-mode code. The host emulates
 the DOS, BIOS, and hardware services the game uses: DOS file I/O, mode 13h
 VGA, mouse, keyboard, gamepad/joystick, PIT, Sound Blaster PCM, and MPU-401
 MIDI through FluidSynth. The repo also contains DOSBox-X reference launchers
@@ -44,14 +44,14 @@ camera reports on stdout), `STUNT_SOUNDFONT` (set it to empty
 to mute MIDI), `STUNT_SCRIPT` (scripted input, screenshots, and memory
 dumps for unattended runs; see README.md), and `XDG_CONFIG_HOME` and `XDG_STATE_HOME`. For quick
 iteration without Nix, compile with the same command the flake uses:
-`cc -std=c17 -Wall -Wextra $(pkg-config --cflags sdl3 unicorn fluidsynth) -o stunt-sdl3 src/startup-probe.c src/mz.c src/dos.c src/video.c src/sound.c src/midi.c src/controls.c src/flight.c src/render.c src/signature.c src/hires.c src/report.c src/scene.c src/wide.c src/launch.c $(pkg-config --libs sdl3 unicorn fluidsynth) -lm`.
+`cc -O2 -std=c17 -Wall -Wextra $(pkg-config --cflags sdl3 fluidsynth) -o stunt-sdl3 src/startup-probe.c src/cpu.c src/mz.c src/dos.c src/video.c src/sound.c src/midi.c src/controls.c src/flight.c src/render.c src/signature.c src/hires.c src/report.c src/scene.c src/wide.c src/launch.c $(pkg-config --libs sdl3 fluidsynth) -lm`.
 When adding a source file, update the source list in `flake.nix` (`mkNative`).
 
 ## Architecture (`src/`)
 
 - `startup-probe.c` holds the `stunt-sdl3` binary (the name is historical).
-  It contains `main`, the Unicorn setup, and the central `Trace` state
-  struct. It installs four Unicorn hooks:
+  It contains `main`, the CPU setup, and the central `Trace` state
+  struct. It installs four hooks in the CPU:
   - `UC_HOOK_INTR` → `trace_interrupt`: dispatches software interrupts
     (INT 21h goes to `dos_interrupt`; it also handles INT 10h, 15h, 16h, 2Fh, 67h,
     33h mouse, and the divide fault on vector 0).
@@ -74,6 +74,10 @@ When adding a source file, update the source list in `flake.nix` (`mkNative`).
   (`dos_clone_readonly`). Saving is refused while a writable file is open.
   Any new emulated state needs to be included in `quick_save` and
   `quick_load`.
+- `cpu.c` is our own x86 interpreter, from JetFighter123, with the part of
+  Unicorn's interface that this program uses. Falcon and World Rally Fever
+  have the same file; keep them the same. Unicorn itself is partly
+  GPL-2.0-only and must not come back.
 - `mz.c` loads the LZEXE 0.91 packed MZ executable and applies relocations
   at load segment `1000h`.
 - `dos.c` provides the INT 21h services backed by Linux `openat`-style

@@ -9,7 +9,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <unicorn/unicorn.h>
+#include "cpu.h"
 
 enum { HIRES_MAX_SCALE = 8 };
 

@@ -18,7 +18,7 @@
 #include "wide.h"
 
 #include <SDL3/SDL.h>
-#include <unicorn/unicorn.h>
+#include "cpu.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -1555,7 +1555,7 @@ static void trace_interrupt(uc_engine *cpu, uint32_t vector, void *user)
             fprintf(stderr, "Unhandled INT %02x AX=%04x at %04x:%04x\n",
                     (unsigned)vector, r.ax, r.cs, (uint16_t)(r.ip - 2));
         if (handled) {
-            /* Leave CS and IP to Unicorn so it can finish the interrupt hook. */
+            /* Leave CS and IP to the CPU so it can finish the interrupt hook. */
             registers[6] = UC_X86_REG_EFLAGS;
             values[6] = &r.flags;
             trace->error = uc_reg_write_batch(cpu, registers, values, 7);
@@ -1567,90 +1567,6 @@ static void trace_interrupt(uc_engine *cpu, uint32_t vector, void *user)
     uc_err stop = uc_emu_stop(cpu);
     if (trace->error == UC_ERR_OK)
         trace->error = stop;
-}
-
-/* Unicorn leaves QEMU's "exception in flight" marker (old_exception) set when
-   an UC_HOOK_INTR callback takes a CPU fault; only QEMU's own delivery resets
-   it. The next divide fault then becomes a double fault (vector 8) and the one
-   after that halts the CPU. The marker is part of the saved CPU context, so
-   find its offset once in a scratch engine and reset it after each fault. */
-typedef struct {
-    int vector;
-} FaultProbe;
-
-static void probe_interrupt(uc_engine *cpu, uint32_t vector, void *user)
-{
-    ((FaultProbe *)user)->vector = (int)vector;
-    uc_emu_stop(cpu);
-}
-
-static int probe_divide(uc_engine *cpu, FaultProbe *probe)
-{
-    uint16_t zero = 0;
-    probe->vector = -1;
-    if (uc_reg_write(cpu, UC_X86_REG_AX, &zero) != UC_ERR_OK ||
-        uc_reg_write(cpu, UC_X86_REG_BX, &zero) != UC_ERR_OK ||
-        uc_emu_start(cpu, 0x100, 0x102, 0, 1) != UC_ERR_OK)
-        return -1;
-    return probe->vector;
-}
-
-static size_t find_fault_marker(void)
-{
-    static const uint8_t divide_bl[] = { 0xf6, 0xf3 };
-    uc_engine *cpu = NULL;
-    uc_hook hook;
-    uc_context *before = NULL, *after = NULL;
-    FaultProbe probe;
-    size_t found = 0, candidates = 0;
-    if (uc_open(UC_ARCH_X86, UC_MODE_16, &cpu) != UC_ERR_OK)
-        return 0;
-    size_t size = uc_context_size(cpu);
-    if (uc_mem_map(cpu, 0, 0x1000, UC_PROT_ALL) != UC_ERR_OK ||
-        uc_mem_write(cpu, 0x100, divide_bl, sizeof(divide_bl)) != UC_ERR_OK ||
-        uc_hook_add(cpu, &hook, UC_HOOK_INTR, probe_interrupt, &probe, 1, 0) != UC_ERR_OK ||
-        uc_context_alloc(cpu, &before) != UC_ERR_OK ||
-        uc_context_alloc(cpu, &after) != UC_ERR_OK ||
-        uc_context_save(cpu, before) != UC_ERR_OK ||
-        probe_divide(cpu, &probe) != 0 ||
-        uc_context_save(cpu, after) != UC_ERR_OK)
-        goto done;
-
-    const int32_t idle = -1, in_flight = 0;
-    for (size_t offset = 0; offset + sizeof(int32_t) <= size; offset += sizeof(int32_t)) {
-        if (!memcmp((uint8_t *)before + offset, &idle, sizeof(idle)) &&
-            !memcmp((uint8_t *)after + offset, &in_flight, sizeof(in_flight))) {
-            found = offset;
-            ++candidates;
-        }
-    }
-    if (candidates != 1) {
-        found = 0;
-        goto done;
-    }
-    /* Confirm that resetting the candidate keeps a second fault at vector 0. */
-    memcpy((uint8_t *)after + found, &idle, sizeof(idle));
-    if (uc_context_restore(cpu, after) != UC_ERR_OK || probe_divide(cpu, &probe) != 0)
-        found = 0;
-done:
-    if (before)
-        uc_context_free(before);
-    if (after)
-        uc_context_free(after);
-    uc_close(cpu);
-    return found;
-}
-
-static uc_err clear_fault_marker(uc_engine *cpu, uc_context *context, size_t offset)
-{
-    if (!context || !offset)
-        return UC_ERR_OK;
-    uc_err error = uc_context_save(cpu, context);
-    if (error != UC_ERR_OK)
-        return error;
-    const int32_t idle = -1;
-    memcpy((uint8_t *)context + offset, &idle, sizeof(idle));
-    return uc_context_restore(cpu, context);
 }
 
 static uc_err enter_irq(uc_engine *cpu, unsigned interrupt, uint64_t return_address,
@@ -1686,16 +1602,10 @@ static uc_err enter_irq(uc_engine *cpu, unsigned interrupt, uint64_t return_addr
     return uc_reg_write_batch(cpu, registers, values, SDL_arraysize(registers));
 }
 
-typedef struct {
-    Trace *trace;
-    uc_context *context;
-    size_t marker;
-} FaultState;
-
 /* The camera hook stops the handler when it returns to the parked view. */
 static uc_err service_live_irq(void *user, uc_engine *cpu, uint64_t resume)
 {
-    Trace *trace = ((FaultState *)user)->trace;
+    Trace *trace = user;
     uint64_t now = guest_time(trace, SDL_GetTicksNS());
     unsigned irq = due_irq(trace, now);
     if (!irq)
@@ -1708,9 +1618,7 @@ static uc_err service_live_irq(void *user, uc_engine *cpu, uint64_t resume)
     uint64_t start;
     uc_err error = enter_irq(cpu, irq, resume, &start);
     /* The timer driver can wait for a nested Sound Blaster interrupt.
-       The block hook checks the deadline and schedules nested IRQs.
-       Keep Unicorn in the same execution mode as the side pass so
-       entering and leaving the handler preserves its translations. */
+       The block hook checks the deadline and schedules nested IRQs. */
     while (error == UC_ERR_OK) {
         error = uc_emu_start(cpu, start, REAL_MODE_SIZE, 0, 0);
         if (error == UC_ERR_OK)
@@ -1738,15 +1646,11 @@ static uc_err service_live_irq(void *user, uc_engine *cpu, uint64_t resume)
    pass, as the run loop does for the game itself. */
 static bool side_pass_fault(void *user, uc_engine *cpu, uint64_t *resume)
 {
-    FaultState *state = user;
-    Trace *trace = state->trace;
+    Trace *trace = user;
     if (!trace->divide_pending || trace->error != UC_ERR_OK)
         return false;
     trace->divide_pending = false;
-    uc_err error = clear_fault_marker(cpu, state->context, state->marker);
-    if (error == UC_ERR_OK)
-        error = enter_irq(cpu, 0, trace->last_block, resume);
-    return error == UC_ERR_OK;
+    return enter_irq(cpu, 0, trace->last_block, resume) == UC_ERR_OK;
 }
 
 static void quick_free(QuickSlot *slot)
@@ -1808,8 +1712,6 @@ static uc_err quick_load(const QuickSlot *save, uc_engine *cpu, Trace *trace)
     }
 
     uc_err error = uc_mem_write(cpu, 0, save->memory, sizeof(save->memory));
-    if (error == UC_ERR_OK)
-        error = uc_ctl_flush_tb(cpu);
     if (error == UC_ERR_OK)
         error = uc_context_restore(cpu, save->cpu);
     if (error != UC_ERR_OK) {
@@ -2058,14 +1960,6 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
             error = UC_ERR_ARG;
         }
     }
-    size_t fault_marker = find_fault_marker();
-    uc_context *fault_context = NULL;
-    if (!fault_marker || uc_context_alloc(cpu, &fault_context) != UC_ERR_OK)
-        fprintf(stderr, "stunt-sdl3: cannot reset Unicorn's fault state; "
-                        "repeated divide faults may stop the game\n");
-    else if (trace.log_interrupts)
-        printf("Unicorn fault marker at context offset %zu\n", fault_marker);
-    FaultState fault_state = { &trace, fault_context, fault_marker };
     /* Host setup, including shader compilation, precedes the guest clock. */
     trace.clock_real = SDL_GetTicksNS();
     uint64_t deadline = trace.clock_real + UINT64_C(5000000000);
@@ -2097,15 +1991,13 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
             error = launch_run(trace.launch, cpu, &start);
         } else if (wide_pending(trace.wide)) {
             error = wide_run(trace.wide, cpu, side_pass_fault, service_live_irq,
-                             &fault_state, &start);
+                             &trace, &start);
             close_side_pass_files(&trace);
             trace.divide_pending = false;
             if (error == UC_ERR_OK)
                 error = trace.error;
         } else if (trace.divide_pending) {
-            error = clear_fault_marker(cpu, fault_context, fault_marker);
-            if (error == UC_ERR_OK)
-                error = enter_irq(cpu, 0, trace.last_block, &start);
+            error = enter_irq(cpu, 0, trace.last_block, &start);
         } else if (trace.quick_action == QUICK_SAVE) {
             quick_save(&slot, cpu, &trace);
             start = trace.last_block;
@@ -2117,8 +2009,6 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
         }
     }
     quick_free(slot);
-    if (fault_context)
-        uc_context_free(fault_context);
     free(trace.script);
     dos_close_files(&trace.dos);
     report_destroy(trace.report);
@@ -2335,7 +2225,7 @@ fail:
 static void print_help(bool editor)
 {
     if (editor) {
-        puts("Run the Stunt Island development editor with SDL3 and Unicorn.\n"
+        puts("Run the Stunt Island development editor with SDL3.\n"
              "\nUsage: stunt-editor-sdl3 [-o FILE.bmp] [SD.EXE]\n"
              "\n  SD.EXE        Defaults to ../sitools/SD.EXE.\n"
              "  -o, --output  Run for up to five seconds and save the last visible frame.\n"

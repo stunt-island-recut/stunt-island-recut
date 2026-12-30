@@ -5,7 +5,7 @@
 #define STUNT_FLIGHT_H
 
 #include <stdint.h>
-#include <unicorn/unicorn.h>
+#include "cpu.h"
 
 typedef struct {
     int32_t roll_fraction;

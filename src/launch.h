@@ -7,7 +7,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include <unicorn/unicorn.h>
+#include "cpu.h"
 
 /* Implements --set: starts a take of a scene file right after startup.
    The intro is skipped, the contest question is answered as free play,
