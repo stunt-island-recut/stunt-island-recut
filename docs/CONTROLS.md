@@ -10,11 +10,11 @@ Disney's reference is [Appendix F of the Stunt Island manual](https://armknechte
 | --- | --- |
 | Shift+F5 | Store a quicksave for this session. |
 | Shift+F8 | Restore the quicksave. |
-| F10 | Switch between the enhanced view (`--gl`, `--vr`, `--hires` or `--wide`) and the original 320×200 frame. |
-| F11 | Toggle 4× fast-forward. Audio is muted while fast-forward is active. |
-| F12 | Toggle optional relative mouse capture. Switching to another window releases it. |
-| M | Open or close the host menu in any game renderer. Shift+M sends M to the game. |
-| Alt+Enter | Toggle fullscreen. |
+| Alt+G | Switch between the enhanced view (`--gl`, `--vr`, `--hires` or `--wide`) and the original 320×200 frame. |
+| Shift+F11 | Toggle 4× fast-forward. Audio is muted while fast-forward is active. |
+| Shift+F12 | Toggle optional relative mouse capture. Switching to another window releases it. |
+| F12 | Open or close the host menu in any game renderer. |
+| F11, Alt+Enter | Toggle fullscreen. |
 | Escape | Close the standalone framebuffer viewer. In the game, Escape goes to the guest. |
 
 In VR, aim either controller at the virtual screen. The laser marks the
@@ -28,7 +28,7 @@ The host menu also opens with gamepad Start. Use arrows, WASD,
 the D-pad or the left stick to navigate and change options. Enter,
 Space, A or a click selects. Escape, B or a right click goes back.
 Outside the menu the game keeps its right mouse button. Close the menu
-before using F10 to compare views. Opening the menu leaves the game
+before using Alt+G to compare views. Opening the menu leaves the game
 running.
 
 The quicksave slot restores guest CPU, memory, video, and read-only DOS
@@ -37,9 +37,9 @@ undo files already written to disk, and saving is unavailable while
 the game holds a writable DOS file open.
 
 The game cursor follows the pointer inside the window by default. Use
-F12 if you want continuous relative motion, for example when flying
+Shift+F12 if you want continuous relative motion, for example when flying
 with the mouse. The editor also uses the pointer directly in its window
-and supports Alt+Enter, F11, Shift+F5, and Shift+F8.
+and supports F11, Alt+Enter, Shift+F11, Shift+F5, and Shift+F8.
 
 ## Game shortcuts
 
@@ -132,7 +132,7 @@ the same physical positions.
 | B / east | DOS joystick button 2. |
 | X / west | Escape. |
 | Y / north | Enter. |
-| View / Back | F12. |
+| View / Back | Escape. |
 | Menu / Start | Open or close the host menu. |
 | Left shoulder | Alt+P. |
 | Right shoulder | Alt+J (only without the rudder and throttle patch). |

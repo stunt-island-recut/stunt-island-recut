@@ -2126,6 +2126,7 @@ static void menu_event(Menu *top, SDL_Window *window, const SDL_Event *event)
                 menu_back(menu);
             break;
         case SDLK_M:
+        case SDLK_F12:
             if (!event->key.repeat)
                 menu_close_all(menu);
             break;
@@ -9430,7 +9431,7 @@ static void keyboard_event(GameMenu *g, SDL_Window *window, const SDL_Event *eve
         case SDLK_DOWN: dy = 1; break;
         case SDLK_TAB: g->keyboard_top = !g->keyboard_top; break;
         case SDLK_ESCAPE: g->typing = false; break;
-        case SDLK_M: menu_close_all(&g->root); break;
+        case SDLK_F12: menu_close_all(&g->root); break;
         case SDLK_RETURN: case SDLK_SPACE: press = !event->key.repeat; break;
         default: *key = event->key; break;
         }
@@ -9610,7 +9611,7 @@ bool game_menu_event(GameMenu *g, SDL_Window *window, const SDL_Event *event,
     if (!g->root.open) {
         bool start = event->type == SDL_EVENT_GAMEPAD_BUTTON_DOWN &&
                      event->gbutton.button == SDL_GAMEPAD_BUTTON_START;
-        bool shortcut = event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_M &&
+        bool shortcut = event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_F12 &&
                         !(event->key.mod & (SDL_KMOD_SHIFT | SDL_KMOD_CTRL | SDL_KMOD_ALT));
         if (!start && !shortcut)
             return false;

@@ -54,10 +54,10 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         steps = []
-        # F10 and both shots execute in one script poll, without a guest step.
+        # Alt+G and both shots execute in one script poll, without a guest step.
         def pair(at, name):
-            steps.extend([f"{at} shot {name}.bmp", f"{at} key F10",
-                          f"{at} shot {name}-dos.bmp", f"{at} key F10"])
+            steps.extend([f"{at} shot {name}.bmp", f"{at} key Alt+G",
+                          f"{at} shot {name}-dos.bmp", f"{at} key Alt+G"])
 
         pair(7, "spotter")
         steps.append("7.2 key F1")

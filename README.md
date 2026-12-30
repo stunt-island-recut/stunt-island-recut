@@ -199,7 +199,7 @@ Alt+Enter toggles fullscreen.
 ### Live OpenGL and VR views
 
 The original DOS renderer is the default. Try the film player's renderer
-during a take with either command below. F10 switches between the enhanced
+during a take with either command below. Alt+G switches between the enhanced
 view and the original frame. Add `--fullscreen` to start fullscreen, or
 press Alt+Enter to toggle it during play.
 
@@ -212,12 +212,12 @@ nix run .#stunt-island -- --vr --set ../StuntIsl/SETS/STALL.SET ../StuntIsl/STUN
 the game's camera, zoom and viewport. The host draws cockpit sprites,
 gauges, crosshairs and text on a separate transparent layer at the
 original pixel resolution. The game still runs its cockpit scripts and
-draws the comparison frame for F10. The aircraft's own 3D nose silhouette
+draws the comparison frame for Alt+G. The aircraft's own 3D nose silhouette
 is missing. DOS menus and unsupported views use the original frame.
 These options require a GL-capable SDL video driver and exclude `--hires`
 and `--wide`.
 
-Press **M** or gamepad **Start** in any game renderer. Choose **Views**
+Press **F12** or gamepad **Start** in any game renderer. Choose **Views**
 for the spotter and stunt cameras, **Flight** for aircraft commands,
 or **Keyboard** to enter a name or answer a prompt. **Debug → Exit Flight**
 sends Escape to the game. Use **Debug → Quit game** to close the host.
@@ -285,7 +285,7 @@ of 100% uses the headset’s physical eye spacing. Smaller values increase
 virtual eye spacing. The VR menu also controls screen width,
 distance, pixel filtering and headset MSAA. Sharp filtering is the
 default and MSAA starts off. Head tracking continues on static screens.
-Full-width 3D views follow game flips. Headset updates stop while F10
+Full-width 3D views follow game flips. Headset updates stop while Alt+G
 selects the original view. `STUNT_VR_SIM=1` exercises both eyes
 without a headset. See [VR setup](docs/vr.md).
 
@@ -307,7 +307,7 @@ window frames. The original instruments stay centered. The new fittings
 are decorative. The airliner windshield is off-center, so `--wide` can
 draw up to 92 extra columns per side in that view.
 With `--hires`, the strips are
-drawn at the same scale. F10 switches between the enhanced view (`--hires` or `--wide`) and
+drawn at the same scale. Alt+G switches between the enhanced view (`--hires` or `--wide`) and
 the original frame. See
 [Widescreen side passes](docs/REVERSE_ENGINEERING.md#widescreen-side-passes).
 `--set FILE.SET` skips the intro and the menus and starts take 1 of

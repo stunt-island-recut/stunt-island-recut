@@ -321,7 +321,7 @@ pixels for the DOS interface around them.
 
 Run `python3 tools/test-live-hud.py result/bin/stunt-island ../StuntIsl`
 after building the host. This requires offscreen GL. The test captures
-the GL and F10 frames within one script poll, then compares the bottom
+the GL and Alt+G frames within one script poll, then compares the bottom
 panel and the black crosshair at guest pixel centers.
 
 The span list used by slot 3 has this layout: `+4` first row, `+6` last

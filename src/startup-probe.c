@@ -74,7 +74,7 @@ typedef struct {
     Launch *launch;
     Wide *wide;
     uint8_t *wide_frame;
-    /* F10 switches between the enhanced view (--hires, widescreen) and the
+    /* Alt+G switches between the enhanced view (--hires, widescreen) and the
        original 320x200 frame. */
     bool enhanced, fullscreen;
     bool editor;
@@ -138,12 +138,12 @@ static void set_title(Trace *trace)
     char title[128];
     bool enhancements = trace->live || trace->hires || trace->wide;
     const char *capture = SDL_GetWindowRelativeMouseMode(trace->window)
-                          ? "F12 to release mouse | " : "F12 to capture mouse | ";
-    SDL_snprintf(title, sizeof(title), "%s [%s%sAlt+Enter fullscreen | F11 %s%s]",
+                          ? "Shift+F12 to release mouse | " : "Shift+F12 to capture mouse | ";
+    SDL_snprintf(title, sizeof(title), "%s [%s%sF11 fullscreen | Shift+F11 %s%s]",
                  trace->editor ? "Stunt Island Editor" : "Stunt Island",
-                 trace->menu ? "M/Start menu | " : "", trace->editor ? "" : capture,
+                 trace->menu ? "F12/Start menu | " : "", trace->editor ? "" : capture,
                  trace->speed == 1 ? "fast-forward" : "4x fast-forward on",
-                 !enhancements ? "" : trace->enhanced ? " | F10 original view" : " | F10 enhanced view");
+                 !enhancements ? "" : trace->enhanced ? " | Alt+G original view" : " | Alt+G enhanced view");
     SDL_SetWindowTitle(trace->window, title);
 }
 
@@ -568,8 +568,7 @@ static void gamepad_shortcut(Trace *trace, SDL_GamepadButton button)
     case SDL_GAMEPAD_BUTTON_DPAD_LEFT: queue_key(trace, bios_key(SDLK_F, 0)); break;
     case SDL_GAMEPAD_BUTTON_DPAD_RIGHT: queue_key(trace, bios_key(SDLK_W, 0)); break;
     case SDL_GAMEPAD_BUTTON_BACK:
-        if (!trace->snapshot)
-            set_mouse_capture(trace, !SDL_GetWindowRelativeMouseMode(trace->window));
+        queue_key(trace, bios_key(SDLK_ESCAPE, 0));
         break;
     default:
         break;
@@ -726,7 +725,7 @@ static uc_err install_absolute_mouse(Trace *trace, uc_engine *cpu,
         }
     }
 
-    fprintf(stderr, "stunt-island: no matching cursor routine; press F12 to use the mouse\n");
+    fprintf(stderr, "stunt-island: no matching cursor routine; press Shift+F12 to use the mouse\n");
     return UC_ERR_OK;
 }
 
@@ -957,7 +956,7 @@ static void run_script(Trace *trace, uc_engine *cpu, uint64_t now)
             SDL_Event event = {.key = {.type = SDL_EVENT_KEY_DOWN, .key = SDL_GetKeyFromName(argument)}};
             if (event.key.key && handle_menu(trace, &event))
                 continue;
-            if (!SDL_strcasecmp(argument, "F10") && toggle_view(trace))
+            if (!SDL_strcasecmp(argument, "Alt+G") && toggle_view(trace))
                 continue;
             uint16_t key = script_key(argument);
             ok = key != 0;
@@ -1168,18 +1167,21 @@ static void present_frame(uc_engine *cpu, uint64_t address, uint32_t size, void 
             }
             continue;
         }
-        if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F11) {
+        if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F11 &&
+            (event.key.mod & SDL_KMOD_SHIFT)) {
             if (!event.key.repeat)
                 toggle_speed(trace);
             continue;
         }
-        if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F10 &&
+        if (event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_G &&
+            (event.key.mod & SDL_KMOD_ALT) &&
             (trace->live || trace->hires || trace->wide)) {
             if (!event.key.repeat)
                 toggle_view(trace);
             continue;
         }
-        if (!trace->editor && event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F12) {
+        if (!trace->editor && event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_F12 &&
+            (event.key.mod & SDL_KMOD_SHIFT)) {
             if (!trace->snapshot && !event.key.repeat)
                 set_mouse_capture(trace, !SDL_GetWindowRelativeMouseMode(trace->window));
             continue;
@@ -2248,9 +2250,9 @@ static void print_help(bool editor)
          "                frame.\n"
          "  --lod8        Enable the 8x renderer detail patch in memory.\n"
          "  --hires[=N]   Draw the 3D view at N times 320x200 (2-8, default 4).\n"
-         "  --gl          Render live 3D views (F10 original).\n"
+         "  --gl          Render live 3D views (Alt+G original).\n"
          "  --vr          Show gameplay and DOS screens in OpenXR (implies --gl).\n"
-         "  -f, --fullscreen  Start in fullscreen (Alt+Enter toggles).\n"
+         "  -f, --fullscreen  Start in fullscreen (F11 or Alt+Enter toggles).\n"
          "  --wide        Extend full-width 3D views into the window's sides.\n"
          "  --fps N       Limit guest frame flips per guest second (1-1000).\n"
          "  --fix-flight  Preserve fractional pitch and roll rate changes (default).\n"
@@ -2259,7 +2261,7 @@ static void print_help(bool editor)
          "  --no-fail     Disable scripted failure events in the --set scene.\n"
          "  --            Treat all remaining arguments as paths.\n"
          "\n"
-         "Press M or gamepad Start for views, flight controls and the keyboard.\n"
+         "Press F12 or gamepad Start for views, flight controls and the keyboard.\n"
          "Set STUNT_TRACE=1 to log guest interrupts and CPU startup state.\n"
          "Set STUNT_SOUNDFONT to a SoundFont path or an empty value to mute MIDI.\n"
          "Use SDL_VIDEODRIVER=dummy with --output on headless systems.\n"

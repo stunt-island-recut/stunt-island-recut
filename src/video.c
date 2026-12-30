@@ -50,8 +50,9 @@ bool stunt_video_resize_pixels(StuntVideo *video, SDL_Renderer *renderer, int lo
 
 bool stunt_video_fullscreen_key(SDL_Window *window, const SDL_KeyboardEvent *key)
 {
-    if (!(key->mod & SDL_KMOD_ALT) ||
-        (key->key != SDLK_RETURN && key->key != SDLK_KP_ENTER))
+    bool enter = key->key == SDLK_RETURN || key->key == SDLK_KP_ENTER;
+    bool f11 = key->key == SDLK_F11 && !(key->mod & SDL_KMOD_SHIFT);
+    if (!f11 && !(enter && (key->mod & SDL_KMOD_ALT)))
         return false;
 
     bool fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
