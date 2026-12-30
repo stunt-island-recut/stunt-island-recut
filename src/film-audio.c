@@ -2,6 +2,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
 #include "film-audio.h"
+#include "startup_report.h"
 
 #include "film-pcm.h"
 #include "film-synth.h"
@@ -10,7 +11,6 @@
 #include "mz.h"
 #include "signature.h"
 #include "cpu.h"
-#include "startup_report.h"
 #endif
 
 #include <SDL3/SDL.h>

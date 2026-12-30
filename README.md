@@ -528,3 +528,9 @@ capture converter.
 
 GPL-3.0-or-later, see [LICENSES](LICENSES). The original game is not part of this
 repository and stays under its own license.
+
+## Development shell
+
+In `nix develop`, `stunt-island-build` builds, `stunt-island-run` builds and starts it and `stunt-island-run-gdb` does so in
+the debugger; the files go to `/tmp/stunt-island-build` or `$STUNT_ISLAND_BUILD_DIR`.
+`stunt-film` is built next to it. `nix flake check` builds everything.

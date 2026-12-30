@@ -22,9 +22,9 @@ Builds go through Nix only. There is no Makefile, and there is no test suite
 or linter beyond `-std=c17 -Wall -Wextra`, which the build uses.
 
 ```sh
-nix build .#stunt-island                       # main host (startup-probe is an alias)
+nix build .#stunt-island                       # main host
 nix build .#frame-viewer                     # standalone 320x200 indexed-frame viewer
-nix build                                    # everything: DOSBox-X launchers, capture shim, tools
+nix build                                    # the same
 nix run .#stunt-island -- ../StuntIsl/STUNT.EXE
 nix run .#stunt-island -- --lod8 ../StuntIsl/STUNT.EXE
 nix run .#stunt-island-dosbox -- ../StuntIsl               # original game in DOSBox-X, for reference behavior

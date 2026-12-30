@@ -80,7 +80,15 @@ HELP
             directoryDescription = "Stunt Island editor directory";
             defaultDirectory = "../sitools";
           };
-          mkNative = name: sources: libraries: modules: pkgs.stdenv.mkDerivation {
+          mkNative = name: sources: libraries: modules:
+          let
+            # In src/, for the package and the development shell
+            compile = text: out: ''
+          "$CC" -O2 -std=c17 -Wall -Wextra -DSTUNT_VERSION='"${text}"' ${pkgs.lib.optionalString (modules != "") "$(pkg-config --cflags ${modules})"} \
+            -o ${out} ${sources} ${pkgs.lib.optionalString (modules != "") "$(pkg-config --libs ${modules})"} -lm
+            '';
+          in pkgs.stdenv.mkDerivation {
+            passthru = { inherit compile; };
             pname = name;
             inherit version;
             src = ./src;
@@ -89,8 +97,7 @@ HELP
             buildInputs = libraries;
             buildPhase = ''
               runHook preBuild
-              "$CC" -O2 -std=c17 -Wall -Wextra -DSTUNT_VERSION='"${version}"' ${pkgs.lib.optionalString (modules != "") "$(pkg-config --cflags ${modules})"} \
-                -o ${name} ${sources} ${pkgs.lib.optionalString (modules != "") "$(pkg-config --libs ${modules})"} -lm
+              ${compile version name}
               runHook postBuild
             '';
             installPhase = ''
@@ -252,12 +259,39 @@ HELP
           };
         });
 
-      checks = forLinux (system: self.packages.${system} // {
-        version = nixpkgs.legacyPackages.${system}.runCommand "stunt-island-version" { } ''
-          test "$(${self.packages.${system}.stunt-island}/bin/stunt-island --version)" = "stunt-island ${version}"
-          test "$(${self.packages.${system}.film-player}/bin/stunt-film --version)" = "stunt-film ${version}"
-          touch $out
-        '';
-      });
+      devShells = forLinux (system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          inherit (self.packages.${system}) stunt-island film-player;
+          dev = import ./nix/dev-commands.nix {
+            inherit pkgs;
+            game = "stunt-island";
+            libraries = [ pkgs.libuuid pkgs.libglvnd pkgs.vulkan-loader ];
+            build = ''
+              cd "$source/src"
+              (
+                ${stunt-island.compile "'\"$(cat ../VERSION)\"'" "\"$build/stunt-island\""}
+              ) &
+              ${film-player.compile "'\"$(cat ../VERSION)\"'" "\"$build/stunt-film\""}
+              wait $!
+              cd - > /dev/null
+            '';
+          };
+        in {
+          default = pkgs.mkShell {
+            inputsFrom = [ stunt-island ];
+            packages = dev.packages ++ [ pkgs.innoextract pkgs.python3 ];
+            shellHook = dev.shellHook + ''
+              export STUNT_SOUNDFONT="''${STUNT_SOUNDFONT-${pkgs.soundfont-generaluser-gs}/share/soundfonts/GeneralUser-GS.sf2}"
+            '';
+          };
+        });
+
+      checks = forLinux (system:
+        let pkgs = nixpkgs.legacyPackages.${system};
+        in self.packages.${system} // import ./nix/checks.nix {
+          inherit pkgs self version;
+          programs = { stunt-island = self.packages.${system}.stunt-island; stunt-film = self.packages.${system}.film-player; };
+        });
     };
 }
