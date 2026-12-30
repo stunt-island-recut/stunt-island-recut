@@ -35,6 +35,9 @@ nix run .#stunt-island -- --help
 nix build .#stunt-island
 ```
 
+Without a game, the port uses `$STUNT_ISLAND_DATA`, or asks for `STUNT.EXE` or the
+GOG installer in a window and remembers it.
+
 See [Controls](docs/CONTROLS.md) for keyboard shortcuts and gamepad mappings.
 [Reverse-engineering notes](docs/REVERSE_ENGINEERING.md) cover the startup
 trace, original executable, and reference capture workflow. File

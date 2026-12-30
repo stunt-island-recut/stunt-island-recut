@@ -157,7 +157,7 @@ HELP
               '';
             });
           stunt-island = (mkNative "stunt-island"
-            "startup-probe.c dos.c sound.c midi.c controls.c flight.c render.c hires.c report.c scene.c wide.c launch.c live.c hud.c ${renderSources}"
+            "startup-probe.c game_data.c dos.c sound.c midi.c controls.c flight.c render.c hires.c report.c scene.c wide.c launch.c live.c hud.c ${renderSources}"
             (renderLibraries ++ [ pkgs.libx11 ]) "${renderModules} egl glx").overrideAttrs (old: {
               nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.makeWrapper ];
               postFixup = (old.postFixup or "") + vrRunpath "stunt-island";

@@ -44,7 +44,7 @@ camera reports on stdout), `STUNT_SOUNDFONT` (set it to empty
 to mute MIDI), `STUNT_SCRIPT` (scripted input, screenshots, and memory
 dumps for unattended runs; see README.md), and `XDG_CONFIG_HOME` and `XDG_STATE_HOME`. For quick
 iteration without Nix, compile with the same command the flake uses:
-`cc -O2 -std=c17 -Wall -Wextra $(pkg-config --cflags sdl3 fluidsynth) -o stunt-island src/startup-probe.c src/cpu.c src/mz.c src/dos.c src/video.c src/sound.c src/midi.c src/controls.c src/flight.c src/render.c src/signature.c src/hires.c src/report.c src/scene.c src/wide.c src/launch.c $(pkg-config --libs sdl3 fluidsynth) -lm`.
+`cc -O2 -std=c17 -Wall -Wextra $(pkg-config --cflags sdl3 fluidsynth) -o stunt-island src/startup-probe.c src/game_data.c src/cpu.c src/mz.c src/dos.c src/video.c src/sound.c src/midi.c src/controls.c src/flight.c src/render.c src/signature.c src/hires.c src/report.c src/scene.c src/wide.c src/launch.c $(pkg-config --libs sdl3 fluidsynth) -lm`.
 When adding a source file, update the source list in `flake.nix` (`mkNative`).
 
 ## Architecture (`src/`)

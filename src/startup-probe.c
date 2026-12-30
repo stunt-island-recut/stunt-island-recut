@@ -3,6 +3,7 @@
 
 #define _GNU_SOURCE
 #include "app_icon.h"
+#include "game_data.h"
 #include "controls.h"
 #include "dos.h"
 #include "flight.h"
@@ -2244,11 +2245,13 @@ static void print_help(bool editor)
     }
     puts("Run the original Stunt Island DOS executable with the Linux SDL3 host.\n"
          "\n"
-         "Usage: stunt-island [OPTIONS] GAME\n"
+         "Usage: stunt-island [OPTIONS] [GAME]\n"
          "\n"
          "  GAME          The game directory or its STUNT.EXE, or the GOG\n"
          "                setup_stunt_island_*.exe installer. The installer is\n"
-         "                unpacked with innoextract into the XDG cache.\n"
+         "                unpacked with innoextract into the XDG cache. Without\n"
+         "                GAME, use $STUNT_ISLAND_DATA or ask for it in a window,\n"
+         "                and remember the answer.\n"
          "\n"
          "Options:\n"
          "  -h, --help    Show this help and exit.\n"
@@ -2281,6 +2284,25 @@ static void print_help(bool editor)
          "Set STUNT_SOUNDFONT to a SoundFont path or an empty value to mute MIDI.\n"
          "Use SDL_VIDEODRIVER=dummy with --output on headless systems.\n"
          "See README.md for launcher examples and docs/CONTROLS.md for shortcuts.");
+}
+
+/* The directory of the game, its program or the installer from GOG */
+static bool is_game(const char *path, void *user)
+{
+    (void)user;
+    SDL_PathInfo info;
+    if (!SDL_GetPathInfo(path, &info))
+        return false;
+    if (info.type == SDL_PATHTYPE_FILE) {
+        const char *name = strrchr(path, '/');
+        name = name ? name + 1 : path;
+        return !SDL_strcasecmp(name, "STUNT.EXE") ||
+               !SDL_strncasecmp(name, "setup_stunt_island", strlen("setup_stunt_island"));
+    }
+    char *program = NULL;
+    bool found = SDL_asprintf(&program, "%s/STUNT.EXE", path) >= 0 && SDL_GetPathInfo(program, NULL);
+    SDL_free(program);
+    return found;
 }
 
 int main(int argc, char **argv)
@@ -2395,11 +2417,6 @@ int main(int argc, char **argv)
         gl = true;
     if (!executable && editor)
         executable = "../sitools/SD.EXE";
-    if (!executable) {
-        fprintf(stderr, "stunt-island: expected the game directory. See --help.\n");
-        return 2;
-    }
-
     if (no_fail && !scene) {
         fprintf(stderr, "stunt-island: --no-fail requires --set FILE\n");
         return 2;
@@ -2407,6 +2424,25 @@ int main(int argc, char **argv)
 
     report_program("stunt-island", STUNT_VERSION);
     user_dirs_show(stderr);
+    if (!executable) {
+        const char *script = getenv("STUNT_SCRIPT");
+        const GameData wanted = {
+            .title = "Stunt Island",
+            .expected = "Choose STUNT.EXE in the directory of the game, or the installer from GOG, "
+                        "setup_stunt_island_*.exe.",
+            .variable = "STUNT_ISLAND_DATA",
+            .settings = user_dir(USER_CONFIG),
+            .key = "game",
+            .filter_name = "Programs",
+            .filter = "exe;EXE",
+            .fullscreen = fullscreen,
+            .valid = is_game,
+        };
+        SDL_SetAppMetadata("Stunt Island", STUNT_VERSION, "stunt-island");
+        executable = game_data_find(&wanted, NULL, !output && !(script && *script));
+        if (!executable)
+            return 1;
+    }
     char in_directory[1024];
     struct stat info;
     if (!stat(executable, &info) && S_ISDIR(info.st_mode)) {
