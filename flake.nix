@@ -1,3 +1,5 @@
+# SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
+# SPDX-License-Identifier: GPL-3.0-or-later
 {
   description = "Stunt Island SDL3 video and DOS reference tooling";
 
@@ -90,7 +92,10 @@ HELP
               install -Dm755 ${name} "$out/bin/${name}"
               runHook postInstall
             '';
-            meta.mainProgram = name;
+            meta = {
+              mainProgram = name;
+              license = pkgs.lib.licenses.gpl3Plus;
+            };
           };
           stunt-extract = pkgs.stdenv.mkDerivation {
             pname = "stunt-extract";

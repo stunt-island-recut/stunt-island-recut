@@ -1,4 +1,5 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 
 /* The static island is a node tree in STUNT.EXE's stack segment.
  * Loaded at segment 1000h, SS is 3E3Ah and the bytes sit at image

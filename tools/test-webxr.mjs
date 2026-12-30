@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
+// SPDX-License-Identifier: GPL-3.0-or-later
 
 // Run the iframe's scheduler with two independent, manually paced clocks.
 import assert from "node:assert/strict";

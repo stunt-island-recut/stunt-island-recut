@@ -1,4 +1,5 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 
 /* Walk a Stunt Island 3D object program and keep its polygons.
  * The static walk follows tools/extract-assets.py. File +Y is down. This

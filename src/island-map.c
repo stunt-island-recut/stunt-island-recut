@@ -1,4 +1,5 @@
 /* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 
 /* stunt-map: a top-down picture of the island in .SET coordinates,
  * for laying out scenes. It draws the terrain and the scenery from

@@ -1,4 +1,5 @@
 // SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
+// SPDX-License-Identifier: GPL-3.0-or-later
 "use strict";
 
 const ui = Object.fromEntries([...document.querySelectorAll("[id]")].map(e => [e.id, e]));

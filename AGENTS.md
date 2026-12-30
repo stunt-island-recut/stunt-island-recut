@@ -151,8 +151,11 @@ a scene's props from above for laying out scenes.
 
 ## Conventions
 
+<!-- REUSE-IgnoreStart -->
 - C17. Every source file starts with
-  `/* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */`.
+  `/* SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com> */`
+  and `/* SPDX-License-Identifier: GPL-3.0-or-later */`.
+<!-- REUSE-IgnoreEnd -->
 - Commit when a task is done and verified, without asking first. Split
   unrelated changes into separate commits. Don't push.
 - Commit messages use an imperative subject line and a short wrapped body,
