@@ -20,6 +20,7 @@
 #include <SDL3/SDL.h>
 #include "cpu.h"
 #include "user_dirs.h"
+#include "startup_report.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -286,6 +287,8 @@ static bool start_video(Trace *trace, uc_engine *cpu)
         trace->video_failed = true;
         return false;
     }
+    report_video(trace->window);
+    report_renderer(trace->renderer);
     update_side(trace);
     set_title(trace);
     if ((trace->editor || trace->absolute_mouse) && !trace->snapshot)
@@ -301,7 +304,7 @@ static void open_gamepad(Trace *trace)
     int count;
     SDL_JoystickID *devices = SDL_GetGamepads(&count);
     for (int index = 0; devices && index < count && !trace->gamepad; ++index)
-        trace->gamepad = SDL_OpenGamepad(devices[index]);
+        report_gamepad(trace->gamepad = SDL_OpenGamepad(devices[index]));
     SDL_free(devices);
 }
 
@@ -2379,6 +2382,8 @@ int main(int argc, char **argv)
         return 2;
     }
 
+    report_program("stunt-island", STUNT_VERSION);
+    user_dirs_show(stderr);
     char in_directory[1024];
     struct stat info;
     if (!stat(executable, &info) && S_ISDIR(info.st_mode)) {

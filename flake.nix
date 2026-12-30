@@ -7,7 +7,7 @@
 
   outputs = { self, nixpkgs }:
     let
-      filmSources = "user_dirs.c open-dirs.c cockpit.c film-player.c film-audio.c film-pcm.c film-synth.c mesh.c film-pack.c island.c mz.c video.c";
+      filmSources = "user_dirs.c startup_report.c open-dirs.c cockpit.c film-player.c film-audio.c film-pcm.c film-synth.c mesh.c film-pack.c island.c mz.c video.c";
       wasmFor = system: import ./wasm.nix {
         pkgs = nixpkgs.legacyPackages.${system};
         sources = filmSources;

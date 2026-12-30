@@ -18,6 +18,7 @@
 #include "video.h"
 #include "vr.h"
 #include "open-dirs.h"
+#include "startup_report.h"
 #include "user_dirs.h"
 #include <fcntl.h>
 
@@ -3606,7 +3607,7 @@ static void open_gamepad(SDL_Gamepad **pad)
     int count = 0;
     SDL_JoystickID *devices = SDL_GetGamepads(&count);
     for (int i = 0; devices && i < count && !*pad; i++)
-        *pad = SDL_OpenGamepad(devices[i]);
+        report_gamepad(*pad = SDL_OpenGamepad(devices[i]));
     SDL_free(devices);
 }
 
@@ -5080,6 +5081,7 @@ static int gl_open(Gl *gl, const char *title, int capturing, int desktop, bool e
     }
     if (!capturing)
         SDL_GL_SetSwapInterval(1);
+    report_video(window);
 
     GLuint program = link_program(vertex_src, fragment_src);
     gl->shadow_program = link_program(
@@ -9174,6 +9176,8 @@ int film_main(int argc, char **argv)
         user_dirs_show(stdout);
         return 0;
     }
+    report_program("stunt-film", STUNT_VERSION);
+    user_dirs_show(stderr);
     if (v3d.vr && v3d.stereo != STEREO_OFF) {
         fprintf(stderr, "stunt-film: --vr and --stereo cannot be combined. See --help.\n");
         return 2;

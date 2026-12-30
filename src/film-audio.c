@@ -10,6 +10,7 @@
 #include "mz.h"
 #include "signature.h"
 #include "cpu.h"
+#include "startup_report.h"
 #endif
 
 #include <SDL3/SDL.h>
@@ -827,6 +828,7 @@ FilmAudio *film_audio_open(const FilmPack *pack, const char *res_dir, const char
         film_audio_close(audio);
         return NULL;
     }
+    report_audio(SDL_GetAudioStreamDevice(audio->stream));
     return audio;
 }
 

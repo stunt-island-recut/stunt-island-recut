@@ -2,6 +2,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 
 #include "midi.h"
+#include "startup_report.h"
 
 #include <fluidsynth.h>
 #include <stdlib.h>
@@ -179,8 +180,10 @@ static MidiOutput *open_midi(const char *font)
         SDL_AudioSpec format = { .format = SDL_AUDIO_S16, .channels = 2, .freq = MIDI_RATE };
         output->stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
                                                    &format, render_midi, output);
-        if (output->stream)
+        if (output->stream) {
             SDL_ResumeAudioStreamDevice(output->stream);
+            report_audio(SDL_GetAudioStreamDevice(output->stream));
+        }
     }
     if (!output->stream) {
         SDL_LogWarn(SDL_LOG_CATEGORY_AUDIO, "MIDI output unavailable with '%s'", font);
