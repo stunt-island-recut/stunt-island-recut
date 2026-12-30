@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: Ingo Ruhnke <grumbel@gmail.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-{ pkgs, sources }:
+{ pkgs, sources, version }:
 let
   # The Nix store cache is read-only. emcc also needs to cache the
   # system libraries for the selected WebGL and Asyncify options.
@@ -38,14 +38,14 @@ let
   };
   site = pkgs.stdenv.mkDerivation {
     pname = "stunt-film-wasm";
-    version = "0.1.0";
+    inherit version;
     src = ./src;
     nativeBuildInputs = [ pkgs.emscripten pkgs.esbuild pkgs.python3 ];
     buildPhase = ''
       ${setup}
       # Daydream Chrome cannot pass i64 arguments between Wasm and JS
       # or parse logical assignments in emcc's generated JavaScript.
-      emcc -std=c17 -O3 -Wall -Wextra -I${sdl}/include -isystem ${tsf} \
+      emcc -std=c17 -O3 -Wall -Wextra -DSTUNT_VERSION='"${version}"' -I${sdl}/include -isystem ${tsf} \
         film-main.c webxr.c ${sources} ${sdl}/lib/libSDL3.a -lm \
         -sENVIRONMENT=web -sALLOW_MEMORY_GROWTH -sWASM_BIGINT=0 \
         -sSTACK_SIZE=4MB -sASYNCIFY -sASYNCIFY_STACK_SIZE=65536 \

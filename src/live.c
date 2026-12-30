@@ -207,7 +207,7 @@ static bool finish_screen(Live *l, int timeout)
     film_renderer_complete(l->renderer);
     l->screen = false;
     if (!l->success)
-        fprintf(stderr, "stunt-sdl3: VR screen draw failed\n");
+        fprintf(stderr, "stunt-island: VR screen draw failed\n");
     return true;
 }
 
@@ -386,7 +386,7 @@ bool live_submit(Live *l, SDL_Window *window, bool enhanced, const uint8_t *pale
     if (!embedded_view(&l->front))
         l->pointer = (LivePointer){0};
     if (!allocate_frame(l)) {
-        fprintf(stderr, "stunt-sdl3: cannot allocate %dx%d frame\n", l->front.width, l->front.height);
+        fprintf(stderr, "stunt-island: cannot allocate %dx%d frame\n", l->front.width, l->front.height);
         return true;
     }
     l->front_hud = l->hud.layer;
@@ -405,7 +405,7 @@ void live_wait(Live *l)
     l->drawing = false;
     l->visible = l->success;
     if (!l->visible)
-        fprintf(stderr, "stunt-sdl3: GL frame failed, showing VGA\n");
+        fprintf(stderr, "stunt-island: GL frame failed, showing VGA\n");
 }
 
 /* Run the full-resolution pass on the GL worker so the emulation

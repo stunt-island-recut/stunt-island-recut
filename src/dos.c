@@ -3,7 +3,7 @@
 
 #define _GNU_SOURCE
 #include "dos.h"
-#include "user-dirs.h"
+#include "open-dirs.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -275,7 +275,7 @@ static void file_error(DosRegs *regs, const char *operation, const char *path, i
     }
     fail(regs, code);
     if (code == 5 || error == EINVAL)
-        fprintf(stderr, "stunt-sdl3: DOS %02u while trying to %s '%s': %s\n",
+        fprintf(stderr, "stunt-island: DOS %02u while trying to %s '%s': %s\n",
                 code, operation, path, strerror(error));
 }
 

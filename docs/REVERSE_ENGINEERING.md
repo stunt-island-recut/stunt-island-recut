@@ -114,11 +114,11 @@ then pass the extracted `StuntIsl` directory to the chosen app.
 run="$(mktemp -d)"
 unzip -q ../Stunt_Island_1992.zip -d "$run"
 nix run . -- "$run/StuntIsl"
-nix run .#playone -- "$run/StuntIsl"
-nix run .#makeone -- "$run/StuntIsl"
+nix run .#playone-dosbox -- "$run/StuntIsl"
+nix run .#makeone-dosbox -- "$run/StuntIsl"
 ```
 
-`nix run .#stunt` is also available. All three apps default to
+`nix run .#stunt-island-dosbox` is also available. All three apps default to
 `./StuntIsl` when no directory is given. Arguments after the directory
 are passed to the DOS executable as simple DOS tokens. Use a persistent
 extraction directory to keep changes made by the game or film tools.
@@ -319,7 +319,7 @@ The separate transparent value preserves opaque black and pixels that
 match the underlying sky or terrain. Only embedded views need VGA
 pixels for the DOS interface around them.
 
-Run `python3 tools/test-live-hud.py result/bin/stunt-sdl3 ../StuntIsl`
+Run `python3 tools/test-live-hud.py result/bin/stunt-island ../StuntIsl`
 after building the host. This requires offscreen GL. The test captures
 the GL and F10 frames within one script poll, then compares the bottom
 panel and the black crosshair at guest pixel centers.
@@ -1076,7 +1076,7 @@ From the repository root, run the original executable from an extracted
 copy of the archive.
 
 ```sh
-nix run .#stunt-sdl3 -- /path/to/StuntIsl/STUNT.EXE
+nix run .#stunt-island -- /path/to/StuntIsl/STUNT.EXE
 ```
 
 The host loads and relocates the LZEXE 0.91 image at segment `1000h`.
@@ -1126,14 +1126,14 @@ flight starts for repeated silent intervals. Startup has intentional gaps.
 printf '11 quit\n' > /tmp/land-audio.script
 SDL_AUDIO_DRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE=/tmp/land-gl.raw \
   STUNT_SOUNDFONT= STUNT_REPORT=2 STUNT_SCRIPT=/tmp/land-audio.script \
-  nix run .#stunt-sdl3 -- --gl --set ../StuntIsl/SETS/LAND.SET ../StuntIsl/STUNT.EXE
+  nix run .#stunt-island -- --gl --set ../StuntIsl/SETS/LAND.SET ../StuntIsl/STUNT.EXE
 ```
 
 Set `STUNT_TRACE=1` to log software interrupts. For a bounded headless
 smoke test, pass `--output` with a BMP path to capture the last visible frame.
 
 ```sh
-SDL_VIDEODRIVER=dummy nix run .#stunt-sdl3 -- \
+SDL_VIDEODRIVER=dummy nix run .#stunt-island -- \
   --output startup.bmp /path/to/StuntIsl/STUNT.EXE
 ```
 
@@ -1151,7 +1151,7 @@ update's self-extracting archives directly on Linux.
 
 ```sh
 nix run .#patch3 -- /path/to/StuntIsl /path/to/SIPatch.zip /path/to/StuntIsl-patch3
-nix run .#stunt-sdl3 -- /path/to/StuntIsl-patch3/STUNT.EXE
+nix run .#stunt-island -- /path/to/StuntIsl-patch3/STUNT.EXE
 ```
 
 The original archive's Sound Blaster configuration works with both
@@ -1167,7 +1167,7 @@ The original executable stays on disk. Higher detail can slow down
 complex scenes. [Marnetto's write-up](https://marnetto.net/2024/11/20/tweaking-stunt-island)
 
 ```sh
-nix run .#stunt-sdl3 -- --lod8 /path/to/StuntIsl/STUNT.EXE
+nix run .#stunt-island -- --lod8 /path/to/StuntIsl/STUNT.EXE
 ```
 
 ### Renderer divide recovery

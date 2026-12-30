@@ -22,12 +22,12 @@ Builds go through Nix only. There is no Makefile, and there is no test suite
 or linter beyond `-std=c17 -Wall -Wextra`, which the build uses.
 
 ```sh
-nix build .#stunt-sdl3                       # main host (startup-probe is an alias)
+nix build .#stunt-island                       # main host (startup-probe is an alias)
 nix build .#frame-viewer                     # standalone 320x200 indexed-frame viewer
 nix build                                    # everything: DOSBox-X launchers, capture shim, tools
-nix run .#stunt-sdl3 -- ../StuntIsl/STUNT.EXE
-nix run .#stunt-sdl3 -- --lod8 ../StuntIsl/STUNT.EXE
-nix run .#stunt -- ../StuntIsl               # original game in DOSBox-X, for reference behavior
+nix run .#stunt-island -- ../StuntIsl/STUNT.EXE
+nix run .#stunt-island -- --lod8 ../StuntIsl/STUNT.EXE
+nix run .#stunt-island-dosbox -- ../StuntIsl               # original game in DOSBox-X, for reference behavior
 ```
 
 Use the headless smoke test to verify changes. It runs the game for at most
@@ -35,7 +35,7 @@ Use the headless smoke test to verify changes. It runs the game for at most
 it failed.
 
 ```sh
-SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy nix run .#stunt-sdl3 -- --output /tmp/out.bmp ../StuntIsl/STUNT.EXE
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy nix run .#stunt-island -- --output /tmp/out.bmp ../StuntIsl/STUNT.EXE
 STUNT_TRACE=1 ...                            # log startup registers and every guest interrupt
 ```
 
@@ -44,12 +44,12 @@ camera reports on stdout), `STUNT_SOUNDFONT` (set it to empty
 to mute MIDI), `STUNT_SCRIPT` (scripted input, screenshots, and memory
 dumps for unattended runs; see README.md), and `XDG_CONFIG_HOME` and `XDG_STATE_HOME`. For quick
 iteration without Nix, compile with the same command the flake uses:
-`cc -O2 -std=c17 -Wall -Wextra $(pkg-config --cflags sdl3 fluidsynth) -o stunt-sdl3 src/startup-probe.c src/cpu.c src/mz.c src/dos.c src/video.c src/sound.c src/midi.c src/controls.c src/flight.c src/render.c src/signature.c src/hires.c src/report.c src/scene.c src/wide.c src/launch.c $(pkg-config --libs sdl3 fluidsynth) -lm`.
+`cc -O2 -std=c17 -Wall -Wextra $(pkg-config --cflags sdl3 fluidsynth) -o stunt-island src/startup-probe.c src/cpu.c src/mz.c src/dos.c src/video.c src/sound.c src/midi.c src/controls.c src/flight.c src/render.c src/signature.c src/hires.c src/report.c src/scene.c src/wide.c src/launch.c $(pkg-config --libs sdl3 fluidsynth) -lm`.
 When adding a source file, update the source list in `flake.nix` (`mkNative`).
 
 ## Architecture (`src/`)
 
-- `startup-probe.c` holds the `stunt-sdl3` binary (the name is historical).
+- `startup-probe.c` holds the `stunt-island` binary (the name is historical).
   It contains `main`, the CPU setup, and the central `Trace` state
   struct. It installs four hooks in the CPU:
   - `UC_HOOK_INTR` → `trace_interrupt`: dispatches software interrupts

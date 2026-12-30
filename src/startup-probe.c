@@ -19,6 +19,7 @@
 
 #include <SDL3/SDL.h>
 #include "cpu.h"
+#include "user_dirs.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -722,7 +723,7 @@ static uc_err install_absolute_mouse(Trace *trace, uc_engine *cpu,
         }
     }
 
-    fprintf(stderr, "stunt-sdl3: no matching cursor routine; press F12 to use the mouse\n");
+    fprintf(stderr, "stunt-island: no matching cursor routine; press F12 to use the mouse\n");
     return UC_ERR_OK;
 }
 
@@ -802,7 +803,7 @@ static bool load_script(Trace *trace, const char *path)
 {
     FILE *file = fopen(path, "r");
     if (!file) {
-        fprintf(stderr, "stunt-sdl3: could not open script '%s': %s\n", path, strerror(errno));
+        fprintf(stderr, "stunt-island: could not open script '%s': %s\n", path, strerror(errno));
         return false;
     }
     char line[320];
@@ -816,7 +817,7 @@ static bool load_script(Trace *trace, const char *path)
         if (line[strspn(line, " \t\r\n")] == '#' || line[strspn(line, " \t\r\n")] == 0)
             continue;
         if (fields < 2 || seconds < 0) {
-            fprintf(stderr, "stunt-sdl3: %s:%u: expected SECONDS COMMAND [ARGUMENTS]\n", path, number);
+            fprintf(stderr, "stunt-island: %s:%u: expected SECONDS COMMAND [ARGUMENTS]\n", path, number);
             ok = false;
             break;
         }
@@ -995,7 +996,7 @@ static void run_script(Trace *trace, uc_engine *cpu, uint64_t now)
             ok = false;
         }
         if (!ok)
-            fprintf(stderr, "stunt-sdl3: script step '%s %s' failed\n", command, argument);
+            fprintf(stderr, "stunt-island: script step '%s %s' failed\n", command, argument);
     }
 }
 
@@ -1632,7 +1633,7 @@ static uc_err service_live_irq(void *user, uc_engine *cpu, uint64_t resume)
         error = enter_irq(cpu, irq, trace->last_block, &start);
     }
     if (error == UC_ERR_OK && !wide_live_returned(trace->wide)) {
-        fprintf(stderr, "stunt-sdl3: IRQ %02x did not return to the parked view\n", irq);
+        fprintf(stderr, "stunt-island: IRQ %02x did not return to the parked view\n", irq);
         error = UC_ERR_EXCEPTION;
     }
     if (error == UC_ERR_OK && trace->sound_resume == resume) {
@@ -1807,7 +1808,7 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
     uc_engine *cpu = NULL;
     uc_err error = uc_open(UC_ARCH_X86, UC_MODE_16, &cpu);
     if (error != UC_ERR_OK) {
-        fprintf(stderr, "stunt-sdl3: x86 execution failed: %s\n", uc_strerror(error));
+        fprintf(stderr, "stunt-island: x86 execution failed: %s\n", uc_strerror(error));
         return false;
     }
 
@@ -1863,16 +1864,16 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
     if (!editor && !controls_patch(image, entry->image_size, &trace.controls)) {
         /* Unknown releases retain the original startup-only joystick probe. */
         trace.dos.gamepad_config = trace.gamepad != NULL;
-        fprintf(stderr, "stunt-sdl3: no matching joystick routines; analog hotplug, "
+        fprintf(stderr, "stunt-island: no matching joystick routines; analog hotplug, "
                 "rudder and throttle are unavailable\n");
     }
     if (!editor && !render_find(image, entry->image_size, (uint32_t)image_address, &trace.render))
-        fprintf(stderr, "stunt-sdl3: no matching flip routine; frames are polled from VGA memory\n");
+        fprintf(stderr, "stunt-island: no matching flip routine; frames are polled from VGA memory\n");
     uc_hook interrupt_hook, input_hook, output_hook, block_hook, flip_hook;
 
     error = uc_mem_map(cpu, 0, REAL_MODE_SIZE, UC_PROT_ALL);
     if (error == UC_ERR_OK && fps && !trace.render.active) {
-        fprintf(stderr, "stunt-sdl3: --fps requires a matching guest flip routine\n");
+        fprintf(stderr, "stunt-island: --fps requires a matching guest flip routine\n");
         error = UC_ERR_ARG;
     }
     if (error == UC_ERR_OK)
@@ -1887,7 +1888,7 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
         error = flight_patch(cpu, image, entry->image_size, (uint32_t)image_address,
                              &trace.physics);
         if (error == UC_ERR_ARG)
-            fprintf(stderr, "stunt-sdl3: --fix-flight requires matching flight routines (try --no-fix-flight)\n");
+            fprintf(stderr, "stunt-island: --fix-flight requires matching flight routines (try --no-fix-flight)\n");
     }
     if (error == UC_ERR_OK)
         error = uc_mem_write(cpu, image_address, image, entry->image_size);
@@ -1917,7 +1918,7 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
         trace.live = live_create(cpu, image, entry->image_size, image_address, entry->ss,
                                  &trace.render, directory, vr, trace.menu);
         if (!trace.live) {
-            fprintf(stderr, "stunt-sdl3: cannot initialize the live GL renderer\n");
+            fprintf(stderr, "stunt-island: cannot initialize the live GL renderer\n");
             error = UC_ERR_ARG;
         }
     }
@@ -1930,7 +1931,7 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
         } else {
             hires_destroy(trace.hires);
             trace.hires = NULL;
-            fprintf(stderr, "stunt-sdl3: no matching 3D renderer routines; drawing at 320x200\n");
+            fprintf(stderr, "stunt-island: no matching 3D renderer routines; drawing at 320x200\n");
         }
     }
     if (error == UC_ERR_OK && wide) {
@@ -1942,7 +1943,7 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
         if (!trace.wide_frame) {
             wide_destroy(trace.wide);
             trace.wide = NULL;
-            fprintf(stderr, "stunt-sdl3: no matching 3D view routines; widescreen is off\n");
+            fprintf(stderr, "stunt-island: no matching 3D view routines; widescreen is off\n");
         }
     }
     const char *report = getenv("STUNT_REPORT");
@@ -1950,13 +1951,13 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
         trace.report = report_create(cpu, image, entry->image_size, (uint32_t)image_address,
                                      atoi(report) > 1 ? 2 : 1);
         if (!trace.report)
-            fprintf(stderr, "stunt-sdl3: no matching main loop and view routines; "
+            fprintf(stderr, "stunt-island: no matching main loop and view routines; "
                             "STUNT_REPORT is off\n");
     }
     if (error == UC_ERR_OK && scene) {
         trace.launch = launch_create(cpu, image, entry->image_size, (uint32_t)image_address);
         if (!trace.launch) {
-            fprintf(stderr, "stunt-sdl3: --set requires the original menu and take routines\n");
+            fprintf(stderr, "stunt-island: --set requires the original menu and take routines\n");
             error = UC_ERR_ARG;
         }
     }
@@ -2024,11 +2025,11 @@ static bool run_game(uint8_t *image, const MzEntry *entry, int root,
     uc_close(cpu);
 
     if (error != UC_ERR_OK)
-        fprintf(stderr, "stunt-sdl3: x86 execution failed: %s\n", uc_strerror(error));
+        fprintf(stderr, "stunt-island: x86 execution failed: %s\n", uc_strerror(error));
     else if (trace.snapshot_failed)
-        fprintf(stderr, "stunt-sdl3: could not capture '%s': %s\n", snapshot, SDL_GetError());
+        fprintf(stderr, "stunt-island: could not capture '%s': %s\n", snapshot, SDL_GetError());
     else if (trace.video_failed)
-        fprintf(stderr, "stunt-sdl3: SDL3 video failed: %s\n", SDL_GetError());
+        fprintf(stderr, "stunt-island: SDL3 video failed: %s\n", SDL_GetError());
     else if (!trace.stopped && !trace.quit && !(snapshot && trace.visible_frame))
         fprintf(stderr, "Guest reached the execution limit at linear %05llx, last input port %04x\n",
                 (unsigned long long)trace.last_block, trace.last_input);
@@ -2175,23 +2176,15 @@ static char *extract_gog_installer(const char *installer)
 {
     struct stat info;
     if (stat(installer, &info)) {
-        fprintf(stderr, "stunt-sdl3: could not stat '%s': %s\n", installer, strerror(errno));
+        fprintf(stderr, "stunt-island: could not stat '%s': %s\n", installer, strerror(errno));
         return NULL;
     }
-    const char *cache_home = getenv("XDG_CACHE_HOME");
+    const char *cache_home = user_dir(USER_CACHE);
+    if (!cache_home)
+        return NULL;
     char cache[1024];
-    if (cache_home && cache_home[0] == '/')
-        snprintf(cache, sizeof(cache), "%s/stunt-island/gog-%lld-%lld",
-                 cache_home, (long long)info.st_size, (long long)info.st_mtime);
-    else {
-        const char *home = getenv("HOME");
-        if (!home || home[0] != '/') {
-            fprintf(stderr, "stunt-sdl3: HOME is unset; cannot cache the GOG installer\n");
-            return NULL;
-        }
-        snprintf(cache, sizeof(cache), "%s/.cache/stunt-island/gog-%lld-%lld",
-                 home, (long long)info.st_size, (long long)info.st_mtime);
-    }
+    snprintf(cache, sizeof(cache), "%s/gog-%lld-%lld", cache_home, (long long)info.st_size,
+             (long long)info.st_mtime);
 
     char *executable = NULL;
     if (SDL_asprintf(&executable, "%s/app/STUNT.EXE", cache) < 0)
@@ -2201,19 +2194,19 @@ static char *extract_gog_installer(const char *installer)
 
     char *rm[] = { "rm", "-rf", cache, NULL };
     if (run_command(rm)) {
-        fprintf(stderr, "stunt-sdl3: could not clear '%s': %s\n", cache, strerror(errno));
+        fprintf(stderr, "stunt-island: could not clear '%s': %s\n", cache, strerror(errno));
         goto fail;
     }
     if (mkdir_parents(cache)) {
-        fprintf(stderr, "stunt-sdl3: could not create '%s': %s\n", cache, strerror(errno));
+        fprintf(stderr, "stunt-island: could not create '%s': %s\n", cache, strerror(errno));
         goto fail;
     }
-    fprintf(stderr, "stunt-sdl3: extracting '%s' with innoextract\n", installer);
+    fprintf(stderr, "stunt-island: extracting '%s' with innoextract\n", installer);
     char *extract[] = {
         "innoextract", "-e", "-s", "-m", "-d", cache, "-I", "app", (char *)installer, NULL
     };
     if (run_command(extract) || access(executable, R_OK)) {
-        fprintf(stderr, "stunt-sdl3: innoextract failed on '%s'\n", installer);
+        fprintf(stderr, "stunt-island: innoextract failed on '%s'\n", installer);
         goto fail;
     }
     return executable;
@@ -2235,14 +2228,18 @@ static void print_help(bool editor)
     }
     puts("Run the original Stunt Island DOS executable with the Linux SDL3 host.\n"
          "\n"
-         "Usage: stunt-sdl3 [OPTIONS] STUNT.EXE\n"
+         "Usage: stunt-island [OPTIONS] GAME\n"
          "\n"
-         "  STUNT.EXE     Executable in the game directory, or the GOG\n"
+         "  GAME          The game directory or its STUNT.EXE, or the GOG\n"
          "                setup_stunt_island_*.exe installer. The installer is\n"
          "                unpacked with innoextract into the XDG cache.\n"
          "\n"
          "Options:\n"
          "  -h, --help    Show this help and exit.\n"
+         "  -v, --version Show the version and exit.\n"
+         "  --config-dir DIR, --state-dir DIR, --cache-dir DIR\n"
+         "                Use these instead of the XDG directories.\n"
+         "  --show-paths  Show the directories and exit.\n"
          "  -o, --output FILE.bmp\n"
          "                Run for up to five seconds and save the last visible\n"
          "                frame.\n"
@@ -2250,7 +2247,7 @@ static void print_help(bool editor)
          "  --hires[=N]   Draw the 3D view at N times 320x200 (2-8, default 4).\n"
          "  --gl          Render live 3D views (F10 original).\n"
          "  --vr          Show gameplay and DOS screens in OpenXR (implies --gl).\n"
-         "  --fullscreen  Start in fullscreen (Alt+Enter toggles).\n"
+         "  -f, --fullscreen  Start in fullscreen (Alt+Enter toggles).\n"
          "  --wide        Extend full-width 3D views into the window's sides.\n"
          "  --fps N       Limit guest frame flips per guest second (1-1000).\n"
          "  --fix-flight  Preserve fractional pitch and roll rate changes (default).\n"
@@ -2279,7 +2276,8 @@ int main(int argc, char **argv)
     bool fix_flight = !editor;
     const char *scene = NULL;
     bool no_fail = false;
-    bool options = true;
+    bool options = true, show_paths = false;
+    user_dirs_init("stunt-island");
     for (int index = editor ? 2 : 1; index < argc; ++index) {
         const char *argument = argv[index];
         if (options && !strcmp(argument, "--")) {
@@ -2287,13 +2285,20 @@ int main(int argc, char **argv)
         } else if (options && (!strcmp(argument, "-h") || !strcmp(argument, "--help"))) {
             print_help(editor);
             return 0;
+        } else if (options && (!strcmp(argument, "-v") || !strcmp(argument, "--version"))) {
+            puts("stunt-island " STUNT_VERSION);
+            return 0;
+        } else if (options && !strcmp(argument, "--show-paths")) {
+            show_paths = true;
+        } else if (options && index + 1 < argc && user_dirs_option(argument, argv[index + 1])) {
+            ++index;
         } else if (options && !editor && !strcmp(argument, "--lod8")) {
             lod8 = true;
         } else if (options && !editor && !strcmp(argument, "--wide")) {
             wide = true;
         } else if (options && !editor && !strcmp(argument, "--gl")) {
             gl = true;
-        } else if (options && !editor && !strcmp(argument, "--fullscreen")) {
+        } else if (options && !editor && (!strcmp(argument, "-f") || !strcmp(argument, "--fullscreen"))) {
             fullscreen = true;
         } else if (options && !editor && !strcmp(argument, "--vr")) {
             gl = vr = true;
@@ -2310,13 +2315,13 @@ int main(int argc, char **argv)
             char *end;
             long rate = strtol(value, &end, 10);
             if (*end || rate < 1 || rate > 1000) {
-                fprintf(stderr, "stunt-sdl3: --fps expects an integer from 1 to 1000\n");
+                fprintf(stderr, "stunt-island: --fps expects an integer from 1 to 1000\n");
                 return 2;
             }
             fps = (unsigned)rate;
         } else if (options && !editor && !strcmp(argument, "--set")) {
             if (++index == argc) {
-                fprintf(stderr, "stunt-sdl3: --set expects a .SET file\n");
+                fprintf(stderr, "stunt-island: --set expects a .SET file\n");
                 return 2;
             }
             scene = argv[index];
@@ -2324,7 +2329,7 @@ int main(int argc, char **argv)
             scene = argument + 6;
         } else if (options && (!strcmp(argument, "-o") || !strcmp(argument, "--output"))) {
             if (++index == argc) {
-                fprintf(stderr, "stunt-sdl3: %s expects a .bmp file\n", argument);
+                fprintf(stderr, "stunt-island: %s expects a .bmp file\n", argument);
                 return 2;
             }
             output = argv[index];
@@ -2336,45 +2341,56 @@ int main(int argc, char **argv)
             char *end;
             long scale = strtol(argument + 8, &end, 10);
             if (*end || end == argument + 8 || scale < 2 || scale > HIRES_MAX_SCALE) {
-                fprintf(stderr, "stunt-sdl3: --hires expects a scale from 2 to %d\n", HIRES_MAX_SCALE);
+                fprintf(stderr, "stunt-island: --hires expects a scale from 2 to %d\n", HIRES_MAX_SCALE);
                 return 2;
             }
             hires = (int)scale;
         } else if (options && argument[0] == '-') {
-            fprintf(stderr, "stunt-sdl3: unknown option '%s'. See --help.\n", argument);
+            fprintf(stderr, "stunt-island: unknown option '%s'. See --help.\n", argument);
             return 2;
         } else if (!executable) {
             executable = argument;
         } else {
-            fprintf(stderr, "stunt-sdl3: unexpected argument '%s'. See --help.\n", argument);
+            fprintf(stderr, "stunt-island: unexpected argument '%s'. See --help.\n", argument);
             return 2;
         }
     }
+    if (show_paths) {
+        user_dirs_show(stdout);
+        return 0;
+    }
     if (output && !*output) {
-        fprintf(stderr, "stunt-sdl3: --output expects a .bmp file\n");
+        fprintf(stderr, "stunt-island: --output expects a .bmp file\n");
         return 2;
     }
     if (gl && (wide || hires)) {
-        fprintf(stderr, "stunt-sdl3: --gl and --vr cannot be combined with --wide or --hires\n");
+        fprintf(stderr, "stunt-island: --gl and --vr cannot be combined with --wide or --hires\n");
         return 2;
     }
     if (!executable && editor)
         executable = "../sitools/SD.EXE";
     if (!executable) {
-        fprintf(stderr, "stunt-sdl3: expected a path to STUNT.EXE. See --help.\n");
+        fprintf(stderr, "stunt-island: expected the game directory. See --help.\n");
         return 2;
     }
 
     if (no_fail && !scene) {
-        fprintf(stderr, "stunt-sdl3: --no-fail requires --set FILE\n");
+        fprintf(stderr, "stunt-island: --no-fail requires --set FILE\n");
         return 2;
+    }
+
+    char in_directory[1024];
+    struct stat info;
+    if (!stat(executable, &info) && S_ISDIR(info.st_mode)) {
+        snprintf(in_directory, sizeof(in_directory), "%s/%s", executable, editor ? "SD.EXE" : "STUNT.EXE");
+        executable = in_directory;
     }
 
     char *extracted = NULL;
     size_t file_size;
     uint8_t *file = SDL_LoadFile(executable, &file_size);
     if (!file) {
-        fprintf(stderr, "stunt-sdl3: could not read '%s': %s\n", executable, SDL_GetError());
+        fprintf(stderr, "stunt-island: could not read '%s': %s\n", executable, SDL_GetError());
         return 1;
     }
     if (!editor && is_inno_setup(file, file_size)) {
@@ -2386,7 +2402,7 @@ int main(int argc, char **argv)
         executable = extracted;
         file = SDL_LoadFile(executable, &file_size);
         if (!file) {
-            fprintf(stderr, "stunt-sdl3: could not read '%s': %s\n", executable, SDL_GetError());
+            fprintf(stderr, "stunt-island: could not read '%s': %s\n", executable, SDL_GetError());
             SDL_free(extracted);
             return 1;
         }
@@ -2397,7 +2413,7 @@ int main(int argc, char **argv)
     if (!image) {
         SDL_free(file);
         SDL_free(extracted);
-        fprintf(stderr, "stunt-sdl3: could not allocate the guest load image\n");
+        fprintf(stderr, "stunt-island: could not allocate the guest load image\n");
         return 1;
     }
     MzEntry entry;
@@ -2410,12 +2426,12 @@ int main(int argc, char **argv)
     char scene_fd_path[64];
     bool ok = false;
     if (error) {
-        fprintf(stderr, "stunt-sdl3: could not load '%s': %s\n", executable, error);
+        fprintf(stderr, "stunt-island: could not load '%s': %s\n", executable, error);
     } else if (!editor && !shorten_scene_takes(image, entry.image_size)) {
-        fprintf(stderr, "stunt-sdl3: could not retarget scene takes to SCN00.TKE in '%s'\n",
+        fprintf(stderr, "stunt-island: could not retarget scene takes to SCN00.TKE in '%s'\n",
                 executable);
     } else if (lod8 && !enable_lod8(image, entry.image_size)) {
-        fprintf(stderr, "stunt-sdl3: --lod8 requires one matching renderer routine in '%s'\n",
+        fprintf(stderr, "stunt-island: --lod8 requires one matching renderer routine in '%s'\n",
                 executable);
     } else {
         if (scene) {
@@ -2423,13 +2439,13 @@ int main(int argc, char **argv)
             uint8_t *data = SDL_LoadFile(scene, &scene_size);
             bool valid = data && launch_valid_set(data, scene_size);
             if (!data) {
-                fprintf(stderr, "stunt-sdl3: could not read '%s': %s\n", scene, SDL_GetError());
+                fprintf(stderr, "stunt-island: could not read '%s': %s\n", scene, SDL_GetError());
             } else if (!valid) {
-                fprintf(stderr, "stunt-sdl3: '%s' is not a .SET scene file\n", scene);
+                fprintf(stderr, "stunt-island: '%s' is not a .SET scene file\n", scene);
             } else if (no_fail) {
                 scene_fd = copy_scene_without_failures(data, scene_size);
                 if (scene_fd < 0)
-                    fprintf(stderr, "stunt-sdl3: could not prepare '%s': %s\n", scene, strerror(errno));
+                    fprintf(stderr, "stunt-island: could not prepare '%s': %s\n", scene, strerror(errno));
             }
             SDL_free(data);
             if (!valid || (no_fail && scene_fd < 0)) {
@@ -2451,12 +2467,12 @@ int main(int argc, char **argv)
 
         char *path = SDL_strdup(executable);
         if (!path) {
-            fprintf(stderr, "stunt-sdl3: could not allocate the game directory path\n");
+            fprintf(stderr, "stunt-island: could not allocate the game directory path\n");
         } else {
             const char *directory = dirname(path);
             int root = open(directory, O_RDONLY | O_DIRECTORY);
             if (root < 0) {
-                fprintf(stderr, "stunt-sdl3: could not open game directory '%s': %s\n",
+                fprintf(stderr, "stunt-island: could not open game directory '%s': %s\n",
                         directory, strerror(errno));
             } else {
                 int config_root = root, state_root = root;
@@ -2468,7 +2484,7 @@ int main(int argc, char **argv)
                                       scene, editor, fps, fix_flight, directory, gl, vr, fullscreen);
                         SDL_Quit();
                     } else {
-                        fprintf(stderr, "stunt-sdl3: could not initialize SDL3: %s\n",
+                        fprintf(stderr, "stunt-island: could not initialize SDL3: %s\n",
                                 SDL_GetError());
                     }
                     if (!editor) {

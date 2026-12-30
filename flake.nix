@@ -7,12 +7,18 @@
 
   outputs = { self, nixpkgs }:
     let
-      filmSources = "user-dirs.c cockpit.c film-player.c film-audio.c film-pcm.c film-synth.c mesh.c film-pack.c island.c mz.c video.c";
+      filmSources = "user_dirs.c open-dirs.c cockpit.c film-player.c film-audio.c film-pcm.c film-synth.c mesh.c film-pack.c island.c mz.c video.c";
       wasmFor = system: import ./wasm.nix {
         pkgs = nixpkgs.legacyPackages.${system};
         sources = filmSources;
+        inherit version;
       };
       forLinux = nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ];
+      versionBase = nixpkgs.lib.fileContents ./VERSION;
+      version =
+        if nixpkgs.lib.hasInfix "-dev" versionBase
+        then "${versionBase}.${toString (self.revCount or 0)}+g${self.shortRev or self.dirtyShortRev or "dirty"}"
+        else versionBase;
     in {
       packages = forLinux (system:
         let
@@ -64,9 +70,9 @@ HELP
                 -c 'mount c .' -c 'c:' -c "$command"
             '';
           };
-          stunt = mkLauncher { name = "stunt"; executable = "STUNT.EXE"; };
-          playone = mkLauncher { name = "playone"; executable = "PLAYONE.EXE"; };
-          makeone = mkLauncher { name = "makeone"; executable = "MAKEONE.EXE"; };
+          stunt-island-dosbox = mkLauncher { name = "stunt-island-dosbox"; executable = "STUNT.EXE"; };
+          playone-dosbox = mkLauncher { name = "playone-dosbox"; executable = "PLAYONE.EXE"; };
+          makeone-dosbox = mkLauncher { name = "makeone-dosbox"; executable = "MAKEONE.EXE"; };
           stunt-editor = mkLauncher {
             name = "stunt-editor";
             executable = "SD.EXE";
@@ -76,14 +82,14 @@ HELP
           };
           mkNative = name: sources: libraries: modules: pkgs.stdenv.mkDerivation {
             pname = name;
-            version = "0.1.0";
+            inherit version;
             src = ./src;
             strictDeps = true;
             nativeBuildInputs = [ pkgs.pkg-config ];
             buildInputs = libraries;
             buildPhase = ''
               runHook preBuild
-              "$CC" -O2 -std=c17 -Wall -Wextra ${pkgs.lib.optionalString (modules != "") "$(pkg-config --cflags ${modules})"} \
+              "$CC" -O2 -std=c17 -Wall -Wextra -DSTUNT_VERSION='"${version}"' ${pkgs.lib.optionalString (modules != "") "$(pkg-config --cflags ${modules})"} \
                 -o ${name} ${sources} ${pkgs.lib.optionalString (modules != "") "$(pkg-config --libs ${modules})"} -lm
               runHook postBuild
             '';
@@ -99,7 +105,7 @@ HELP
           };
           stunt-extract = pkgs.stdenv.mkDerivation {
             pname = "stunt-extract";
-            version = "0.1.0";
+            inherit version;
             src = ./tools;
             strictDeps = true;
             nativeBuildInputs = [ pkgs.makeWrapper ];
@@ -143,13 +149,13 @@ HELP
                   "${pkgs.soundfont-generaluser-gs}/share/soundfonts/GeneralUser-GS.sf2"
               '';
             });
-          stunt-sdl3 = (mkNative "stunt-sdl3"
+          stunt-island = (mkNative "stunt-island"
             "startup-probe.c dos.c sound.c midi.c controls.c flight.c render.c hires.c report.c scene.c wide.c launch.c live.c hud.c ${renderSources}"
             (renderLibraries ++ [ pkgs.libx11 ]) "${renderModules} egl glx").overrideAttrs (old: {
               nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.makeWrapper ];
-              postFixup = (old.postFixup or "") + vrRunpath "stunt-sdl3";
+              postFixup = (old.postFixup or "") + vrRunpath "stunt-island";
               postInstall = ''
-                wrapProgram "$out/bin/stunt-sdl3" \
+                wrapProgram "$out/bin/stunt-island" \
                   --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.innoextract pkgs.coreutils ]} \
                   --set-default STUNT_SOUNDFONT \
                   "${pkgs.soundfont-generaluser-gs}/share/soundfonts/GeneralUser-GS.sf2"
@@ -158,12 +164,12 @@ HELP
           stunt-editor-sdl3 = pkgs.writeShellApplication {
             name = "stunt-editor-sdl3";
             text = ''
-              exec ${pkgs.lib.getExe stunt-sdl3} --editor "$@"
+              exec ${pkgs.lib.getExe stunt-island} --editor "$@"
             '';
           };
           capture-reference = pkgs.stdenv.mkDerivation {
             pname = "stunt-island-reference-capture";
-            version = "0.1.0";
+            inherit version;
             src = ./tools;
             strictDeps = true;
             nativeBuildInputs = [ pkgs.pkg-config ];
@@ -182,7 +188,7 @@ HELP
             '';
           };
         in {
-          inherit stunt playone makeone stunt-editor stunt-editor-sdl3 capture-reference frame-viewer film-player stunt-sdl3 patch3 stunt-extract stunt-map;
+          inherit stunt-island-dosbox playone-dosbox makeone-dosbox stunt-editor stunt-editor-sdl3 capture-reference frame-viewer film-player stunt-island patch3 stunt-extract stunt-map;
           film-player-wasm = wasm.site;
           website = pkgs.runCommand "stunt-island-recut-website" { } ''
             install -Dm644 ${./website}/* -t "$out"
@@ -194,42 +200,36 @@ HELP
             done
           '';
           sdl3-wasm = wasm.sdl;
-          startup-probe = stunt-sdl3;
-          default = pkgs.symlinkJoin {
-            name = "stunt-island-reference";
-            paths = [ stunt playone makeone stunt-editor stunt-editor-sdl3 capture-reference frame-viewer film-player stunt-sdl3 patch3 stunt-extract stunt-map ];
-            meta.mainProgram = "stunt";
-          };
+          default = stunt-island;
         });
 
       apps = forLinux (system:
         let
-          packages = nixpkgs.lib.genAttrs [ "stunt" "playone" "makeone" ]
+          packages = nixpkgs.lib.genAttrs [ "stunt-island-dosbox" "playone-dosbox" "makeone-dosbox" ]
             (name: {
               type = "app";
               program = nixpkgs.lib.getExe self.packages.${system}.${name};
-              meta.description = "Run ${name} from the original DOS release";
+              meta.description = "Run the original DOS program in DOSBox-X";
             });
           native = {
             type = "app";
-            program = nixpkgs.lib.getExe self.packages.${system}.stunt-sdl3;
+            program = nixpkgs.lib.getExe self.packages.${system}.stunt-island;
             meta.description = "Run the original executable with the SDL3 startup host";
           };
         in packages // {
-          default = packages.stunt;
+          default = native;
           film-player-wasm = (wasmFor system).serve;
           stunt-editor = {
             type = "app";
             program = nixpkgs.lib.getExe self.packages.${system}.stunt-editor;
             meta.description = "Run the Stunt Island development editor in DOSBox-X";
           };
-          stunt-sdl3 = native;
+          stunt-island = native;
           stunt-editor-sdl3 = {
             type = "app";
             program = nixpkgs.lib.getExe self.packages.${system}.stunt-editor-sdl3;
             meta.description = "Run the Stunt Island development editor with SDL3";
           };
-          startup-probe = native;
           patch3 = {
             type = "app";
             program = nixpkgs.lib.getExe self.packages.${system}.patch3;
@@ -251,5 +251,13 @@ HELP
             meta.description = "Display a VGA indexed frame with SDL3";
           };
         });
+
+      checks = forLinux (system: self.packages.${system} // {
+        version = nixpkgs.legacyPackages.${system}.runCommand "stunt-island-version" { } ''
+          test "$(${self.packages.${system}.stunt-island}/bin/stunt-island --version)" = "stunt-island ${version}"
+          test "$(${self.packages.${system}.film-player}/bin/stunt-film --version)" = "stunt-film ${version}"
+          touch $out
+        '';
+      });
     };
 }

@@ -5,7 +5,7 @@
 not involved. The film player draws the island and the models
 itself, so the second eye needs no help from `STUNT.EXE`.
 
-Both `stunt-sdl3` and `stunt-film` start in the OpenXR runtime’s LOCAL
+Both `stunt-island` and `stunt-film` start in the OpenXR runtime’s LOCAL
 space. Use the runtime to set your preferred seated position. Recenter
 VR in the game or R in the film player places the origin at the headset’s
 current position and uses its horizontal heading for this session.
@@ -87,7 +87,7 @@ and `film-vr.conf` under `$XDG_CONFIG_HOME/stunt-island` (normally
 The film player remembers whether the camera follows pitch and roll.
 Recentring lasts for the session.
 
-In `stunt-sdl3`, **Filter** controls the DOS screen and instruments.
+In `stunt-island`, **Filter** controls the DOS screen and instruments.
 **Sharp** (default) keeps the middle of each enlarged pixel solid and
 blends across its edges. **Soft** uses ordinary bilinear filtering.
 Both use mipmaps as the screen gets smaller. **Pixel** uses nearest

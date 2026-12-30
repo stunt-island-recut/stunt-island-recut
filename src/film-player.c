@@ -17,7 +17,8 @@
 #include "mesh.h"
 #include "video.h"
 #include "vr.h"
-#include "user-dirs.h"
+#include "open-dirs.h"
+#include "user_dirs.h"
 #include <fcntl.h>
 
 #include <SDL3/SDL.h>
@@ -2267,14 +2268,8 @@ static char *game_root;
 
 static void saved_vault(char *out, size_t size)
 {
-    const char *state = getenv("XDG_STATE_HOME");
-    const char *home = getenv("HOME");
-    if (state && state[0] == '/')
-        snprintf(out, size, "%s/stunt-island/VAULT", state);
-    else if (home && home[0])
-        snprintf(out, size, "%s/.local/state/stunt-island/VAULT", home);
-    else
-        out[0] = 0;
+    const char *state = user_dir(USER_STATE);
+    snprintf(out, size, "%s%s", state ? state : "", state ? "/VAULT" : "");
 }
 
 static int is_dir(const char *path)
@@ -2830,7 +2825,7 @@ static bool is_inno_setup(const char *path)
     return false;
 }
 
-/* Unpack the GOG installer the same way stunt-sdl3 does, and return
+/* Unpack the GOG installer the same way stunt-island does, and return
  * the app directory. The caller frees it. */
 static char *extract_gog_app(const char *installer)
 {
@@ -2839,20 +2834,12 @@ static char *extract_gog_app(const char *installer)
         fprintf(stderr, "stunt-film: could not stat '%s': %s\n", installer, strerror(errno));
         return NULL;
     }
-    const char *cache_home = getenv("XDG_CACHE_HOME");
+    const char *cache_home = user_dir(USER_CACHE);
+    if (!cache_home)
+        return NULL;
     char cache[1024];
-    if (cache_home && cache_home[0] == '/')
-        snprintf(cache, sizeof cache, "%s/stunt-island/gog-%lld-%lld",
-                 cache_home, (long long)info.st_size, (long long)info.st_mtime);
-    else {
-        const char *home = getenv("HOME");
-        if (!home || home[0] != '/') {
-            fprintf(stderr, "stunt-film: HOME is unset; cannot cache the GOG installer\n");
-            return NULL;
-        }
-        snprintf(cache, sizeof cache, "%s/.cache/stunt-island/gog-%lld-%lld",
-                 home, (long long)info.st_size, (long long)info.st_mtime);
-    }
+    snprintf(cache, sizeof cache, "%s/gog-%lld-%lld", cache_home, (long long)info.st_size,
+             (long long)info.st_mtime);
     char app[1100];
     snprintf(app, sizeof app, "%s/app", cache);
     char exe[1200];
@@ -8749,7 +8736,7 @@ static void print_help(void)
          "  FILM          A .FLM film or a .TKE take.\n"
          "  GAME          Game directory, or the GOG setup_stunt_island_*.exe\n"
          "                installer. The installer is unpacked with innoextract\n"
-         "                into the XDG cache, the same cache stunt-sdl3 uses.\n"
+         "                into the XDG cache, the same cache stunt-island uses.\n"
          "                A sibling .ALL adds the models GAME lacks.\n"
          "                Without GAME, that .ALL supplies all models.\n"
          "                Put PLAYONE.EXE and PFONT.BIN beside it or one level up.\n"
@@ -8761,6 +8748,10 @@ static void print_help(void)
          "\n"
          "Options:\n"
          "  -h, --help       Show this help and exit.\n"
+         "  -v, --version    Show the version and exit.\n"
+         "  --config-dir DIR, --state-dir DIR, --cache-dir DIR\n"
+         "                   Use these instead of the XDG directories.\n"
+         "  --show-paths     Show the directories and exit.\n"
          "  --dump           Print packets, objects, camera cuts, and title\n"
          "                   cards, then exit.\n"
          "  --frame N FILE   Draw frame N into a 640x480 BMP and exit. Repeat\n"
@@ -8989,7 +8980,8 @@ int film_main(int argc, char **argv)
         .eye_distance = EYE_DISTANCE_DEFAULT,
         .convergence = CONVERGENCE_DEFAULT,
     };
-    bool options = true;
+    bool options = true, show_paths = false;
+    user_dirs_init("stunt-island");
     for (int i = 1; i < argc; i++) {
         const char *argument = argv[i];
         if (options && strcmp(argument, "--") == 0) {
@@ -8997,6 +8989,13 @@ int film_main(int argc, char **argv)
         } else if (options && (strcmp(argument, "--help") == 0 || strcmp(argument, "-h") == 0)) {
             print_help();
             return 0;
+        } else if (options && (!strcmp(argument, "--version") || !strcmp(argument, "-v"))) {
+            puts("stunt-film " STUNT_VERSION);
+            return 0;
+        } else if (options && !strcmp(argument, "--show-paths")) {
+            show_paths = true;
+        } else if (options && i + 1 < argc && user_dirs_option(argument, argv[i + 1])) {
+            i++;
         } else if (options && strcmp(argument, "--help-input") == 0) {
             print_help_input();
             return 0;
@@ -9170,6 +9169,10 @@ int film_main(int argc, char **argv)
             fprintf(stderr, "stunt-film: unexpected argument '%s'. See --help.\n", argument);
             return 2;
         }
+    }
+    if (show_paths) {
+        user_dirs_show(stdout);
+        return 0;
     }
     if (v3d.vr && v3d.stereo != STEREO_OFF) {
         fprintf(stderr, "stunt-film: --vr and --stereo cannot be combined. See --help.\n");
@@ -9553,13 +9556,13 @@ FilmRenderer *film_renderer_open(const char *directory, bool vr, GameMenu *game,
     }
     if (vr) {
         const char *sim = getenv("STUNT_VR_SIM");
-        r->vr = vr_open("stunt-sdl3", sim && !strcmp(sim, "1"));
+        r->vr = vr_open("stunt-island", sim && !strcmp(sim, "1"));
         if (!r->vr) {
             film_renderer_close(r);
             return NULL;
         }
         vr_enable_pointer(r->vr, 0);
-        fprintf(stderr, "stunt-sdl3: VR: %s\n", vr_description(r->vr));
+        fprintf(stderr, "stunt-island: VR: %s\n", vr_description(r->vr));
     }
     glGetIntegerv(GL_MAX_RENDERBUFFER_SIZE, &r->max_size);
     r->resolution = 2;
